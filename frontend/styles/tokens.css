@@ -1,0 +1,266 @@
+@font-face {
+  font-family: "Encore Jakarta";
+  src: url("../fonts/plus-jakarta-sans-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Encore Instrument";
+  src: url("../fonts/instrument-serif-regular-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Encore Instrument";
+  src: url("../fonts/instrument-serif-italic-latin.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Encore Mono";
+  src: url("../fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ==========================================================================
+   Encore — Sonora Atlas visual tokens
+   Editorial grid · precise controls · restrained shapes
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Canvas and panel hierarchy */
+  --app-canvas: #f7f7f6;
+  --bg: #ffffff;
+  --bg-elev: #f7f7f7;
+  --surface: #f3f3f3;
+  --surface-solid: #f3f3f3;
+  --surface-border: rgba(20, 28, 52, 0.07);
+  --surface-hover: rgba(20, 28, 52, 0.05);
+  --surface-active: rgba(20, 28, 52, 0.085);
+
+  /* Tonal control layers and hover surfaces */
+  --tonal-control: #f1f2f3;
+  --tonal-control-hover: #e8e9eb;
+  --control-bg: #ffffff;
+  --control-hover: #f7f9fd;
+  --control-border: rgba(20, 28, 52, 0.09);
+  --control-border-strong: rgba(20, 28, 52, 0.17);
+  --control-shadow: 0 1px 3px rgba(16, 24, 48, 0.04);
+
+  /* Selected state surface */
+  --tonal-pill: #e7ecfb;
+  --on-tonal: #132247;
+
+  /* Translucent Glass Layers */
+  --overlay: rgba(255, 255, 255, 0.94);
+  --frame-glass: rgba(255, 255, 255, 0.86);
+  --glass-panel: rgba(255, 255, 255, 0.84);
+
+  /* Galaxy Map Canvas */
+  --map-bg: #f7f7f7;
+  --map-hud: rgba(255, 255, 255, 0.86);
+
+  /* Expressive Ink Ladder */
+  --ink: #191a1c;
+  --text: #191a1c;
+  --ink-2: #51545b;
+  --text-muted: #51545b;
+  --ink-3: #686b72;
+  --text-dim: #686b72;
+  --ink-inv: #ffffff;
+
+  /* Whisper Dividers */
+  --rule: rgba(20, 28, 52, 0.085);
+  --border: rgba(20, 28, 52, 0.085);
+  --rule-strong: rgba(20, 28, 52, 0.12);
+  --border-strong: rgba(20, 28, 52, 0.12);
+
+  /* Interaction & playback */
+  --accent: #355bc0;
+  --accent-bright: #2848c9;
+  --accent-soft: rgba(53, 91, 192, 0.10);
+  --accent-border: rgba(53, 91, 192, 0.22);
+
+  /* Semantic accents */
+  --sage: #1b8a64;
+  --coral: #d44c47;
+  --blue: #355bc0;
+  --rose: #cc4168;
+  --ochre: #b58020;
+  --teal: #1c8094;
+
+  /* Elevation & Sleeve Craft */
+  --cover-ring: inset 0 0 0 1px rgba(15, 23, 42, 0.065);
+  --shadow-stage: 0 2px 12px rgba(16, 24, 48, 0.035), 0 1px 2px rgba(16, 24, 48, 0.02);
+  --shadow-dock: 0 6px 18px rgba(16, 24, 48, 0.06), 0 1px 2px rgba(16, 24, 48, 0.035);
+  --shadow-card: 0 2px 8px rgba(16, 24, 48, 0.03);
+  --shadow-sleeve: 0 4px 12px rgba(16, 24, 48, 0.08), 0 10px 24px rgba(16, 24, 48, 0.05);
+  --shadow-sleeve-lg: 0 10px 26px rgba(16, 24, 48, 0.12), 0 24px 52px rgba(16, 24, 48, 0.09);
+  --shadow-popover: 0 16px 44px rgba(16, 24, 48, 0.13), 0 2px 6px rgba(16, 24, 48, 0.05);
+  --scrim-play: rgba(14, 18, 28, 0.42);
+  --pigment-mix: 16%;
+
+  /* Compact radius rhythm: structure stays crisp; pills mark selection and status. */
+  --radius-pill: 999px;
+  --radius-sm: 5px;
+  --radius: 4px;
+  --radius-lg: 6px;
+  --r-sharp: 4px;
+  --r-sheet: 5px;
+
+  /* Expressive Type Scale */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13.5px;
+  --fs-md: 14px;
+  --fs-lg: 20px;
+  --fs-xl: 32px;
+
+  /* 4-Voice Editorial + Geometric + Technical Font System */
+  --font-sans: "Encore Jakarta", "Segoe UI Variable Text", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-display: "Encore Jakarta", "Segoe UI Variable Display", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-editorial: "Encore Instrument", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-mono: "Encore Mono", "Cascadia Mono", "SF Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+
+  /* Workspace Geometry */
+  --sidebar-w: 212px;
+  --inspector-w: 336px;
+  --player-h: 70px;
+  --stage-h: calc(100vh - var(--player-h));
+  --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  --ambient-color: rgba(53, 91, 192, 0.14);
+  --ambient-secondary: rgba(120, 82, 204, 0.08);
+  --cover-tint: rgb(53, 91, 192);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Dark canvas and panel hierarchy */
+  --app-canvas: #101112;
+  --bg: #171819;
+  --bg-elev: #1b1c1d;
+  --surface: #202123;
+  --surface-solid: #202123;
+  --surface-border: rgba(255, 255, 255, 0.055);
+  --surface-hover: rgba(255, 255, 255, 0.055);
+  --surface-active: rgba(255, 255, 255, 0.09);
+
+  --tonal-control: #252629;
+  --tonal-control-hover: #2c2e32;
+  --control-bg: #292b2d;
+  --control-hover: #323438;
+  --control-border: rgba(255, 255, 255, 0.075);
+  --control-border-strong: rgba(255, 255, 255, 0.15);
+  --control-shadow: 0 1px 3px rgba(0, 0, 0, 0.26);
+
+  /* Dark selected state surface */
+  --tonal-pill: #232e4a;
+  --on-tonal: #dce5ff;
+
+  --overlay: rgba(22, 26, 36, 0.96);
+  --frame-glass: rgba(20, 24, 33, 0.88);
+  --glass-panel: rgba(24, 29, 40, 0.86);
+
+  --map-bg: #151618;
+  --map-hud: rgba(24, 29, 40, 0.86);
+
+  --ink: #f1f4fa;
+  --text: #f1f4fa;
+  --ink-2: #969fb2;
+  --text-muted: #969fb2;
+  --ink-3: #8a94a7;
+  --text-dim: #8a94a7;
+  --ink-inv: #0d1017;
+
+  --rule: rgba(255, 255, 255, 0.065);
+  --border: rgba(255, 255, 255, 0.065);
+  --rule-strong: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.13);
+
+  --accent: #7b9cff;
+  --accent-bright: #96b0ff;
+  --accent-soft: rgba(123, 156, 255, 0.15);
+  --accent-border: rgba(123, 156, 255, 0.30);
+
+  --sage: #48ba8e;
+  --coral: #e56767;
+  --blue: #7b9cff;
+  --rose: #e8688c;
+  --ochre: #dea948;
+  --teal: #4db5c7;
+
+  --cover-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.085);
+  --shadow-stage: 0 1px 4px rgba(0, 0, 0, 0.26);
+  --shadow-dock: 0 6px 18px rgba(0, 0, 0, 0.34);
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.24);
+  --shadow-sleeve: 0 6px 16px rgba(0, 0, 0, 0.42);
+  --shadow-sleeve-lg: 0 14px 36px rgba(0, 0, 0, 0.58);
+  --shadow-popover: 0 20px 52px rgba(0, 0, 0, 0.64);
+  --scrim-play: rgba(0, 0, 0, 0.50);
+  --pigment-mix: 0%;
+
+  --ambient-color: rgba(123, 156, 255, 0.16);
+  --ambient-secondary: rgba(145, 102, 224, 0.09);
+  --cover-tint: rgb(123, 156, 255);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--app-canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  font-weight: 400;
+  line-height: 1.55;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button { cursor: pointer; }
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--rule-strong); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

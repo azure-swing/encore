@@ -1,0 +1,400 @@
+"""Local library management, scan/tag/embedding runner, and DPAPI key controls."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import uuid
+from collections import deque
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from catalog import eligible_sql, snapshot, tables_in
+from embeddings import (
+    DEFAULT_EMBED_CONCURRENCY, DEFAULT_EMBED_DIMENSIONS, DEFAULT_EMBED_MODEL,
+    DEFAULT_EMBED_RPD, DEFAULT_EMBED_RPM, DEFAULT_EMBED_TPM,
+)
+from config import (
+    BACKEND_DIR,
+    DEFAULT_DB_PATH,
+    DEFAULT_MODEL,
+    DEFAULT_MUSIC_DIR,
+    DEFAULT_MAX_CONCURRENCY, DEFAULT_RPD_LIMIT, DEFAULT_RPM_LIMIT, DEFAULT_TPM_LIMIT,
+    MIN_DURATION_SEC,
+    detect_default_proxy,
+    resolve_api_key,
+    resolve_ffmpeg_exe,
+    resolve_gemini_api_exe,
+)
+
+try:
+    import win32crypt
+except ImportError:
+    win32crypt = None
+
+HOME = Path(os.getenv("SONORA_CONFIG_DIR") or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Sonora")
+KEY_FILE = HOME / "key.dpapi"
+SETTINGS_FILE = HOME / "preferences.json"
+
+router = APIRouter(prefix="/api/control")
+_lock = threading.RLock()
+_dialog_lock = threading.Lock()
+_HAS_DIALOG = bool((sys.platform in ("win32", "darwin") or os.getenv("DISPLAY")) and importlib.util.find_spec("tkinter"))
+_process: subprocess.Popen[str] | None = None
+_output: deque[str] = deque(maxlen=40)
+_job: dict[str, object] = {"state": "idle", "kind": "", "completed": 0, "failed": 0, "total": 0}
+
+
+class Preferences(BaseModel):
+    directory: str = str(DEFAULT_MUSIC_DIR) if DEFAULT_MUSIC_DIR else ""
+    proxy: str = ""
+    concurrency: int = Field(DEFAULT_MAX_CONCURRENCY, ge=1, le=8)
+    rpm: int = Field(DEFAULT_RPM_LIMIT, ge=1, le=10000)
+    tpm: int = Field(DEFAULT_TPM_LIMIT, ge=1, le=10_000_000)
+    rpd: int = Field(DEFAULT_RPD_LIMIT, ge=0, le=100_000)
+    embed_concurrency: int = Field(DEFAULT_EMBED_CONCURRENCY, ge=1, le=8)
+    embed_rpm: int = Field(DEFAULT_EMBED_RPM, ge=1, le=10000)
+    embed_tpm: int = Field(DEFAULT_EMBED_TPM, ge=1, le=10_000_000)
+    embed_rpd: int = Field(DEFAULT_EMBED_RPD, ge=0, le=100_000)
+    embed_mode: Literal["center", "mean_pool"] = "center"
+
+
+class TaskRequest(BaseModel):
+    kind: Literal["scan", "run", "embed"]
+    directory: str | None = None
+    limit: int = Field(0, ge=0, le=1_000_000)
+    rescan: bool = False
+    metadata_only: bool = False
+    retry: bool = False
+    upgrade: bool = False
+
+
+def load_settings() -> Preferences:
+    if SETTINGS_FILE.exists():
+        try:
+            return Preferences.model_validate_json(SETTINGS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    # First run without saved preferences: auto-adopt reachable local proxy (e.g. 127.0.0.1:7890)
+    return Preferences(proxy=detect_default_proxy())
+
+
+def _api_key() -> tuple[str, str]:
+    if KEY_FILE.is_file() and win32crypt:
+        try:
+            value = win32crypt.CryptUnprotectData(KEY_FILE.read_bytes(), None, None, None, 1)[1].decode("utf-8")
+            if value.strip():
+                return value.strip(), "local"
+        except Exception:
+            # A copied DPAPI file cannot be opened under another Windows account.
+            pass
+    try:
+        return resolve_api_key(), "environment"
+    except RuntimeError:
+        return "", ""
+
+
+def get_api_key_value() -> str:
+    return _api_key()[0]
+
+
+def _ready(fn) -> bool:
+    try:
+        fn()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def task_active() -> bool:
+    return _job["state"] in ("running", "stopping")
+
+
+def _require_idle() -> None:
+    if task_active():
+        raise HTTPException(409, "任务进行中，请等待或停止后再操作")
+
+
+def _db_inventory(db_path: Path = DEFAULT_DB_PATH) -> dict:
+    inventory = dict.fromkeys((
+        "total", "eligible", "done", "pending", "error", "duplicates", "short", "missing",
+        "bpm_count", "chorus_done", "embed_done", "embed_missing", "embed_error",
+    ), 0)
+    inventory.update(dup_samples=[], short_samples=[])
+    with snapshot(db_path) as conn:
+        tables = tables_in(conn)
+        if "tracks" not in tables:
+            return inventory
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
+        live = "COALESCE(is_missing,0)=0" if "is_missing" in cols else "1"
+        eligible = eligible_sql(cols)
+        bpm = "bpm IS NOT NULL" if "bpm" in cols else "0"
+        chorus = "chorus_start_sec IS NOT NULL" if "chorus_start_sec" in cols else "0"
+        short = f"is_duplicate=0 AND duration_sec < {MIN_DURATION_SEC}"
+        inventory.update(conn.execute(
+            f"""SELECT COUNT(*) FILTER (WHERE {live}) AS total,
+                       COUNT(*) FILTER (WHERE NOT ({live})) AS missing,
+                       COUNT(*) FILTER (WHERE {live} AND is_duplicate=1) AS duplicates,
+                       COUNT(*) FILTER (WHERE {live} AND {short}) AS short,
+                       COUNT(*) FILTER (WHERE {eligible}) AS eligible,
+                       COUNT(*) FILTER (WHERE {eligible} AND status='done') AS done,
+                       COUNT(*) FILTER (WHERE {eligible} AND status IN ('processing','pending')) AS pending,
+                       COUNT(*) FILTER (WHERE {eligible} AND status='error') AS error,
+                       COUNT(*) FILTER (WHERE {eligible} AND {bpm}) AS bpm_count,
+                       COUNT(*) FILTER (WHERE {eligible} AND {chorus}) AS chorus_done
+                FROM tracks"""
+        ).fetchone())
+        if "track_embeddings" in tables:
+            inventory.update(conn.execute(
+                f"""SELECT COUNT(*) FILTER (WHERE e.status='done' AND e.dimensions>0
+                                         AND length(e.vector_blob)=e.dimensions*4) AS embed_done,
+                           COUNT(*) FILTER (WHERE e.status='error') AS embed_error
+                    FROM track_embeddings e JOIN tracks t ON t.id=e.track_id
+                    WHERE e.model=? AND {eligible_sql(cols, "t.")}""", (DEFAULT_EMBED_MODEL,),
+            ).fetchone())
+        inventory["embed_missing"] = max(0, inventory["eligible"] - inventory["embed_done"])
+        inventory["dup_samples"] = [dict(r) for r in conn.execute(
+            f"SELECT id,title,artist,file_name,duplicate_reason FROM tracks WHERE {live} AND is_duplicate=1 ORDER BY id DESC LIMIT 40"
+        )]
+        inventory["short_samples"] = [dict(r) for r in conn.execute(
+            f"""SELECT id,title,artist,file_name,ROUND(duration_sec,1) AS duration_sec FROM tracks
+                WHERE {live} AND {short} ORDER BY duration_sec LIMIT 40"""
+        )]
+    return inventory
+
+
+@router.get("/status")
+def control_status(request: Request):
+    state = request.app.state
+    with _lock:
+        cfg = load_settings()
+        job = {**_job, "lines": list(_output)}
+    try:
+        inventory = _db_inventory(getattr(state, "db_path", DEFAULT_DB_PATH))
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "无法读取曲库，请确认数据库可用后重试") from exc
+    return {
+        "settings": cfg.model_dump(),
+        "directory_ready": bool(cfg.directory.strip()) and Path(cfg.directory).is_dir(),
+        "detected_proxy": detect_default_proxy(),
+        "model": DEFAULT_MODEL, "embed_model": DEFAULT_EMBED_MODEL, "key_source": _api_key()[1],
+        "can_pick_directory": _HAS_DIALOG,
+        "can_save_key": bool(win32crypt), "ffmpeg": _ready(resolve_ffmpeg_exe),
+        "cli": _ready(resolve_gemini_api_exe), "job": job, "inventory": inventory,
+        "revision": getattr(state, "revision", 0),
+        "index_error": getattr(state, "index_error", ""),
+    }
+
+
+@router.post("/directory")
+def select_directory(request: Request):
+    if not _HAS_DIALOG or request.headers.get("X-Encore-Dialog") != "directory":
+        raise HTTPException(400, "无法使用文件夹选择器，请粘贴完整路径")
+    if not _dialog_lock.acquire(blocking=False):
+        raise HTTPException(409, "已有文件夹选择窗口，请先完成选择")
+    try:
+        dialog = Path(__file__).with_name("folder_dialog.py")
+        cur_dir = load_settings().directory or str(Path.home())
+        proc = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", str(dialog), cur_dir],
+            capture_output=True, text=True, encoding="utf-8", timeout=180, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return {"directory": proc.stdout.rstrip("\r\n")}
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(503, "未能选择文件夹，请直接粘贴完整路径") from exc
+    finally:
+        _dialog_lock.release()
+
+
+@router.post("/settings")
+def save_settings(data: Preferences):
+    with _lock:
+        _require_idle()
+        raw_dir = data.directory.strip().strip('"')
+        if raw_dir:
+            try:
+                path = Path(raw_dir).expanduser()
+            except (ValueError, RuntimeError) as exc:
+                raise HTTPException(400, "请检查音乐目录的路径") from exc
+            if not path.is_absolute() or str(path).startswith("\\\\") or not path.is_dir():
+                raise HTTPException(400, "请填写存在的本机音乐目录绝对路径")
+            data.directory = str(path.resolve())
+        else:
+            data.directory = ""
+        data.proxy = data.proxy.strip()
+        if data.proxy:
+            try:
+                u = urlsplit(data.proxy)
+                if u.scheme not in ("http", "https", "socks5") or not u.hostname or not u.port:
+                    raise ValueError()
+            except ValueError:
+                raise HTTPException(400, "代理地址格式不正确，留空表示直连")
+        HOME.mkdir(parents=True, exist_ok=True)
+        tmp = SETTINGS_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        tmp.write_text(data.model_dump_json(indent=2), encoding="utf-8")
+        tmp.replace(SETTINGS_FILE)
+        return {"ok": True, "settings": data.model_dump()}
+
+
+@router.post("/key")
+async def update_key(request: Request):
+    body = await request.json()
+    with _lock:
+        _require_idle()
+        if isinstance(body, dict) and body.get("delete") is True:
+            KEY_FILE.unlink(missing_ok=True)
+        else:
+            value = body.get("value") if isinstance(body, dict) else None
+            if not win32crypt or not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value.strip()):
+                raise HTTPException(400, "无法保存密钥，请检查密钥格式和 pywin32 环境")
+            HOME.mkdir(parents=True, exist_ok=True)
+            tmp = KEY_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
+            tmp.write_bytes(win32crypt.CryptProtectData(value.strip().encode("utf-8"), "Sonora", None, None, None, 1))
+            tmp.replace(KEY_FILE)
+        return {"ok": True}
+
+
+def parse_monitor_line(line: str, job: dict[str, object]) -> None:
+    """Update job progress counters from either main.py or embeddings.py stdout."""
+    m = re.search(r"Starting (?:batch|embedding) run: (\d+) tracks|Pending.*?(\d+)", line)
+    if m:
+        num = m.group(1) or m.group(2)
+        if num and int(num) > 0:
+            job["total"] = int(num)
+    m_idx = re.match(r"^\[(\d+)/(\d+)\]", line)
+    if m_idx and int(job.get("total") or 0) == 0 and int(m_idx.group(2)) > 0:
+        job["total"] = int(m_idx.group(2))
+
+    m_res = re.search(r"\[(OK|ERR|SKIP)\]", line) or re.match(r"^\[\d+/\d+\]\s+(OK|ERR|SKIP)\b", line)
+    if m_res:
+        tag = m_res.group(1)
+        job["completed"] = int(job.get("completed") or 0) + 1
+        if tag == "ERR":
+            job["failed"] = int(job.get("failed") or 0) + 1
+
+
+def _monitor(proc: subprocess.Popen[str], secret: str, refresh, early_load: bool) -> None:
+    global _process
+    assert proc.stdout is not None and proc.stdin is not None
+    with proc.stdout:
+        for raw in proc.stdout:
+            line = raw.strip()
+            if not line:
+                continue
+            if secret:
+                line = line.replace(secret, "***")
+            if early_load and line.startswith("[INDEXED]"):
+                refresh()
+            with _lock:
+                parse_monitor_line(line, _job)
+                _output.append(line[:320])
+    code = proc.wait()
+    # Always expose work committed before an interruption or a provider failure.
+    try:
+        refresh()
+    finally:
+        with _lock:
+            stopped = _job["state"] == "stopping" or code == 75
+            _job["state"] = "stopped" if stopped else ("failed" if code else "done")
+            proc.stdin.close()
+            _process = None
+
+
+@router.post("/start")
+def start_task(task: TaskRequest, request: Request):
+    global _process
+    db_path = getattr(request.app.state, "db_path", DEFAULT_DB_PATH)
+    with _lock:
+        _require_idle()
+        cfg = load_settings()
+        if task.directory is not None and task.directory != cfg.directory:
+            raise HTTPException(409, "音乐目录已在其他窗口更改，请刷新后确认目录")
+        if not cfg.directory.strip() or not Path(cfg.directory).is_dir():
+            raise HTTPException(400, "请先在设置里配置存在的音乐目录")
+
+        env = os.environ.copy()
+        secret = ""
+
+        if task.kind == "embed":
+            secret = get_api_key_value()
+            if not secret or not _ready(resolve_ffmpeg_exe):
+                raise HTTPException(400, "向量化需要可用的 API 密钥和 FFmpeg")
+            env["GEMINI_API_KEY"] = secret
+            cmd = [
+                sys.executable, "-X", "utf8", "-u", str(BACKEND_DIR / "embeddings.py"),
+                "--db", str(db_path),
+                "--model", DEFAULT_EMBED_MODEL,
+                "--proxy", cfg.proxy,
+                "run", "--music-dir", cfg.directory, "--mode", cfg.embed_mode, "--dim", str(DEFAULT_EMBED_DIMENSIONS),
+                "--rpm", str(cfg.embed_rpm), "--tpm", str(cfg.embed_tpm), "--rpd", str(cfg.embed_rpd),
+                "--concurrency", str(cfg.embed_concurrency),
+            ]
+            if task.limit:
+                cmd.extend(["--limit", str(task.limit)])
+            if task.retry:
+                cmd.append("--retry-errors")
+        else:
+            cmd = [
+                sys.executable, "-X", "utf8", "-u", str(BACKEND_DIR / "main.py"),
+                "--db", str(db_path),
+                "--music-dir", cfg.directory,
+                "--proxy", cfg.proxy,
+            ]
+            for name in ("rpm", "tpm", "rpd", "concurrency"):
+                cmd.extend([f"--{name}", str(getattr(cfg, name))])
+            cmd.append(task.kind)
+            if task.kind == "scan" and task.metadata_only:
+                cmd.append("--metadata-only")
+            if task.kind == "run":
+                secret = get_api_key_value()
+                if not secret or not _ready(resolve_ffmpeg_exe):
+                    raise HTTPException(400, "打标需要 API 密钥和 FFmpeg")
+                env["GEMINI_API_KEY"] = secret
+                if task.limit:
+                    cmd.extend(["--limit", str(task.limit)])
+                if task.rescan:
+                    cmd.append("--rescan")
+                if task.upgrade:
+                    cmd.append("--upgrade")
+                if not task.retry:
+                    cmd.append("--no-retry-errors")
+
+        env["SONORA_CONTROLLER_PIPE"] = "1"
+
+        _process = subprocess.Popen(
+            cmd,
+            cwd=BACKEND_DIR,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        _output.clear()
+        _job.update(state="running", kind=task.kind, completed=0, failed=0, total=0)
+        refresh = getattr(request.app.state, "refresh_catalogue", lambda: None)
+        early_load = task.kind == "scan" and not task.metadata_only
+        threading.Thread(target=_monitor, args=(_process, secret, refresh, early_load), daemon=True).start()
+        return {"ok": True}
+
+
+@router.post("/stop")
+def stop_task():
+    with _lock:
+        if _job["state"] == "running" and _process is not None and _process.stdin is not None:
+            _process.stdin.close()
+            _job["state"] = "stopping"
+        return {"ok": True}

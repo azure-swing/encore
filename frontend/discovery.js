@@ -1,0 +1,757 @@
+import { showImport } from "./onboarding.js";
+import { applyCoverAmbient, esc } from "./utils.js";
+import { player } from "./player.js";
+import { CLUSTER_PALETTE } from "./palette.js";
+import { adaptPigment, getCanvasTheme, onThemeChange } from "./theme.js";
+
+const PLAY_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M4.2 2.4 13.4 8 4.2 13.6z"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3.5 2.5h3.2v11H3.5zm5.8 0h3.2v11H9.3z"/></svg>';
+const SHUFFLE_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5h2.2a3 3 0 0 1 2.4 1.2l2.8 3.6a3 3 0 0 0 2.4 1.2H14"/><path d="m12 8.5 2 2-2 2"/><path d="M2 11.5h2.2a3 3 0 0 0 2.4-1.2l.4-.5"/><path d="M9.6 6.2l.2-.3a3 3 0 0 1 2.4-1.4H14"/><path d="m12 2.5 2 2-2 2"/></svg>';
+
+const pad = (n) => String(n).padStart(2, "0");
+
+function playBadgeHtml(trackId) {
+  const playing = player.current?.id === trackId && player.isMainPlaying();
+  return `<span class="disc-play-ic" aria-hidden="true">${playing ? PAUSE_SVG : PLAY_SVG}</span>`;
+}
+
+function trackStateClass(trackId) {
+  if (!player.current || player.current.id !== trackId) return "";
+  return player.isMainPlaying() ? "is-current is-playing" : "is-current";
+}
+
+// The server curates features. If it is unavailable, reuse the already loaded songs.
+export function localShelf(tracks, playlist) {
+  const ids = playlist ? new Set(playlist.track_ids) : null;
+  const pool = Array.from(tracks.values()).filter(t => !ids || ids.has(t.id));
+  const start = Math.floor(Math.random() * pool.length);
+  return {
+    empty: !pool.length, scope: { count: pool.length }, offline: true,
+    shelf: pool.slice(start).concat(pool.slice(0, start)).slice(0, 10),
+  };
+}
+
+export class DiscoveryView {
+  constructor(rootEl, callbacks) {
+    this.root = rootEl;
+    this.cb = callbacks;
+    this.data = null;
+    this.galaxy = null;
+    this.playlist = null;
+    this.featureIdx = 0;
+    this.insightIdx = 0;
+    this.miniMapHits = [];
+    this.miniMapHover = null;
+    this.miniMapCanvas = null;
+    this.miniMapTooltip = null;
+    this._ro = null;
+
+    player.onChange(() => this._syncPlaybackStates());
+    onThemeChange(() => this._drawMiniMap());
+  }
+
+  setData(payload, { galaxy, playlist = null, preserveIndices = false } = {}) {
+    this.data = payload;
+    this.galaxy = galaxy;
+    this.playlist = playlist;
+    if (!preserveIndices) {
+      this.featureIdx = 0;
+      this.insightIdx = 0;
+    } else {
+      const fLen = payload?.features?.length || 0;
+      const iLen = payload?.insights?.length || 0;
+      if (this.featureIdx >= fLen) this.featureIdx = 0;
+      if (this.insightIdx >= iLen) this.insightIdx = 0;
+    }
+    this.render();
+  }
+
+  updateShelf(shelfItems) {
+    if (!this.data) return;
+    this.data.shelf = shelfItems || [];
+    const grid = this.root.querySelector("#disc-shelf-grid");
+    if (grid) {
+      grid.innerHTML = this._renderShelfCards(this.data.shelf);
+      this._bindShelfEvents(grid);
+    } else {
+      this.render();
+    }
+  }
+
+  renderEmpty() {
+    this._ro?.disconnect();
+    this.miniMapCanvas = this.miniMapTooltip = this.miniMapHover = this._highlight = null;
+    this.miniMapHits = [];
+    showImport(this.root, this.cb);
+  }
+
+  render() {
+    this._ro?.disconnect();
+    this.miniMapCanvas = this.miniMapTooltip = this.miniMapHover = this._highlight = null;
+    this.miniMapHits = [];
+
+    if (!this.data || this.data.empty) {
+      if (this.playlist) {
+        this.root.innerHTML = `
+          <div class="disc-page">
+            <header class="disc-top">
+              <div class="disc-top-left">
+                <h1 class="disc-page-title">${esc(this.playlist.name)}</h1>
+                <button class="disc-scope-clear" id="disc-clear-pl" type="button">返回全部曲库</button>
+              </div>
+            </header>
+            <p class="muted" style="margin-top:24px;">这份歌单里还没有匹配到本地歌曲。</p>
+          </div>
+        `;
+        this.root.querySelector("#disc-clear-pl")?.addEventListener("click", () => this.cb.onClearPlaylist?.());
+      } else {
+        this.renderEmpty();
+      }
+      return;
+    }
+
+    const { features = [], shelf = [], insights = [] } = this.data;
+    const hasFeature = features.length > 0;
+    const stats = this.cb.getMeta().stats;
+    const localNote = this.data.offline ? "暂时无法加载推荐专题，仍可浏览和播放本地歌曲。" :
+      !stats.tagged_count ? (stats.embedded_count ? "已开启听感漫游。分析标签后，还能按情绪和乐器找歌。" :
+        "现在就能听歌、搜索和收藏。想按听感漫游或生成声音年鉴，可以在曲库管理里选择分析方式。") : "";
+    const hasInsights = insights.length > 0;
+
+    this.root.innerHTML = `
+      <div class="disc-page">
+        ${
+          this.playlist
+            ? `<header class="disc-top">
+                 <div class="disc-top-left">
+                   <h1 class="disc-page-title">${esc(this.playlist.name)}</h1>
+                   <span class="disc-scope-count tnum">${this.data.scope?.count || 0} 首</span>
+                   <button class="disc-scope-clear" id="disc-clear-pl" type="button">回到全部曲库</button>
+                 </div>
+               </header>`
+            : ""
+        }
+        ${localNote ? `<div class="collection-note">
+          <div><strong>${(this.data.scope?.count || 0).toLocaleString("zh-CN")} 首歌</strong>
+          <p>${localNote}</p></div>
+          <button class="btn primary sm" data-local-library>打开曲库</button>
+          <button class="btn sm" data-local-manage>曲库管理</button>
+        </div>` : ""}
+        ${hasFeature ? `<section class="disc-section disc-feature-band" id="disc-feature-band"></section>` : ""}
+        <section class="disc-section disc-shelf-band" id="disc-shelf-band">
+          <div class="disc-sec-head">
+            <h2 class="disc-sec-title">随手翻翻</h2>
+            <button class="disc-subtle-btn" id="disc-shelf-shuffle" type="button">${SHUFFLE_SVG}<span>换一批</span></button>
+          </div>
+          <div class="disc-shelf-grid" id="disc-shelf-grid">${this._renderShelfCards(shelf)}</div>
+        </section>
+        ${hasInsights ? `<section class="disc-section disc-insight-band" id="disc-insight-band"></section>` : ""}
+      </div>
+    `;
+
+    this.root.querySelector("#disc-clear-pl")?.addEventListener("click", () => this.cb.onClearPlaylist?.());
+    this.root.querySelector("#disc-shelf-shuffle")?.addEventListener("click", (e) => {
+      e.currentTarget.blur();
+      this.cb.onShuffleShelf?.();
+    });
+    this.root.querySelector("[data-local-manage]")?.addEventListener("click", this.cb.onOpenManage);
+    this.root.querySelector("[data-local-library]")?.addEventListener("click", this.cb.onOpenLibrary);
+    const shelfGrid = this.root.querySelector("#disc-shelf-grid");
+    if (shelfGrid) this._bindShelfEvents(shelfGrid);
+
+    if (hasFeature) this._renderFeatureSection();
+    if (hasInsights) this._renderInsightSection();
+  }
+
+  /* ==================== LAYER 1: SOUND FEATURE ==================== */
+  _renderFeatureSection() {
+    const band = this.root.querySelector("#disc-feature-band");
+    const features = this.data?.features || [];
+    if (!band || !features.length) return;
+
+    const feat = features[this.featureIdx] || features[0];
+    const tracks = feat.tracks || [];
+    const lead = tracks[0];
+    const companions = tracks.slice(1, 4);
+    if (!lead) return;
+
+    // Gently tint the feature wash from the lead sleeve when no main track overrides ambient
+    if (!player.current && lead.cover_url) {
+      applyCoverAmbient(lead.cover_url);
+    }
+
+    band.innerHTML = `
+      <div class="disc-sec-head">
+        <span class="disc-sec-kicker">${feat.source === "curated" ? "声音特写 · 策展" : "声音特写"}</span>
+        ${
+          features.length > 1
+            ? `<div class="disc-pager">
+                 <span class="disc-pager-num tnum">${pad(this.featureIdx + 1)} / ${pad(features.length)}</span>
+                 <button class="disc-pager-btn" data-feat-step="-1" type="button" aria-label="上一期特写">←</button>
+                 <button class="disc-pager-btn" data-feat-step="1" type="button" aria-label="下一期特写">→</button>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="disc-feat-grid">
+        <div class="disc-feat-lead">
+          <button
+            class="disc-sleeve disc-lead-sleeve ${trackStateClass(lead.id)}"
+            type="button"
+            data-feat-play="0"
+            data-track-id="${lead.id}"
+            data-preview-id="${lead.id}"
+            aria-label="播放《${esc(lead.title)}》"
+          >
+            <img src="${esc(lead.cover_url)}" alt="${esc(lead.title)}" />
+            ${playBadgeHtml(lead.id)}
+          </button>
+          <div class="disc-sleeve-cap disc-lead-cap">
+            <button class="disc-track-title ${trackStateClass(lead.id)}" type="button" data-inspect-id="${lead.id}" data-track-title-id="${lead.id}" title="${esc(lead.title)}">${esc(lead.title)}</button>
+            <button class="disc-track-artist" type="button" data-artist-name="${esc(lead.artist)}" title="${esc(lead.artist)}">${esc(lead.artist)}</button>
+          </div>
+        </div>
+
+        <div class="disc-feat-story">
+          <div class="disc-feat-meta">
+            <span>${esc(feat.label)}</span>
+            <span class="disc-dot" aria-hidden="true">·</span>
+            <span class="tnum">曲库中有 ${feat.total} 首</span>
+          </div>
+          <h1 class="disc-feat-title">${esc(feat.title)}</h1>
+          <p class="disc-feat-cue">${esc(feat.listening_cue)}</p>
+
+          <div class="disc-feat-acts">
+            <button class="disc-play-set-btn" id="disc-feat-play-all" type="button">
+              ${PLAY_SVG}
+              <span>连听这 ${tracks.length} 首</span>
+            </button>
+            <button class="disc-link-btn" id="disc-feat-open-all" type="button">
+              查看全部 <span class="tnum">${feat.total}</span> 首 →
+            </button>
+          </div>
+
+          ${
+            companions.length
+              ? `<div class="disc-feat-comps-wrap">
+                   <div class="disc-comps-label">换着对比听</div>
+                   <div class="disc-feat-comps" style="--comp-cols:${Math.min(3, companions.length)}">
+                     ${companions
+                       .map(
+                         (t, idx) => `
+                       <article class="disc-comp-item">
+                         <button
+                           class="disc-sleeve disc-comp-sleeve ${trackStateClass(t.id)}"
+                           type="button"
+                           data-feat-play="${idx + 1}"
+                           data-track-id="${t.id}"
+                           data-preview-id="${t.id}"
+                           aria-label="播放《${esc(t.title)}》"
+                         >
+                           <img src="${esc(t.cover_url)}" alt="${esc(t.title)}" loading="lazy" />
+                           ${playBadgeHtml(t.id)}
+                         </button>
+                         <div class="disc-sleeve-cap">
+                           <button class="disc-track-title ${trackStateClass(t.id)}" type="button" data-inspect-id="${t.id}" data-track-title-id="${t.id}" title="${esc(t.title)}">${esc(t.title)}</button>
+                           <button class="disc-track-artist" type="button" data-artist-name="${esc(t.artist)}" title="${esc(t.artist)}">${esc(t.artist)}</button>
+                         </div>
+                       </article>
+                     `
+                       )
+                       .join("")}
+                   </div>
+                 </div>`
+              : ""
+          }
+        </div>
+      </div>
+    `;
+
+    band.querySelectorAll("[data-feat-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const step = Number(btn.dataset.featStep);
+        this.featureIdx = (this.featureIdx + step + features.length) % features.length;
+        this._renderFeatureSection();
+      });
+    });
+
+    band.querySelector("#disc-feat-play-all")?.addEventListener("click", () => {
+      player.play(tracks[0], { queue: tracks, forcePreview: false, startAtStart: false });
+    });
+
+    band.querySelector("#disc-feat-open-all")?.addEventListener("click", () => {
+      this.cb.onOpenQuery?.(feat.query);
+    });
+
+    band.querySelectorAll("[data-feat-play]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = tracks[Number(btn.dataset.featPlay)];
+        if (t) player.play(t, { queue: tracks });
+      });
+    });
+    this._bindCommonTrackLinks(band);
+  }
+
+  /* ==================== LAYER 2: CASUAL SHELF ==================== */
+  _renderShelfCards(shelf) {
+    return (shelf || [])
+      .map(
+        (t, idx) => `
+      <article class="disc-shelf-item">
+        <button
+          class="disc-sleeve disc-shelf-sleeve ${trackStateClass(t.id)}"
+          type="button"
+          data-shelf-play="${idx}"
+          data-track-id="${t.id}"
+          data-preview-id="${t.id}"
+          aria-label="播放《${esc(t.title)}》"
+        >
+          <img src="${esc(t.cover_url)}" alt="${esc(t.title)}" loading="lazy" />
+          ${playBadgeHtml(t.id)}
+        </button>
+        <div class="disc-sleeve-cap">
+          <button class="disc-track-title ${trackStateClass(t.id)}" type="button" data-inspect-id="${t.id}" data-track-title-id="${t.id}" title="${esc(t.title)}">${esc(t.title)}</button>
+          <button class="disc-track-artist" type="button" data-artist-name="${esc(t.artist)}" title="${esc(t.artist)}">${esc(t.artist)}</button>
+        </div>
+      </article>
+    `
+      )
+      .join("");
+  }
+
+  _bindShelfEvents(grid) {
+    const shelf = this.data?.shelf || [];
+    grid.querySelectorAll("[data-shelf-play]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = shelf[Number(btn.dataset.shelfPlay)];
+        if (t) player.play(t, { queue: shelf });
+      });
+    });
+    this._bindCommonTrackLinks(grid);
+  }
+
+  /* ==================== LAYER 3: COLLECTION GLANCE ==================== */
+  _renderInsightSection() {
+    const band = this.root.querySelector("#disc-insight-band");
+    const insights = this.data?.insights || [];
+    if (!band || !insights.length) return;
+
+    const ins = insights[this.insightIdx] || insights[0];
+    const hasPairs = Array.isArray(ins.pairs) && ins.pairs.length > 0;
+    const tracks = ins.tracks || [];
+    const legend = ins.map?.legend || [];
+
+    band.innerHTML = `
+      <div class="disc-sec-head">
+        <h2 class="disc-sec-title">曲库一瞥</h2>
+        ${
+          insights.length > 1
+            ? `<div class="disc-pager">
+                 <span class="disc-pager-num tnum">${pad(this.insightIdx + 1)} / ${pad(insights.length)}</span>
+                 <button class="disc-pager-btn" data-ins-step="-1" type="button" aria-label="上一条洞察">←</button>
+                 <button class="disc-pager-btn" data-ins-step="1" type="button" aria-label="下一条洞察">→</button>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="disc-insight-grid">
+        <div class="disc-insight-visual">
+          <div class="disc-mini-map-frame">
+            <canvas class="disc-mini-map" id="disc-mini-map" aria-label="曲库星图缩略分布"></canvas>
+            <span class="disc-mini-hover hidden" aria-hidden="true"></span>
+            <div class="disc-mini-tip hidden" id="disc-mini-tip"></div>
+          </div>
+          <div class="disc-map-foot">
+            <div class="disc-map-legend">
+              ${legend
+                .map(
+                  (item) => `
+                <span class="disc-leg-item">
+                  <i style="background:${esc(item.color)}"></i>
+                  <span>${esc(item.label)}</span>
+                </span>
+              `
+                )
+                .join("")}
+            </div>
+            <button class="disc-link-btn sm" id="disc-ins-open-map" type="button">展开完整星图 ↗</button>
+          </div>
+        </div>
+
+        <div class="disc-insight-body">
+          <span class="disc-sec-kicker">${esc(ins.eyebrow || "曲库全貌")}</span>
+          <h3 class="disc-insight-title">${esc(ins.title)}</h3>
+          <p class="disc-insight-summary">${esc(ins.summary)}</p>
+
+          ${
+            hasPairs
+              ? `<div class="disc-ins-pairs">
+                   ${ins.pairs
+                     .map(
+                       (pair, idx) => `
+                     <div class="disc-ins-pair">
+                       <div class="disc-ins-pair-row">
+                         <div class="disc-ins-mini">
+                           <button class="disc-mini-cover ${trackStateClass(pair.track_a.id)}" type="button" data-pair-play="${idx}:a" data-track-id="${pair.track_a.id}" data-preview-id="${pair.track_a.id}" aria-label="播放《${esc(pair.track_a.title)}》">
+                             <img src="${esc(pair.track_a.cover_url)}" alt="" loading="lazy" />
+                             ${playBadgeHtml(pair.track_a.id)}
+                           </button>
+                           <div class="disc-ins-mini-meta">
+                             <button class="disc-track-title ${trackStateClass(pair.track_a.id)}" type="button" data-inspect-id="${pair.track_a.id}" data-track-title-id="${pair.track_a.id}">${esc(pair.track_a.title)}</button>
+                             <button class="disc-track-artist" type="button" data-artist-name="${esc(pair.track_a.artist)}">${esc(pair.track_a.artist)}</button>
+                           </div>
+                         </div>
+                         <span class="disc-pair-sep" aria-hidden="true">×</span>
+                         <div class="disc-ins-mini">
+                           <button class="disc-mini-cover ${trackStateClass(pair.track_b.id)}" type="button" data-pair-play="${idx}:b" data-track-id="${pair.track_b.id}" data-preview-id="${pair.track_b.id}" aria-label="播放《${esc(pair.track_b.title)}》">
+                             <img src="${esc(pair.track_b.cover_url)}" alt="" loading="lazy" />
+                             ${playBadgeHtml(pair.track_b.id)}
+                           </button>
+                           <div class="disc-ins-mini-meta">
+                             <button class="disc-track-title ${trackStateClass(pair.track_b.id)}" type="button" data-inspect-id="${pair.track_b.id}" data-track-title-id="${pair.track_b.id}">${esc(pair.track_b.title)}</button>
+                             <button class="disc-track-artist" type="button" data-artist-name="${esc(pair.track_b.artist)}">${esc(pair.track_b.artist)}</button>
+                           </div>
+                         </div>
+                       </div>
+                       ${pair.cue ? `<div class="disc-ins-pair-cue">${esc(pair.cue)}</div>` : ""}
+                     </div>
+                   `
+                     )
+                     .join("")}
+                 </div>`
+              : `<div class="disc-ins-tracks">
+                   ${tracks
+                     .map(
+                       (t, idx) => `
+                     <div class="disc-ins-row">
+                       <button class="disc-mini-cover ${trackStateClass(t.id)}" type="button" data-ins-play="${idx}" data-track-id="${t.id}" data-preview-id="${t.id}" aria-label="播放《${esc(t.title)}》">
+                         <img src="${esc(t.cover_url)}" alt="" loading="lazy" />
+                         ${playBadgeHtml(t.id)}
+                       </button>
+                       <div class="disc-ins-row-meta">
+                         <button class="disc-track-title ${trackStateClass(t.id)}" type="button" data-inspect-id="${t.id}" data-track-title-id="${t.id}">${esc(t.title)}</button>
+                         <button class="disc-track-artist" type="button" data-artist-name="${esc(t.artist)}">${esc(t.artist)}</button>
+                       </div>
+                       ${t.insight_note ? `<span class="disc-ins-note">${esc(t.insight_note)}</span>` : ""}
+                     </div>
+                   `
+                     )
+                     .join("")}
+                 </div>`
+          }
+
+          <div class="disc-insight-acts">
+            ${
+              ins.action
+                ? `<button class="disc-link-btn" id="disc-ins-primary-act" type="button">${esc(ins.action.label)} →</button>`
+                : ""
+            }
+            <button class="disc-subtle-btn" id="disc-ins-showcase" type="button">浏览声音年鉴 ↗</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    band.querySelectorAll("[data-ins-step]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const step = Number(btn.dataset.insStep);
+        this.insightIdx = (this.insightIdx + step + insights.length) % insights.length;
+        this._renderInsightSection();
+      });
+    });
+
+    band.querySelectorAll("[data-ins-play]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = tracks[Number(btn.dataset.insPlay)];
+        if (t) player.play(t, { queue: tracks });
+      });
+    });
+
+    band.querySelectorAll("[data-pair-play]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [idxStr, side] = btn.dataset.pairPlay.split(":");
+        const pair = ins.pairs[Number(idxStr)];
+        if (!pair) return;
+        const queue = [pair.track_a, pair.track_b];
+        player.play(side === "b" ? pair.track_b : pair.track_a, { queue });
+      });
+    });
+
+    band.querySelector("#disc-ins-open-map")?.addEventListener("click", () => {
+      const act = ins.action || {};
+      this.cb.onOpenMap?.({
+        colorMode: act.color_mode || "cluster",
+        filterGroup: act.filter_group || null,
+        focusId: act.focus_id || null,
+      });
+    });
+
+    band.querySelector("#disc-ins-primary-act")?.addEventListener("click", () => {
+      const act = ins.action;
+      if (!act) return;
+      if (act.kind === "query" && act.query) {
+        this.cb.onOpenQuery?.(act.query);
+      } else if (act.kind === "map") {
+        this.cb.onOpenMap?.({
+          colorMode: act.color_mode || "cluster",
+          filterGroup: act.filter_group || null,
+          focusId: act.focus_id || null,
+        });
+      } else if (act.kind === "showcase") {
+        this.cb.onOpenShowcase?.();
+      }
+    });
+
+    band.querySelector("#disc-ins-showcase")?.addEventListener("click", () => this.cb.onOpenShowcase?.());
+    this._bindCommonTrackLinks(band);
+
+    this.miniMapCanvas = band.querySelector("#disc-mini-map");
+    this.miniMapTooltip = band.querySelector("#disc-mini-tip");
+    this.miniMapHover = null;
+    this.miniMapHits = [];
+    this.miniMapSize = null;
+    this._bindMiniMapInteractions();
+
+    this._ro?.disconnect();
+    if (this.miniMapCanvas && typeof ResizeObserver !== "undefined") {
+      this._ro = new ResizeObserver(() => this._drawMiniMap());
+      this._ro.observe(this.miniMapCanvas.parentElement);
+    } else this._drawMiniMap();
+  }
+
+  _bindMiniMapInteractions() {
+    const canvas = this.miniMapCanvas;
+    if (!canvas) return;
+    const dot = canvas.parentElement.querySelector(".disc-mini-hover");
+    const tip = this.miniMapTooltip;
+    // Stars and hit positions stay fixed while the pointer moves. Only the
+    // highlighted point and its label need to move, even on a large library.
+    this._highlight = (hit) => {
+      if (hit === this.miniMapHover) return;
+      this.miniMapHover = hit;
+      canvas.style.cursor = hit ? "pointer" : "";
+      dot.classList.toggle("hidden", !hit);
+      tip.classList.toggle("hidden", !hit);
+      if (!hit) return;
+      dot.style.left = tip.style.left = `${hit.x}px`;
+      dot.style.top = `${hit.y}px`;
+      dot.style.backgroundColor = hit.color || this.miniMapSize.accent;
+      dot.classList.toggle("is-pin", !!hit.color);
+      tip.textContent = `${hit.p.title} · ${hit.p.artist}`;
+      tip.style.top = `${hit.y > 40 ? hit.y - 34 : hit.y + 14}px`;
+      // Clamp relative to the label's own width without reading offsetWidth
+      // immediately after changing its text (a forced layout).
+      tip.style.transform = `translateX(clamp(${8 - hit.x}px, -50%, calc(${this.miniMapSize.w - hit.x - 8}px - 100%)))`;
+    };
+    canvas.addEventListener("mousemove", (e) => {
+      const mx = e.offsetX;
+      const my = e.offsetY;
+      let hit = null;
+      let bestD2 = 12 * 12;
+      for (const item of this.miniMapHits) {
+        const d2 = (item.x - mx) ** 2 + (item.y - my) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          hit = item;
+        }
+      }
+      this._highlight(hit);
+    });
+    canvas.addEventListener("mouseleave", () => this._highlight(null));
+    canvas.addEventListener("click", () => {
+      if (!this.miniMapHover) return;
+      const track = this.cb.getTrack?.(this.miniMapHover.p.id);
+      if (track) player.play(track, { queue: [track] });
+    });
+  }
+
+  _drawMiniMap() {
+    const canvas = this.miniMapCanvas;
+    const pts = this.galaxy?.points;
+    const insights = this.data?.insights || [];
+    const ins = insights[this.insightIdx];
+    if (!canvas || !pts?.length || !ins) return;
+    if (!this.root.classList.contains("active")) {
+      this._highlight(null);
+      return;
+    }
+
+    const frame = canvas.parentElement;
+    const w = frame.clientWidth;
+    const h = frame.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const ct = getCanvasTheme();
+    const prev = this.miniMapSize;
+    if (prev && prev.w === w && prev.h === h && prev.dpr === dpr && prev.dark === ct.dark) return;
+    this._highlight(null);
+    this.miniMapSize = { w, h, dpr, dark: ct.dark, accent: ct.accent };
+    frame.style.setProperty("--point-ring", ct.bg);
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = ct.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Coordinate bounds across all galaxy points
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const spanX = Math.max(0.01, maxX - minX);
+    const spanY = Math.max(0.01, maxY - minY);
+    const padPx = 28;
+    const scale = Math.min((w - padPx * 2) / spanX, (h - padPx * 2) / spanY);
+    const ox = (w - spanX * scale) / 2 - minX * scale;
+    const oy = (h - spanY * scale) / 2 - minY * scale;
+    const toScreen = (p) => [p.x * scale + ox, p.y * scale + oy];
+
+    const mapSpec = ins.map || {};
+    const hiSet = new Set(mapSpec.highlight_ids || []);
+    const secSet = new Set(mapSpec.secondary_ids || []);
+    const pinSet = new Set(mapSpec.pin_ids || []);
+    const scopeIds = this.playlist ? new Set(this.playlist.track_ids) : null;
+    const mode = mapSpec.mode || "highlight";
+
+    const posById = new Map();
+    const hits = [];
+
+    // Pass 1: Quiet background stars (full collection silhouette)
+    ctx.fillStyle = ct.dark ? "rgba(255, 255, 255, 0.11)" : "rgba(25, 26, 28, 0.09)";
+    for (const p of pts) {
+      const [sx, sy] = toScreen(p);
+      posById.set(p.id, [sx, sy]);
+      if (hiSet.has(p.id) || secSet.has(p.id) || pinSet.has(p.id)) continue;
+      const inScope = !scopeIds || scopeIds.has(p.id);
+      ctx.globalAlpha = inScope ? 1 : 0.35;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Pass 2: Secondary highlighted set (e.g. second language or core reference)
+    if (secSet.size) {
+      const secColor = mode === "dual" ? "#d4844a" : (ct.dark ? "#6d8ee6" : "#355bc0");
+      ctx.fillStyle = adaptPigment(secColor);
+      ctx.globalAlpha = mode === "outliers" ? 0.55 : 0.72;
+      for (const p of pts) {
+        if (!secSet.has(p.id) || pinSet.has(p.id)) continue;
+        const [sx, sy] = posById.get(p.id);
+        ctx.beginPath();
+        ctx.arc(sx, sy, mode === "outliers" ? 2.6 : 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        hits.push({ x: sx, y: sy, p });
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Pass 3: Primary highlighted set
+    for (const p of pts) {
+      if (!hiSet.has(p.id) || pinSet.has(p.id)) continue;
+      const [sx, sy] = posById.get(p.id);
+      let col = ct.accent;
+      if (mode === "family") {
+        col = adaptPigment(CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || ct.accent);
+      } else if (mode === "dual") {
+        col = adaptPigment("#4c7fd1");
+      } else if (mode === "outliers") {
+        col = adaptPigment("#d44c47");
+      }
+      ctx.fillStyle = col;
+      ctx.globalAlpha = mode === "family" ? 0.72 : 0.82;
+      ctx.beginPath();
+      ctx.arc(sx, sy, mode === "outliers" ? 3.2 : 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      hits.push({ x: sx, y: sy, p });
+    }
+    ctx.globalAlpha = 1;
+
+    // Pass 4: Whisper connection curves for cross-language pairs
+    if (mode === "dual" && Array.isArray(ins.pairs) && ins.pairs.length) {
+      ctx.save();
+      ctx.strokeStyle = ct.dark ? "rgba(255, 255, 255, 0.34)" : "rgba(25, 26, 28, 0.28)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([3, 3]);
+      for (const pair of ins.pairs) {
+        const a = posById.get(pair.track_a.id);
+        const b = posById.get(pair.track_b.id);
+        if (!a || !b) continue;
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Pass 5: Featured pinned tracks (prominent crisp ringed markers)
+    for (const p of pts) {
+      if (!pinSet.has(p.id)) continue;
+      const [sx, sy] = posById.get(p.id);
+      let col = ct.accent;
+      if (mode === "family") {
+        col = adaptPigment(CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || ct.accent);
+      } else if (mode === "dual") {
+        col = adaptPigment(secSet.has(p.id) ? "#d4844a" : "#4c7fd1");
+      } else if (mode === "outliers") {
+        col = adaptPigment("#d44c47");
+      }
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.4, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = ct.bg;
+      ctx.stroke();
+      hits.unshift({ x: sx, y: sy, p, color: col });
+    }
+
+    this.miniMapHits = hits;
+  }
+
+  /* ==================== SHARED HELPERS ==================== */
+  _bindCommonTrackLinks(container) {
+    container.querySelectorAll("[data-inspect-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.cb.onInspect?.(Number(btn.dataset.inspectId));
+      });
+    });
+    container.querySelectorAll("[data-artist-name]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.cb.onArtist?.(btn.dataset.artistName);
+      });
+    });
+  }
+
+  _syncPlaybackStates() {
+    if (!this.root) return;
+    const curId = player.current?.id ?? null;
+    const isPlaying = player.isMainPlaying();
+    this.root.querySelectorAll("[data-track-id]").forEach((el) => {
+      const tid = Number(el.dataset.trackId);
+      const isCur = curId !== null && tid === curId;
+      el.classList.toggle("is-current", isCur);
+      el.classList.toggle("is-playing", isCur && isPlaying);
+      const ic = el.querySelector(".disc-play-ic");
+      if (ic) ic.innerHTML = isCur && isPlaying ? PAUSE_SVG : PLAY_SVG;
+    });
+    this.root.querySelectorAll("[data-track-title-id]").forEach((el) => {
+      const tid = Number(el.dataset.trackTitleId);
+      const isCur = curId !== null && tid === curId;
+      el.classList.toggle("is-current", isCur);
+    });
+  }
+}

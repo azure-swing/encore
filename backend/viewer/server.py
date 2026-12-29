@@ -1,0 +1,1175 @@
+"""FastAPI server for Sonora Atlas — Local Music Constellation & Discovery Viewer."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import csv
+import hashlib
+import io
+import json
+import logging
+import os
+import random
+import re
+import socket
+import sqlite3
+import sys
+import threading
+import uuid
+import urllib.request
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = BACKEND_DIR.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from audio_decrypt import DecryptorNotFoundError, has_decryptor, is_common_audio_ext
+from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, cache_for_database
+from viewer import spectrum
+from viewer.control import router as control_router, stop_task, task_active
+from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
+from viewer.guide import render_guide
+from viewer.media import MediaCache, guess_audio_mime
+from viewer.user_store import UserStore
+
+STATIC_DIR = WORKSPACE_DIR / "frontend"
+CACHE_DIR = DEFAULT_CACHE_DIR
+_reload_lock = threading.Lock()
+log = logging.getLogger(__name__)
+USER_DB_PATH = DATABASE_DIR / "viewer_user.db"
+
+engine: MusicEngine | None = None
+user_store: UserStore | None = None
+media_cache: MediaCache | None = None
+
+
+def _get_engine() -> MusicEngine:
+    assert engine is not None
+    return engine
+
+
+def _get_store() -> UserStore:
+    assert user_store is not None
+    return user_store
+
+
+def _get_media() -> MediaCache:
+    assert media_cache is not None
+    return media_cache
+
+
+def refresh_catalogue() -> bool:
+    """Build a consistent snapshot in a worker. Requests keep using the last good one."""
+    global engine
+    with _reload_lock:
+        db_path = getattr(app.state, "db_path", DEFAULT_DB_PATH)
+        try:
+            if engine is not None and engine.n and not db_path.is_file():
+                raise FileNotFoundError("Catalogue disappeared during reload")
+            updated = MusicEngine(db_path=db_path, cache_dir=CACHE_DIR)
+        except Exception:
+            log.exception("Could not refresh catalogue")
+            app.state.index_error = "索引更新失败，请检查曲库文件与磁盘空间后重试。已有索引仍可使用。"
+            return False
+        updated.revision = uuid.uuid4().hex
+        engine = updated
+        app.state.revision = updated.revision
+        app.state.index_error = ""
+        return True
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global engine, user_store, media_cache, CACHE_DIR
+    db_path = getattr(app.state, "db_path", DEFAULT_DB_PATH).resolve()
+    app.state.db_path = db_path
+    app.state.library_id = _library_id(db_path)
+    app.state.default_library = db_path == DEFAULT_DB_PATH.resolve()
+    CACHE_DIR = cache_for_database(db_path)
+    user_path = USER_DB_PATH if app.state.default_library else db_path.with_name(f"{db_path.stem}.user.db")
+    app.state.user_error = ""
+    try:
+        user_store = UserStore(user_path)
+        user_store.stats()
+    except (OSError, sqlite3.Error):
+        log.exception("Personal library unavailable. Running without personal data.")
+        app.state.user_error = "个人数据暂不可用。请检查个人数据库和目录写入权限后重启。收藏、备注和歌单更改已暂停。"
+        user_store = UserStore(None)
+    media_cache = MediaCache(CACHE_DIR / "covers")
+    app.state.refresh_catalogue = refresh_catalogue
+    engine = None
+    if not refresh_catalogue():
+        engine = MusicEngine(db_path=db_path, cache_dir=CACHE_DIR, empty=True)
+    print(f"[Encore] 已加载 {engine.n} 首歌，含 {engine.tagged_count} 首标签和 {engine.emb_count} 首向量。")
+    if url := getattr(app.state, "open_url", ""):
+        threading.Timer(0.35, webbrowser.open, args=[url]).start()
+    try:
+        yield
+    finally:
+        stop_task()
+        user_store.close()
+
+
+app = FastAPI(title="Encore · Sonora Atlas", lifespan=lifespan)
+app.include_router(control_router)
+app.add_api_route("/guide", render_guide, methods=["GET"], include_in_schema=False)
+
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+def _extract_hostname(host_header: str) -> str:
+    raw = (host_header or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end].lower() if end > 1 else raw.lower()
+    return raw.split(":", 1)[0].strip().lower()
+
+
+@app.middleware("http")
+async def _security_and_cache_headers(request: Request, call_next):
+    allowed = set(_LOCAL_HOSTS)
+    extra_host = getattr(request.app.state, "allowed_host", "")
+    if extra_host and extra_host not in ("0.0.0.0", "::"):
+        allowed.add(extra_host.strip("[]").lower())
+
+    req_host = _extract_hostname(request.headers.get("host", ""))
+    if req_host and req_host not in allowed and extra_host not in ("0.0.0.0", "::"):
+        return JSONResponse({"detail": "Forbidden host header"}, status_code=403)
+
+    library = request.headers.get("x-encore-library")
+    if library and library != getattr(request.app.state, "library_id", None):
+        return JSONResponse({"detail": "此地址已切换曲库，请刷新页面后再操作"}, status_code=409)
+
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        sec_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_site == "cross-site":
+            return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            origin_host = (urlsplit(origin).hostname or "").strip().lower()
+            if origin_host not in allowed and extra_host not in ("0.0.0.0", "::"):
+                return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
+
+        if getattr(request.app.state, "user_error", "") and request.url.path.startswith(("/api/user/", "/api/playlists/")):
+            return JSONResponse({"detail": request.app.state.user_error}, status_code=503)
+
+    resp = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-store, must-revalidate"
+    return resp
+
+
+def _attach_note(track_dict: dict[str, Any], notes_map: dict[int, dict[str, Any]]) -> dict[str, Any]:
+    n = notes_map.get(int(track_dict["id"]))
+    track_dict["user"] = n if n else {"favorite": False, "important": False, "note": "", "updated_at": None}
+    return track_dict
+
+
+# ------------------------------------------------------------------
+# Core API Endpoints
+# ------------------------------------------------------------------
+@app.get("/api/meta")
+def api_meta():
+    eng = _get_engine()
+    store = _get_store()
+    data = eng.get_catalog_meta()
+    data["library_id"] = getattr(app.state, "library_id", "")
+    data["default_library"] = getattr(app.state, "default_library", False)
+    data["revision"] = getattr(eng, "revision", "")
+    data["index_error"] = getattr(app.state, "index_error", "")
+    data["user_error"] = getattr(app.state, "user_error", "")
+    data["task_active"] = task_active()
+    data["user_stats"] = store.stats()
+    data["spectrum_ids"] = spectrum.available_ids(CACHE_DIR / "spectra", eng.tracks, eng.id_to_idx)
+    return data
+
+
+def _resolve_playlist_ids(store: UserStore, playlist_id: int | None) -> set[int] | None:
+    if playlist_id is None:
+        return None
+    pl = store.get_playlist(int(playlist_id))
+    if not pl:
+        return set()
+    return {int(tid) for tid in (pl.get("track_ids") or [])}
+
+
+@app.get("/api/serendipity")
+def api_serendipity(
+    seed: str | None = None,
+    count: int = Query(6, ge=1, le=12),
+    playlist_id: int | None = None,
+):
+    eng = _get_engine()
+    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    cards = eng.get_serendipity_cards(seed=seed, count=count, allowed_ids=allowed)
+    return {"seed": seed or "today", "cards": cards}
+
+
+@app.get("/api/home")
+def api_home(
+    playlist_id: int | None = None,
+    seed: str | None = None,
+    shelf_count: int = Query(10, ge=4, le=20),
+):
+    from viewer.home import build_home_payload
+
+    eng = _get_engine()
+    store = _get_store()
+    default_features = (
+        DATABASE_DIR / "sound_features.json"
+        if getattr(app.state, "default_library", False) else eng.db_path.with_suffix(".features.json")
+    )
+    features_path = getattr(app.state, "sound_features_path", default_features)
+    return build_home_payload(
+        eng,
+        notes_map=store.get_all_notes(),
+        playlists=store.list_playlists(),
+        playlist_id=playlist_id,
+        seed=seed,
+        shelf_count=shelf_count,
+        features_path=features_path,
+    )
+
+
+@app.get("/api/random")
+def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
+    eng = _get_engine()
+    if eng.n == 0:
+        raise HTTPException(404, "曲库为空，请先在「曲库管理」扫描音乐目录")
+    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    pool = [
+        i
+        for i, t in enumerate(eng.tracks)
+        if (cluster_id is None or t["cluster_id"] == cluster_id)
+        and (allowed is None or t["id"] in allowed)
+    ]
+    if not pool:
+        raise HTTPException(404, "当前范围内没有可播放的歌曲")
+    idx = random.choice(pool)
+    return {"track": eng.brief_track(idx)}
+
+
+@app.get("/api/search")
+def api_search(q: str = "", limit: int = Query(24, ge=1, le=80)):
+    eng = _get_engine()
+    notes = _get_store().get_all_notes()
+    items = [_attach_note(t, notes) for t in eng.search_tracks(q, limit=limit)]
+    return {"items": items}
+
+
+@app.get("/api/track/{track_id}")
+def api_track(track_id: int):
+    eng = _get_engine()
+    store = _get_store()
+    prof = eng.full_profile(track_id)
+    if prof is None:
+        raise HTTPException(404, "Track not found")
+    prof["user"] = store.get_track_note(track_id)
+    return prof
+
+
+@app.get("/api/roam/{track_id}")
+def api_roam(
+    track_id: int,
+    lens: str = "hybrid",
+    exclude_same_artist: bool = True,
+    limit: int = Query(8, ge=3, le=12),
+    exclude: str = "",
+    playlist_id: int | None = None,
+):
+    eng = _get_engine()
+    store = _get_store()
+    valid_lenses = {"hybrid", "vector", "mood", "timbre", "groove", "contrast"}
+    if lens not in valid_lenses:
+        lens = "hybrid"
+    exc_ids = set()
+    if exclude.strip():
+        for part in exclude.split(","):
+            if part.strip().isdigit():
+                exc_ids.add(int(part.strip()))
+    fb_map = store.get_feedback_map()
+    allowed = _resolve_playlist_ids(store, playlist_id)
+    res = eng.get_neighbors(
+        track_id=track_id,
+        lens=lens,
+        exclude_same_artist=exclude_same_artist,
+        limit=limit,
+        exclude_ids=exc_ids,
+        feedback_map=fb_map,
+        allowed_ids=allowed,
+    )
+    if res is None:
+        raise HTTPException(404, "Track not found")
+    notes = store.get_all_notes()
+    _attach_note(res["center"], notes)
+    for nb in res["neighbors"]:
+        _attach_note(nb["track"], notes)
+    return res
+
+
+@app.get("/api/explain/{id_a}/{id_b}")
+def api_explain(id_a: int, id_b: int, lens: str = "hybrid"):
+    eng = _get_engine()
+    store = _get_store()
+    ia = eng.id_to_idx.get(id_a)
+    ib = eng.id_to_idx.get(id_b)
+    if ia is None or ib is None:
+        raise HTTPException(404, "Track not found")
+    return {
+        "track_a": eng.brief_track(ia),
+        "track_b": eng.brief_track(ib),
+        "explain": eng.explain_pair(ia, ib, lens=lens),
+        "feedback": store.get_feedback_for_pair(id_a, id_b, lens=lens),
+    }
+
+
+@app.get("/api/bridge")
+def api_bridge(
+    src: int,
+    dst: int,
+    avoid_same_artist: bool = True,
+    alt: int = Query(0, ge=0, le=5),
+    playlist_id: int | None = None,
+):
+    eng = _get_engine()
+    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    res = eng.find_bridge(src, dst, avoid_same_artist=avoid_same_artist, alt_seed=alt, allowed_ids=allowed)
+    if res is None:
+        raise HTTPException(404, "Cannot find a bridge between these tracks")
+    return res
+
+
+@app.get("/api/bridge/random-pair")
+def api_bridge_random_pair(playlist_id: int | None = None):
+    eng = _get_engine()
+    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    pair = eng.random_distant_pair(allowed_ids=allowed)
+    if pair is None:
+        raise HTTPException(404, "曲库至少需要 2 首曲目才能寻找桥梁")
+    a, b = pair
+    return {"src": eng.brief_track(eng.id_to_idx[a]), "dst": eng.brief_track(eng.id_to_idx[b])}
+
+
+@app.get("/api/galaxy")
+def api_galaxy():
+    eng = _get_engine()
+    return eng.get_galaxy_payload()
+
+
+@app.get("/api/galaxy/projection")
+def api_galaxy_projection(method: str = Query("tsne")):
+    eng = _get_engine()
+    try:
+        return eng.get_projection(method)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/portrait")
+def api_portrait():
+    eng = _get_engine()
+    store = _get_store()
+    data = eng.get_portrait()
+    data["user_stats"] = store.stats()
+    return data
+
+
+@app.get("/api/crate")
+def api_crate(
+    shelf: str = "all",
+    shelf_id: str = "",
+    playlist_id: int | None = None,
+    seed: str | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(32, ge=1, le=120),
+):
+    from viewer.crate import build_crate_payload
+
+    eng = _get_engine()
+    store = _get_store()
+    return build_crate_payload(
+        eng,
+        notes_map=store.get_all_notes(),
+        playlists=store.list_playlists(),
+        shelf=shelf,
+        shelf_id=shelf_id,
+        playlist_id=playlist_id,
+        seed=seed,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@app.get("/api/crate/related/{track_id}")
+def api_crate_related(track_id: int, playlist_id: int | None = None):
+    from viewer.crate import build_related_sleeves
+
+    eng = _get_engine()
+    if track_id not in eng.id_to_idx:
+        raise HTTPException(404, "Track not found")
+    store = _get_store()
+    allowed = _resolve_playlist_ids(store, playlist_id)
+    items = build_related_sleeves(
+        eng,
+        track_id,
+        notes_map=store.get_all_notes(),
+        allowed_ids=allowed,
+    )
+    return {"track_id": track_id, "items": items}
+
+
+@app.get("/api/showcase")
+def api_showcase(
+    playlist_id: int | None = None,
+    seed: str | None = None,
+):
+    from viewer.showcase import build_showcase_payload
+
+    eng = _get_engine()
+    store = _get_store()
+    return build_showcase_payload(
+        eng,
+        notes_map=store.get_all_notes(),
+        playlists=store.list_playlists(),
+        playlist_id=playlist_id,
+        seed=seed,
+    )
+
+
+@app.get("/api/showcase/more")
+def api_showcase_more(
+    playlist_id: int | None = None,
+    page: int = Query(1, ge=1, le=500),
+    seed: str | None = None,
+):
+    from viewer.showcase import build_showcase_more
+
+    eng = _get_engine()
+    store = _get_store()
+    return build_showcase_more(
+        eng,
+        notes_map=store.get_all_notes(),
+        playlists=store.list_playlists(),
+        playlist_id=playlist_id,
+        page=page,
+        seed=seed,
+    )
+
+
+@app.get("/api/artist/{artist_name:path}")
+def api_artist(artist_name: str):
+    eng = _get_engine()
+    store = _get_store()
+    res = eng.get_artist_page(artist_name)
+    if res is None:
+        raise HTTPException(404, "Artist not found")
+    notes = store.get_all_notes()
+    for t in res["tracks"]:
+        _attach_note(t, notes)
+    return res
+
+
+@app.get("/api/album")
+def api_album(name: str, artist: str = ""):
+    eng = _get_engine()
+    store = _get_store()
+    res = eng.get_album_page(name, artist_hint=artist)
+    if res is None:
+        raise HTTPException(404, "Album not found")
+    notes = store.get_all_notes()
+    for t in res["tracks"]:
+        _attach_note(t, notes)
+    return res
+
+
+@app.get("/api/quiz/scene")
+def api_quiz_scene():
+    return _get_engine().get_scene_quiz()
+
+
+@app.get("/api/facets/suggest")
+def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
+    return {"items": _get_engine().suggest_facets(q, limit=limit)}
+
+
+class HistRequest(BaseModel):
+    score_id: str
+    track_ids: list[int] | None = None
+
+
+@app.post("/api/facets/histogram")
+def api_facets_histogram(req: HistRequest):
+    res = _get_engine().facet_histogram(req.score_id, req.track_ids)
+    if res is None:
+        raise HTTPException(404, "Score dimension not found")
+    return res
+
+
+class QueryRequest(BaseModel):
+    conditions: list[dict[str, Any]] = Field(default_factory=list)
+    text: str = ""
+    sort: str = "match"
+    limit: int = Field(default=100, ge=1, le=400)
+    playlist_id: int | None = None
+
+
+@app.post("/api/query")
+def api_query(req: QueryRequest):
+    eng = _get_engine()
+    store = _get_store()
+    notes = store.get_all_notes()
+    allowed = _resolve_playlist_ids(store, req.playlist_id)
+    conds = []
+    for c in req.conditions:
+        if c.get("type") == "favorite":
+            fav_ids = [tid for tid, n in notes.items() if n.get("favorite")]
+            conds.append({**c, "track_ids": fav_ids})
+        else:
+            conds.append(c)
+    res = eng.query_tracks(conds, text=req.text, sort=req.sort, limit=req.limit, allowed_ids=allowed)
+    for item in res["items"]:
+        _attach_note(item, notes)
+    return res
+
+
+class EmbedQueryRequest(BaseModel):
+    calibrate_image: bool = True
+    local_only: bool = False
+    text: str = Field(default="", max_length=4000)
+    image_data_url: str | None = None
+    limit: int = Field(default=30, ge=1, le=100)
+    playlist_id: int | None = None
+
+
+_ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+_MAX_EMBED_IMAGE_BYTES = 6 * 1024 * 1024
+
+
+def _decode_image_data_url(data_url: str) -> tuple[bytes, str]:
+    m = re.match(r"^data:([a-zA-Z0-9/+.-]+);base64,(.+)$", data_url.strip(), flags=re.DOTALL)
+    if not m:
+        raise HTTPException(400, "图片格式无效，请上传 PNG / JPG / WebP / GIF 图片")
+    mime = m.group(1).lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime not in _ALLOWED_IMAGE_MIMES:
+        raise HTTPException(400, f"不支持的图片类型：{mime}")
+    try:
+        raw = base64.b64decode(m.group(2), validate=True)
+    except Exception:
+        raise HTTPException(400, "图片 Base64 解码失败")
+    if not raw:
+        raise HTTPException(400, "图片内容为空")
+    if len(raw) > _MAX_EMBED_IMAGE_BYTES:
+        raise HTTPException(413, "图片过大，请控制在 6 MB 以内")
+    return raw, mime
+
+
+@app.post("/api/query/embed")
+async def api_query_embed(req: EmbedQueryRequest):
+    from embeddings import DEFAULT_EMBED_MODEL, EmbeddingConfig, embed_multimodal_async
+    from viewer.control import get_api_key_value, load_settings
+
+    text = (req.text or "").strip()
+    image_bytes: bytes | None = None
+    image_mime = "image/jpeg"
+    if req.image_data_url:
+        image_bytes, image_mime = _decode_image_data_url(req.image_data_url)
+
+    if not text and not image_bytes:
+        raise HTTPException(400, "请输入描述文字或上传一张图片")
+
+    eng = _get_engine()
+    if not eng.n:
+        raise HTTPException(400, "请先扫描本地音乐目录")
+    store = _get_store()
+    allowed = _resolve_playlist_ids(store, req.playlist_id)
+
+    def local_result(reason: str) -> dict:
+        if not text:
+            raise HTTPException(400, f"{reason}。图片需要在线匹配，请添加文字或改用标签筛选。")
+        items = eng.search_local(text, req.limit, allowed)
+        notes = store.get_all_notes()
+        for item in items:
+            _attach_note(item, notes)
+        return {
+            "mode": "local", "model": None, "centered": False, "prompt_tokens": 0,
+            "notice": reason + ("，此次仅使用文字" if image_bytes else ""),
+            "total": len(items), "items": items,
+        }
+
+    if req.local_only:
+        return local_result("仅匹配本地曲目信息和已有标签")
+    if not eng.emb_count or (allowed is not None and not any(
+        t["has_embedding"] and t["id"] in allowed for t in eng.tracks
+    )):
+        return local_result("当前范围还没有音频向量")
+    if eng.embedding_model != DEFAULT_EMBED_MODEL:
+        return local_result("本地向量与当前检索模型不兼容")
+    api_key = get_api_key_value()
+    if not api_key:
+        return local_result("未设置 Gemini 密钥")
+
+    cfg = load_settings()
+    emb_cfg = EmbeddingConfig(
+        db_path=eng.db_path,
+        model=DEFAULT_EMBED_MODEL,
+        dimensions=eng.embed_dim or 3072,
+        proxy_url=cfg.proxy or None,
+        api_key=api_key,
+        timeout_sec=12.0,
+        max_retries=0,
+    )
+    try:
+        qvec, prompt_tokens = await embed_multimodal_async(
+            text=text or None,
+            image_bytes=image_bytes,
+            image_mime=image_mime,
+            config=emb_cfg,
+        )
+    except Exception:
+        return local_result("在线检索暂时不可用，请检查密钥、网络或配额")
+
+    mode = "multimodal" if (text and image_bytes) else ("image" if image_bytes else "text")
+    ranking_mode = mode
+    if mode == "image" and (not req.calibrate_image or DEFAULT_EMBED_MODEL != IMAGE_MEAN_MODEL):
+        ranking_mode = "raw"
+    centered = eng.has_modality_centroid(ranking_mode, qvec)
+    try:
+        items = eng.search_by_embedding(qvec, limit=req.limit, allowed_ids=allowed, mode=ranking_mode)
+    except ValueError:
+        return local_result("返回的向量与曲库不兼容")
+    notes = store.get_all_notes()
+    for item in items:
+        _attach_note(item, notes)
+    return {
+        "mode": mode,
+        "model": DEFAULT_EMBED_MODEL,
+        "centered": centered,
+        "prompt_tokens": prompt_tokens,
+        "total": len(items),
+        "items": items,
+    }
+
+
+# ------------------------------------------------------------------
+# External Playlists (stored in viewer_user.db, read-only against music_tags.db)
+# ------------------------------------------------------------------
+class PlaylistImportRequest(BaseModel):
+    url_or_id: str
+    source: str = "auto"
+
+
+class NeteaseImportRequest(BaseModel):
+    url_or_id: str
+
+
+def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str, Any]:
+    from viewer.control import load_settings
+    from viewer.playlists import DOMESTIC_SOURCES, detect_playlist_source, fetch_playlist, match_playlist_tracks
+
+    raw = (raw_url_or_id or "").strip()
+    if not raw:
+        raise HTTPException(400, "请粘贴歌单链接或歌单 ID")
+
+    src = (source or "auto").strip().lower()
+    if src == "auto":
+        try:
+            src = detect_playlist_source(raw)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    cfg = load_settings()
+    attempts: list[str | None]
+    if src in DOMESTIC_SOURCES:
+        attempts = [None, cfg.proxy] if cfg.proxy else [None]
+    else:
+        attempts = [cfg.proxy, None] if cfg.proxy else [None]
+
+    remote = None
+    last_exc: Exception | None = None
+    for proxy_opt in attempts:
+        try:
+            remote = fetch_playlist(raw, source=src, proxy_url=proxy_opt)
+            break
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            last_exc = exc
+
+    if remote is None:
+        raise HTTPException(502, str(last_exc or "导入歌单失败"))
+
+    eng = _get_engine()
+    res = match_playlist_tracks(remote["tracks"], eng.tracks, source=remote["source"])
+    saved = _get_store().upsert_playlist(
+        source=remote["source"],
+        source_id=remote["source_id"],
+        name=remote["name"],
+        cover_url=remote.get("cover_url") or "",
+        total_count=int(remote["total_count"]),
+        matched=res["matched"],
+        unmatched=res["unmatched"],
+        by_ncm_id=int(res["stats"]["by_ncm_id"]),
+        by_meta=int(res["stats"]["by_meta"]),
+    )
+    out: dict[str, Any] = {
+        "playlist": saved,
+        "stats": res["stats"],
+    }
+    if remote.get("warning"):
+        out["warning"] = remote["warning"]
+    return out
+
+
+@app.get("/api/playlists")
+def api_list_playlists():
+    return {"items": _get_store().list_playlists()}
+
+
+@app.get("/api/playlists/{playlist_id}")
+def api_get_playlist(playlist_id: int):
+    pl = _get_store().get_playlist(playlist_id)
+    if not pl:
+        raise HTTPException(404, "歌单不存在")
+    return pl
+
+
+@app.post("/api/playlists/import")
+def api_import_playlist(req: PlaylistImportRequest):
+    return _import_playlist_impl(req.url_or_id, source=req.source)
+
+
+@app.post("/api/playlists/import/netease")
+def api_import_netease_playlist(req: NeteaseImportRequest):
+    return _import_playlist_impl(req.url_or_id, source="netease")
+
+
+@app.delete("/api/playlists/{playlist_id}")
+def api_delete_playlist(playlist_id: int):
+    ok = _get_store().delete_playlist(playlist_id)
+    if not ok:
+        raise HTTPException(404, "歌单不存在")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------
+# Personal Layer (viewer_user.db)
+# ------------------------------------------------------------------
+class NoteUpdate(BaseModel):
+    favorite: bool | None = None
+    important: bool | None = None
+    note: str | None = None
+
+
+@app.post("/api/user/track/{track_id}")
+def api_update_note(track_id: int, req: NoteUpdate):
+    eng = _get_engine()
+    if track_id not in eng.id_to_idx:
+        raise HTTPException(404, "Track not found")
+    updated = _get_store().update_track_note(
+        track_id=track_id,
+        favorite=req.favorite,
+        important=req.important,
+        note=req.note,
+    )
+    return {"track_id": track_id, "user": updated}
+
+
+class FeedbackRequest(BaseModel):
+    track_a: int
+    track_b: int
+    lens: str = "hybrid"
+    verdict: int = Field(..., ge=-1, le=1)
+
+
+@app.post("/api/user/feedback")
+def api_set_feedback(req: FeedbackRequest):
+    eng = _get_engine()
+    if req.track_a not in eng.id_to_idx or req.track_b not in eng.id_to_idx:
+        raise HTTPException(404, "Track not found")
+    res = _get_store().set_link_feedback(req.track_a, req.track_b, req.verdict, req.lens)
+    return res
+
+
+class RoamLogRequest(BaseModel):
+    from_track_id: int | None = None
+    to_track_id: int
+    lens: str = "hybrid"
+
+
+@app.post("/api/user/roam")
+def api_log_roam(req: RoamLogRequest):
+    _get_store().record_roam(req.to_track_id, req.lens, req.from_track_id)
+    return {"ok": True}
+
+
+@app.get("/api/user/favorites")
+def api_user_favorites():
+    eng = _get_engine()
+    notes = _get_store().get_all_notes()
+    items = []
+    for tid, n in notes.items():
+        if (n["favorite"] or n["important"] or n["note"].strip()) and tid in eng.id_to_idx:
+            t = eng.brief_track(eng.id_to_idx[tid])
+            t["user"] = n
+            items.append(t)
+    items.sort(key=lambda x: x["user"]["updated_at"] or "", reverse=True)
+    return {"items": items}
+
+
+@app.post("/api/admin/reload")
+def api_admin_reload():
+    if not refresh_catalogue():
+        raise HTTPException(503, app.state.index_error)
+    eng = _get_engine()
+    return {"ok": True, "track_count": eng.n, "tagged_count": eng.tagged_count,
+            "clusters": len(eng.clusters), "revision": eng.revision}
+
+
+@app.post("/api/user/clear-roam-history")
+def api_clear_roam_history():
+    _get_store().clear_roam_history()
+    return {"ok": True}
+
+
+@app.post("/api/user/clear-feedback")
+def api_clear_feedback():
+    _get_store().clear_feedback()
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------
+# Exports (M3U / CSV)
+# ------------------------------------------------------------------
+class ExportRequest(BaseModel):
+    track_ids: list[int]
+    name: str = "sonora_playlist"
+
+
+def _content_disposition(name: str, fallback: str, ext: str) -> str:
+    safe = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", name).strip("_") or fallback
+    ascii_safe = re.sub(r"[^A-Za-z0-9_-]+", "_", safe).strip("_") or fallback
+    if safe == ascii_safe:
+        return f'attachment; filename="{ascii_safe}.{ext}"'
+    encoded = quote(f"{safe}.{ext}", safe="")
+    return f'attachment; filename="{ascii_safe}.{ext}"; filename*=UTF-8\'\'{encoded}'
+
+
+@app.post("/api/export/m3u")
+def api_export_m3u(req: ExportRequest):
+    eng = _get_engine()
+    lines = ["#EXTM3U", f"#PLAYLIST:{req.name}"]
+    for tid in req.track_ids:
+        idx = eng.id_to_idx.get(int(tid))
+        if idx is None:
+            continue
+        t = eng.tracks[idx]
+        dur = int(round(t["duration_sec"]))
+        lines.append(f"#EXTINF:{dur},{t['artist']} - {t['title']}")
+        lines.append(t["file_path"])
+    content = "\r\n".join(lines) + "\r\n"
+    return Response(
+        content=content.encode("utf-8-sig"),
+        media_type="audio/x-mpegurl; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(req.name, "playlist", "m3u8")},
+    )
+
+
+@app.post("/api/export/csv")
+def api_export_csv(req: ExportRequest):
+    eng = _get_engine()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["ID", "标题", "艺人", "专辑", "时长(秒)", "BPM", "语言", "年代", "调性", "声音家族", "能量", "明朗度", "文件路径"])
+    for tid in req.track_ids:
+        idx = eng.id_to_idx.get(int(tid))
+        if idx is None:
+            continue
+        b = eng.brief_track(idx)
+        t = eng.tracks[idx]
+        writer.writerow([
+            t["id"], t["title"], t["artist"], t["album"], round(t["duration_sec"], 1),
+            t["bpm"] or "", t["language_zh"], t["era_zh"], t["tonality_zh"],
+            t["cluster_name"], b["energy"], b["valence"], t["file_path"],
+        ])
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(req.name, "tracks", "csv")},
+    )
+
+
+# ------------------------------------------------------------------
+# Cover Art & Audio Streaming (with Range + optional in-memory plugin decrypt)
+# ------------------------------------------------------------------
+@app.get("/api/cover/{track_id}")
+def api_cover(track_id: int):
+    eng = _get_engine()
+    idx = eng.id_to_idx.get(track_id)
+    if idx is None:
+        raise HTTPException(404, "Track not found")
+    t = eng.tracks[idx]
+    data, mime = _get_media().get_cover(
+        track_id=track_id,
+        file_path=Path(t["file_path"]),
+        title=t["title"],
+        artist=t["artist"],
+        color_hex=t["cluster_color"],
+    )
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
+@app.get("/api/spectrum/{track_id}", response_class=Response)
+def api_spectrum(track_id: int):
+    eng = _get_engine()
+    idx = eng.id_to_idx.get(track_id)
+    if idx is None:
+        raise HTTPException(404, "Track not found")
+    path = Path(eng.tracks[idx]["file_path"])
+    try:
+        png = spectrum.thumbnail_path(track_id, path, CACHE_DIR / "spectra").read_bytes()
+    except OSError:
+        # Prepared thumbnails only. Scrolling must never start an audio analysis.
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+
+def _parse_range(range_header: str | None, total_len: int) -> tuple[int, int] | None:
+    if not range_header or not range_header.startswith("bytes="):
+        return None
+    spec = range_header[6:].strip()
+    if "," in spec or total_len <= 0:
+        return None
+    if "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    try:
+        if start_s == "":
+            length = int(end_s)
+            start = max(0, total_len - length)
+            end = total_len - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else total_len - 1
+    except ValueError:
+        return None
+    if start >= total_len or start < 0 or end < start:
+        return None
+    end = min(end, total_len - 1)
+    return start, end
+
+
+def _checked_range(header: str | None, size: int) -> tuple[int, int] | None:
+    result = _parse_range(header, size)
+    if header and header.startswith("bytes=") and result is None:
+        raise HTTPException(416, "请求的音频位置超出范围", headers={"Content-Range": f"bytes */{size}"})
+    return result
+
+
+@app.get("/api/audio/{track_id}")
+def api_audio(track_id: int, request: Request, compat: bool = False):
+    eng = _get_engine()
+    idx = eng.id_to_idx.get(track_id)
+    if idx is None:
+        raise HTTPException(404, "Track not found")
+    t = eng.tracks[idx]
+    fpath = Path(t["file_path"])
+    if not fpath.is_file():
+        raise HTTPException(404, "找不到音频文件，请检查磁盘或重新扫描目录")
+
+    range_header = request.headers.get("range")
+    track_ext = t["ext"].lower()
+    if compat or not is_common_audio_ext(track_ext):
+        if not is_common_audio_ext(track_ext) and not has_decryptor(track_ext):
+            raise HTTPException(
+                501,
+                f"本机暂不支持 {track_ext} 文件，请使用可直接播放的音频格式",
+            )
+        try:
+            audio_bytes, mime = _get_media().audio_bytes(track_id, fpath, compatible=compat)
+        except DecryptorNotFoundError as exc:
+            raise HTTPException(501, "缺少此音频格式的本地插件") from exc
+        except Exception as exc:
+            raise HTTPException(422, "无法读取此音频，请检查文件或本地插件") from exc
+        total = len(audio_bytes)
+        rng = _checked_range(range_header, total)
+        if rng:
+            start, end = rng
+            return Response(
+                content=audio_bytes[start : end + 1],
+                status_code=206,
+                media_type=mime,
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Content-Range": f"bytes {start}-{end}/{total}",
+                    "Content-Length": str(end - start + 1),
+                },
+            )
+        return Response(
+            content=audio_bytes,
+            media_type=mime,
+            headers={"Accept-Ranges": "bytes", "Content-Length": str(total)},
+        )
+
+    # Direct file stream with HTTP Range support
+    total = fpath.stat().st_size
+    mime = guess_audio_mime(fpath)
+    rng = _checked_range(range_header, total)
+
+    def iter_file(start: int, end: int):
+        chunk = 64 * 1024
+        with fpath.open("rb") as f:
+            f.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                buf = f.read(min(chunk, remaining))
+                if not buf:
+                    break
+                remaining -= len(buf)
+                yield buf
+
+    if rng:
+        start, end = rng
+        return StreamingResponse(
+            iter_file(start, end),
+            status_code=206,
+            media_type=mime,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Content-Length": str(end - start + 1),
+            },
+        )
+    return FileResponse(path=str(fpath), media_type=mime, headers={"Accept-Ranges": "bytes"})
+
+
+# ------------------------------------------------------------------
+# Static SPA
+# ------------------------------------------------------------------
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+def index():
+    idx_file = STATIC_DIR / "index.html"
+    if not idx_file.is_file():
+        return JSONResponse({"status": "static assets missing"}, status_code=503)
+    return FileResponse(str(idx_file))
+
+
+def _probe_host(host: str) -> str:
+    if host in ("0.0.0.0", ""):
+        return "127.0.0.1"
+    if host == "::":
+        return "::1"
+    return host
+
+
+def _library_id(db_path: Path) -> str:
+    # Distinguish installations and catalogues without returning a private filesystem path.
+    paths = (WORKSPACE_DIR, db_path.resolve())
+    key = "\0".join(os.path.normcase(str(path)) for path in paths)
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+
+
+@app.get("/api/instance")
+def api_instance():
+    return {"encore": app.state.library_id}
+
+
+def _is_sonora_running(host: str, port: int, db_path: Path, timeout: float = 0.5) -> bool:
+    probe = _probe_host(host)
+    url_host = f"[{probe}]" if ":" in probe else probe
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://{url_host}:{port}/api/instance", timeout=timeout) as resp:
+            return resp.status == 200 and json.loads(resp.read(256)) == {"encore": _library_id(db_path)}
+    except (OSError, ValueError):
+        return False
+
+
+def _can_bind(host: str, port: int) -> bool:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    family, socktype, proto, _, sockaddr = infos[0]
+    with socket.socket(family, socktype, proto) as sock:
+        try:
+            sock.bind(sockaddr)
+            return True
+        except OSError:
+            return False
+
+
+def _resolve_port(host: str, preferred_port: int, auto_port: bool, max_tries: int = 20, *, db_path: Path = DEFAULT_DB_PATH) -> tuple[int | None, bool]:
+    """Return (port, already_running). When auto_port is True, scan nearby ports."""
+    limit = max_tries if auto_port else 1
+    free_port: int | None = None
+    for port in range(preferred_port, min(65536, preferred_port + limit)):
+        if _can_bind(host, port):
+            if free_port is None:
+                free_port = port
+        elif _is_sonora_running(host, port, db_path):
+            return port, True
+    return free_port, False
+
+
+def main() -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Sonora Atlas — Local Music Constellation Viewer")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--auto-port", action="store_true", help="Fallback to a nearby free port if busy")
+    parser.add_argument("--open", action="store_true", help="Open browser automatically")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    args = parser.parse_args()
+
+    if not 1 <= args.port <= 65535:
+        parser.error("端口必须在 1 到 65535 之间")
+    args.db = args.db.expanduser().resolve()
+    port, already_running = _resolve_port(args.host, args.port, auto_port=args.auto_port, db_path=args.db)
+    if already_running and port is not None:
+        url = f"http://{_probe_host(args.host)}:{port}/"
+        print(f"[Sonora Atlas] Already running at {url}")
+        if args.open:
+            webbrowser.open(url)
+        return
+    if port is None:
+        print(
+            f"[Sonora Atlas] ERROR: Port {args.port} on {args.host} is unavailable "
+            "(occupied by another process or reserved by Windows). "
+            "Try passing --port <other> or --auto-port."
+        )
+        sys.exit(1)
+
+    app.state.db_path = args.db
+    app.state.allowed_host = args.host
+    url = f"http://{_probe_host(args.host)}:{port}/"
+    if port != args.port:
+        print(f"[Sonora Atlas] Port {args.port} is unavailable; using {url} instead.")
+    app.state.open_url = url if args.open else ""
+    print(f"[Sonora Atlas] Starting at {url}")
+    uvicorn.run(app, host=args.host, port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

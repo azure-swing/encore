@@ -1,0 +1,2271 @@
+import { api, esc } from "./utils.js";
+import { player } from "./player.js";
+import { CLUSTER_PALETTE, QUAD_COLOR as QUAD_PALETTE, QUAD_ORDER } from "./palette.js";
+import { getCanvasTheme } from "./theme.js";
+import { drawSky, fitArtwork, starGlow } from "./press-art.js";
+
+const ATLAS = {
+  ...getCanvasTheme(true),
+  bg: "#090b1b", accent: "#ffce82", accentLine: "#fff0bcdd",
+  pillBg: "#080d22d9", tipBg: "#11132af5", outOfPl: "#606789",
+};
+const pigments = new Map();
+function starlight(hex) {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return ATLAS.accent;
+  if (!pigments.has(hex)) {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    const gain = 188 / Math.max(130, ...rgb);
+    pigments.set(hex, "#" + rgb.map(n => Math.round(56 + n * gain).toString(16).padStart(2, "0")).join(""));
+  }
+  return pigments.get(hex);
+}
+
+const SLEEVE_ZOOM = 1.85;
+const FULL_SLEEVE_ZOOM = 2.7;
+
+const COLOR_MODES = [
+  ["cluster", "家族", "按整体音色、编曲与听感自动聚成的声音家族；星团视图下点击图例会自动定位。"],
+  ["quad", "情绪", "按明朗度与能量划分的 5 类情绪象限：热烈 / 激荡 / 忧郁 / 惬意 / 平和。"],
+  ["mood", "氛围", "歌曲最鲜明的氛围气质（如励志昂扬、苦乐参半、浪漫甜蜜等），无突出偏向的归为「常规氛围」。"],
+  ["lang", "语言", "按识别到的主唱语言分组（日语 / 英语 / 国语 / 粤语 / 纯音乐等），直观查看不同语种的分布。"],
+  ["era", "年代", "按编曲与混音听感判断的年代风格（1960前复古 → 2020s 现代及经典原声），并非实际发行年份。"],
+  ["bpm_band", "速度", "按本地测得的 BPM 划分 6 档速度区间（<90 / 90–115 / 115–140 / 140–170 / 170+ 及未测）。"],
+];
+
+const PROJECTION_METHODS = [
+  ["tsne", "星团", "星团聚类 (t-SNE · 默认)：最擅长把听起来像的歌聚成清晰的星团，便于发现同气质曲群。"],
+  ["pca", "全局", "全局投影 (PCA)：按整体听感差异拉开大方向布局，忠实反映宏观远近。"],
+  ["isomap", "渐变", "连续渐变 (Isomap)：顺着曲风的平滑过渡铺开，最适合看风格如何一步步演变。"],
+  ["mds", "距离", "真实距离 (MDS)：尽量保持任意两首歌之间的真实听感远近关系。"],
+  ["spectral", "骨架", "关联骨架 (Spectral)：按歌曲邻近网络展开，常呈现星系臂和分叉桥梁结构。"],
+  ["lle", "丝带", "丝带展开 (LLE)：顺着局部邻近关系铺展，常把曲库拉成层叠丝带状分布。"],
+  ["ica", "独立轴", "隐藏维度 (ICA)：剥离出彼此独立的隐藏听感方向，有时能挖出意想不到的风格对立轴。"],
+];
+
+const AXIS_DEFS = [
+  { key: "embed", short: "星图默认", label: "星图降维布局 (默认)", get: null },
+  { key: "axis_valence", short: "明朗度", label: "低沉 — 明朗", low: "低沉", high: "明朗", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[0] : p.valence) },
+  { key: "energy", short: "能量强度", label: "克制 — 高能", low: "克制", high: "高能", anchor: 2.75, unit: "", get: (p) => p.energy },
+  { key: "axis_tension", short: "张力紧绷", label: "松弛 — 紧绷", low: "松弛", high: "紧绷", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[1] : null) },
+  { key: "axis_warmth", short: "冷暖音色", label: "清冷 — 温暖", low: "清冷", high: "温暖", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[2] : null) },
+  { key: "axis_scale", short: "空间格局", label: "私密 — 宏大", low: "私密", high: "宏大", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[3] : null) },
+  { key: "axis_tone", short: "基调气质", label: "庄重 — 俏皮", low: "庄重", high: "俏皮", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[4] : null) },
+  { key: "electronic", short: "电子比例", label: "原声 — 电子", low: "原声", high: "电子", anchor: 2.5, unit: "", get: (p) => p.electronic },
+  { key: "bpm", short: "BPM 速度", label: "慢速 — 快速", low: "慢速", high: "快速", anchor: null, unit: "", digits: 0, get: (p) => p.bpm },
+  { key: "duration", short: "曲目时长", label: "短曲 — 长曲", low: "短", high: "长", anchor: null, unit: "s", digits: 0, get: (p) => p.duration_sec },
+];
+const AXIS_BY_KEY = Object.fromEntries(AXIS_DEFS.map((a) => [a.key, a]));
+
+// Palette imported from ./palette.js (single source of truth across views & backend)
+
+const MOOD_PALETTE = {
+  励志昂扬: "#e8cb68",
+  苦乐参半: "#6a96e0",
+  浪漫甜蜜: "#ec8cb8",
+  梦幻漂浮: "#b084e3",
+  性感微醺: "#e89b5c",
+  激进愤怒: "#e87373",
+  舞台咏叹: "#dce1ec",
+  催眠迷幻: "#62c5e8",
+  神秘幽深: "#59c4b0",
+  怀旧追忆: "#d9b38c",
+  畅快高扬: "#9fd16b",
+  狂喜飞升: "#9fd16b",
+  诡异惊悚: "#d97ee0",
+  常规氛围: "#4c5261",
+};
+
+const LANG_PALETTE = {
+  日语: "#6fb3e8",
+  英语: "#e89b5c",
+  "纯音乐/无词": "#70c994",
+  国语: "#e87373",
+  粤语: "#a67be8",
+  多语混唱: "#e6cf6a",
+  韩语: "#ec8cb8",
+};
+
+const ERA_ORDER = [
+  "1960前复古",
+  "60–70年代",
+  "80年代",
+  "90年代",
+  "2000s 千禧",
+  "2010s 质感",
+  "2020s 现代",
+  "经典原声",
+];
+const ERA_PALETTE = {
+  "1960前复古": "#c48d5e",
+  "60–70年代": "#e89b5c",
+  "80年代": "#ec8cb8",
+  "90年代": "#a67be8",
+  "2000s 千禧": "#6a96e0",
+  "2010s 质感": "#59c4b0",
+  "2020s 现代": "#e6cf6a",
+  经典原声: "#d8dce6",
+};
+
+const BPM_BAND_ORDER = [
+  "慢速 <90",
+  "中慢 90–115",
+  "中速 115–140",
+  "偏快 140–170",
+  "高速 170+",
+  "未测",
+];
+const BPM_BAND_PALETTE = {
+  "慢速 <90": "#6a96e0",
+  "中慢 90–115": "#62c5e8",
+  "中速 115–140": "#78c99d",
+  "偏快 140–170": "#e6cf6a",
+  "高速 170+": "#e87b68",
+  未测: "#4c5261",
+};
+
+const FALLBACK_COLORS = [
+  "#62c5e8", "#e89b5c", "#9fd16b", "#d97ee0", "#ec8cb8", "#e6cf6a", "#6a96e0", "#dce1ec",
+];
+
+function computeQuad(p) {
+  const v = Array.isArray(p.mood_axes) && p.mood_axes.length === 5 ? Number(p.mood_axes[0]) : Number(p.valence ?? 2.5);
+  const e = Number.isFinite(Number(p.energy)) ? Number(p.energy) : 2.75;
+  const dv = v - 2.5;
+  const de = e - 2.75;
+  if (Math.abs(dv) < 0.3 && Math.abs(de) < 0.3) return "平和";
+  if (dv >= 0) return de >= 0 ? "热烈" : "惬意";
+  return de >= 0 ? "激荡" : "忧郁";
+}
+
+function computeBpmBand(bpm) {
+  if (typeof bpm !== "number" || !Number.isFinite(bpm) || bpm <= 0) return "未测";
+  if (bpm < 90) return "慢速 <90";
+  if (bpm < 115) return "中慢 90–115";
+  if (bpm < 140) return "中速 115–140";
+  if (bpm < 170) return "偏快 140–170";
+  return "高速 170+";
+}
+
+export class MapView {
+  constructor(rootEl, { onRoam }) {
+    this.root = rootEl;
+    this.onRoam = onRoam;
+    this.data = null;
+    this.colorMode = "cluster"; // cluster | quad | mood | lang | era | bpm_band
+    this.viewMode = "2d"; // 2d | 3d
+    this.projection = "tsne"; // tsne | pca | isomap | mds | spectral | lle | ica
+    this.projCache = new Map();
+    this.projLoading = null;
+    this.curPos3D = null;
+    this.xAxis = "embed";
+    this.yAxis = "embed";
+    this.filterGroup = null; // string key matching active colorMode, or null
+    this.playlistFilter = null; // { id, name, idSet } | null
+    this.search = "";
+    this.hovered = null;
+    this.selected = null;
+    this.route = [];
+    this.routeHits = [];
+    this.sleeves = [];
+
+    // Camera & smooth orientation morph state
+    this.camX = 0;
+    this.camY = 0;
+    this.zoom = 1.0;
+    this.dragging = false;
+    this.lastX = 0;
+    this.lastY = 0;
+    this.moved = false;
+
+    // 3D orbit camera & CD cover cache
+    this.yaw = 0.42;
+    this.pitch = 0.22;
+    this.zoom3d = 1.1;
+    this.glows = new Map();
+    this.fieldCache = null;
+    this.pan3dX = 0;
+    this.pan3dY = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.autoRotate = false;
+    this.orbitRafId = null;
+    this.coverCache = new Map(); // id -> { crisp, mid, far } | "loading" | "error"
+    this.coverQueue = [];
+    this.coverQueuedSet = new Set();
+    this.coverActiveLoads = 0;
+    this.coverRedrawTimer = null;
+    this._projected3d = [];
+
+    this.canvas = null;
+    this.ctx = null;
+    this.idMap = new Map();
+    this.rafId = null;
+    this.animToken = 0;
+    this.curPos = null;
+    this.targetPos = null;
+    this.axisRanges = {};
+    this._rangesDataRef = null;
+
+    this._groupsDataRef = null;
+    this.colorGroups = {};
+    this.ptGroupKey = {};
+    this.ptGroupColor = {};
+    this._hudHeight = 96;
+    this._railWidth = 96;
+    this._yRailWidth = 76;
+    this._xBarHeight = 52;
+  }
+
+  _buildColorGroups() {
+    if (!this.data) return;
+    const pts = this.data.points;
+    const clusters = this.data.clusters;
+    this._groupsDataRef = this.data;
+
+    const buildCategorical = (mode, keyFn, palette, fixedOrder = null, tailKey = null) => {
+      const counts = new Map();
+      const keys = new Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        const k = keyFn(pts[i]);
+        keys[i] = k;
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+
+      let orderedKeys;
+      if (fixedOrder) {
+        orderedKeys = fixedOrder.filter((k) => counts.has(k));
+        for (const k of counts.keys()) {
+          if (!orderedKeys.includes(k)) orderedKeys.push(k);
+        }
+      } else {
+        orderedKeys = [...counts.keys()].sort((a, b) => {
+          if (tailKey && a === tailKey) return 1;
+          if (tailKey && b === tailKey) return -1;
+          return (counts.get(b) || 0) - (counts.get(a) || 0);
+        });
+      }
+
+      const colorMap = new Map();
+      let fbIdx = 0;
+      const groups = orderedKeys.map((k) => {
+        const col = palette[k] || FALLBACK_COLORS[fbIdx++ % FALLBACK_COLORS.length];
+        colorMap.set(k, col);
+        return { key: k, label: k, color: col, count: counts.get(k) || 0 };
+      });
+
+      this.colorGroups[mode] = groups;
+      this.ptGroupKey[mode] = keys;
+      this.ptGroupColor[mode] = keys.map((k) => colorMap.get(k) || "#7c7c86");
+    };
+
+    // 1. Song families (using high-contrast CLUSTER_PALETTE override)
+    const cKeys = pts.map((p) => String(p.c));
+    this.colorGroups.cluster = clusters.map((c, idx) => ({
+      key: String(c.id),
+      label: c.name,
+      color: CLUSTER_PALETTE[idx % CLUSTER_PALETTE.length] || c.color,
+      count: c.count,
+      cx: c.cx,
+      cy: c.cy,
+    }));
+    this.ptGroupKey.cluster = cKeys;
+    this.ptGroupColor.cluster = pts.map(
+      (p) => CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || clusters[p.c]?.color || "#7c7c86"
+    );
+
+    // 2. Mood quadrants (absolute anchors matching Library view)
+    buildCategorical("quad", computeQuad, QUAD_PALETTE, QUAD_ORDER);
+
+    // 3. Atmosphere tags (v1.6 mood_tag)
+    buildCategorical("mood", (p) => (p.mood && p.mood.trim()) || "常规氛围", MOOD_PALETTE, null, "常规氛围");
+
+    // 4. Language
+    buildCategorical("lang", (p) => (p.lang && p.lang.trim()) || "未知", LANG_PALETTE, null, "未知");
+
+    // 5. Era feel
+    buildCategorical("era", (p) => (p.era && p.era.trim()) || "未知", ERA_PALETTE, ERA_ORDER, "未知");
+
+    // 6. BPM bands
+    buildCategorical("bpm_band", (p) => computeBpmBand(p.bpm), BPM_BAND_PALETTE, BPM_BAND_ORDER, "未测");
+  }
+
+  _isEmbedView() {
+    return this.xAxis === "embed" && this.yAxis === "embed";
+  }
+
+  _buildAxisRanges() {
+    if (!this.data) return;
+    const pts = this.data.points;
+    this._rangesDataRef = this.data;
+    this.fieldCache = null;
+    this.indexById = new Map(pts.map((p, i) => [p.id, i]));
+    this.incoming = new Uint32Array(pts.length);
+    for (const p of pts) {
+      for (const neighbor of p.nn || []) {
+        const i = this.indexById.get(neighbor);
+        if (i !== undefined) this.incoming[i]++;
+      }
+    }
+    if (!pts.length) return;
+    const ranges = {};
+
+    for (const def of AXIS_DEFS) {
+      if (def.key === "embed") {
+        let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+        for (const p of pts) {
+          if (p.x < xmin) xmin = p.x;
+          if (p.x > xmax) xmax = p.x;
+          if (p.y < ymin) ymin = p.y;
+          if (p.y > ymax) ymax = p.y;
+        }
+        ranges.embedX = { min: xmin, max: xmax };
+        ranges.embedY = { min: ymin, max: ymax };
+        continue;
+      }
+      const vals = [];
+      for (const p of pts) {
+        const v = Number(def.get(p));
+        if (Number.isFinite(v)) vals.push(v);
+      }
+      if (!vals.length) {
+        ranges[def.key] = { min: 0, max: 5 };
+        continue;
+      }
+      vals.sort((a, b) => a - b);
+      // Slight 1%-99% winsorize for duration/bpm so single outliers don't compress the plot
+      const loIdx = def.key === "duration" || def.key === "bpm" ? Math.floor(vals.length * 0.01) : 0;
+      const hiIdx = def.key === "duration" || def.key === "bpm" ? Math.ceil(vals.length * 0.99) - 1 : vals.length - 1;
+      const min = vals[Math.max(0, loIdx)];
+      const max = vals[Math.max(loIdx + 1, hiIdx)];
+      ranges[def.key] = { min, max: max > min ? max : min + 1 };
+    }
+    this.axisRanges = ranges;
+
+    if (!this.curPos || this.curPos.length !== pts.length * 2) {
+      this.curPos = this._computeTargetPos(this.xAxis, this.yAxis);
+      this.targetPos = this.curPos;
+    }
+  }
+
+  _axisNorm(defKey, p, isY) {
+    if (defKey === "embed") {
+      return isY ? p.y : p.x;
+    }
+    const def = AXIS_BY_KEY[defKey];
+    const r = this.axisRanges[defKey];
+    const raw = def?.get ? Number(def.get(p)) : NaN;
+    if (!r || !Number.isFinite(raw)) return isY ? -1.04 : -1.04;
+    const t = Math.max(0, Math.min(1, (raw - r.min) / (r.max - r.min)));
+    // Canvas Y grows downward, so high Y values map to negative world Y (top)
+    const span = t * 1.9 - 0.95;
+    return isY ? -span : span;
+  }
+
+  _computeTargetPos(xKey, yKey) {
+    const pts = this.data.points;
+    const out = new Float32Array(pts.length * 2);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (xKey === "embed" && yKey === "embed") {
+        out[i * 2] = p.x;
+        out[i * 2 + 1] = p.y;
+      } else {
+        out[i * 2] = this._axisNorm(xKey, p, false);
+        out[i * 2 + 1] = this._axisNorm(yKey, p, true);
+      }
+    }
+    return out;
+  }
+
+  _animateToAxes() {
+    if (this._rangesDataRef !== this.data) this._buildAxisRanges();
+    const target = this._computeTargetPos(this.xAxis, this.yAxis);
+    if (!this.curPos || this.curPos.length !== target.length) {
+      this.curPos = target;
+      this.targetPos = target;
+      this.draw();
+      return;
+    }
+    const from = new Float32Array(this.curPos);
+    this.targetPos = target;
+    this.animToken += 1;
+    const token = this.animToken;
+    const dur = 560;
+    const t0 = performance.now();
+
+    const step = (now) => {
+      if (token !== this.animToken) return;
+      const p = Math.min(1, (now - t0) / dur);
+      const e = 1 - Math.pow(1 - p, 3);
+      for (let i = 0; i < this.curPos.length; i++) {
+        this.curPos[i] = from[i] + (target[i] - from[i]) * e;
+      }
+      this.rafId = p < 1 ? requestAnimationFrame(step) : null;
+      this.draw();
+    };
+    this.rafId = requestAnimationFrame(step);
+  }
+
+  _ptCoords(idx) {
+    if (this.curPos) return [this.curPos[idx * 2], this.curPos[idx * 2 + 1]];
+    const p = this.data.points[idx];
+    return [p.x, p.y];
+  }
+
+  _hasNative3D() {
+    const p0 = this.data?.points?.[0];
+    return Boolean(p0 && typeof p0.z3 === "number" && Number.isFinite(p0.z3));
+  }
+
+  _ptCoords3D(idx) {
+    const p = this.data.points[idx];
+    if (this._isEmbedView()) {
+      if (this.curPos3D && this.curPos3D.length === this.data.points.length * 3) {
+        return [this.curPos3D[idx * 3], this.curPos3D[idx * 3 + 1], this.curPos3D[idx * 3 + 2]];
+      }
+      if (typeof p.x3 === "number" && typeof p.y3 === "number" && typeof p.z3 === "number") {
+        return [p.x3, p.y3, p.z3];
+      }
+      const ez = Number.isFinite(Number(p.energy)) ? (Number(p.energy) - 2.75) / 1.8 : 0;
+      return [p.x, p.y, Math.max(-0.95, Math.min(0.95, ez))];
+    }
+    const [wx, wy] = this._ptCoords(idx);
+    const wz =
+      this.curPos3D && this.curPos3D.length === this.data.points.length * 3
+        ? this.curPos3D[idx * 3 + 2]
+        : typeof p.z3 === "number" && Number.isFinite(p.z3)
+          ? p.z3
+          : Math.max(-0.95, Math.min(0.95, ((Number(p.energy) || 2.75) - 2.75) / 1.8));
+    return [wx, wy, wz];
+  }
+
+  _buildCurrentPos3D() {
+    if (!this.data?.points?.length) return new Float32Array(0);
+    const pts = this.data.points;
+    const out = new Float32Array(pts.length * 3);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (typeof p.x3 === "number" && typeof p.y3 === "number" && typeof p.z3 === "number") {
+        out[i * 3] = p.x3;
+        out[i * 3 + 1] = p.y3;
+        out[i * 3 + 2] = p.z3;
+      } else {
+        const ez = Number.isFinite(Number(p.energy)) ? (Number(p.energy) - 2.75) / 1.8 : 0;
+        out[i * 3] = p.x;
+        out[i * 3 + 1] = p.y;
+        out[i * 3 + 2] = Math.max(-0.95, Math.min(0.95, ez));
+      }
+    }
+    return out;
+  }
+
+  async _setProjection(method) {
+    if (!this.data || !method || method === this.projection || this.projLoading === method) return;
+    const projSel = this.root.querySelector("#map-proj-select");
+    this.projLoading = method;
+    if (projSel) projSel.classList.add("is-loading");
+
+    try {
+      let payload = this.projCache.get(method);
+      if (!payload) {
+        payload = await api(`/api/galaxy/projection?method=${encodeURIComponent(method)}`);
+        this.projCache.set(method, payload);
+      }
+      if (this.projLoading !== method) return;
+      this.projection = method;
+      if (projSel) projSel.classList.remove("is-loading");
+
+      this._syncMapControls();
+      const pts = this.data.points;
+      const c2 = payload.coords_2d || [];
+      const c3 = payload.coords_3d || [];
+      const from2 = this.curPos ? new Float32Array(this.curPos) : this._computeTargetPos(this.xAxis, this.yAxis);
+      const from3 = this.curPos3D ? new Float32Array(this.curPos3D) : this._buildCurrentPos3D();
+
+      for (let i = 0; i < pts.length; i++) {
+        if (c2[i]) {
+          pts[i].x = c2[i][0];
+          pts[i].y = c2[i][1];
+        }
+        if (c3[i]) {
+          pts[i].x3 = c3[i][0];
+          pts[i].y3 = c3[i][1];
+          pts[i].z3 = c3[i][2];
+        }
+      }
+      if (Array.isArray(payload.clusters)) {
+        const byId = new Map(payload.clusters.map((c) => [c.id, c]));
+        for (const cl of this.data.clusters) {
+          const upd = byId.get(cl.id);
+          if (!upd) continue;
+          cl.cx = upd.cx;
+          cl.cy = upd.cy;
+          cl.cx3 = upd.cx3;
+          cl.cy3 = upd.cy3;
+          cl.cz3 = upd.cz3;
+        }
+        if (this.colorGroups.cluster) {
+          for (const g of this.colorGroups.cluster) {
+            const upd = byId.get(Number(g.key));
+            if (!upd) continue;
+            g.cx = upd.cx;
+            g.cy = upd.cy;
+            g.cx3 = upd.cx3;
+            g.cy3 = upd.cy3;
+            g.cz3 = upd.cz3;
+          }
+        }
+      }
+
+      this._buildAxisRanges();
+      const target2 = this._computeTargetPos(this.xAxis, this.yAxis);
+      const target3 = this._buildCurrentPos3D();
+      this.curPos = new Float32Array(from2);
+      this.curPos3D = new Float32Array(from3);
+
+      this.animToken += 1;
+      const token = this.animToken;
+      const dur = 620;
+      const t0 = performance.now();
+      const step = (now) => {
+        if (token !== this.animToken) return;
+        const p = Math.min(1, (now - t0) / dur);
+        const e = 1 - Math.pow(1 - p, 3);
+        for (let i = 0; i < this.curPos.length; i++) {
+          this.curPos[i] = from2[i] + (target2[i] - from2[i]) * e;
+        }
+        for (let i = 0; i < this.curPos3D.length; i++) {
+          this.curPos3D[i] = from3[i] + (target3[i] - from3[i]) * e;
+        }
+        this.rafId = p < 1 ? requestAnimationFrame(step) : null;
+        this.draw();
+      };
+      this.rafId = requestAnimationFrame(step);
+    } catch (err) {
+      console.warn("[projection] switch failed:", err);
+      if (projSel) projSel.classList.remove("is-loading");
+    } finally {
+      if (this.projLoading === method) this.projLoading = null;
+    }
+  }
+
+  _project3D(wx, wy, wz) {
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+
+    const x1 = wx * cy + wz * sy;
+    const z1 = -wx * sy + wz * cy;
+    const y2 = wy * cp - z1 * sp;
+    const z2 = wy * sp + z1 * cp;
+
+    const camDist = 3.25;
+    const depth = camDist + z2;
+    if (depth <= 0.35) return null;
+
+    const fov = 2.75;
+    const persp = fov / depth;
+    const scale = this._baseScale() * this.zoom3d * persp;
+    const cx = this._railWidth + Math.max(120, this.w - this._railWidth - this._yRailWidth) / 2;
+    const cyS = this._hudHeight + Math.max(120, this.h - this._hudHeight - this._xBarHeight) / 2;
+    return {
+      sx: cx + (x1 + this.pan3dX) * scale,
+      sy: cyS + (y2 + this.pan3dY) * scale,
+      z: z2,
+      persp,
+    };
+  }
+
+  _enqueueCovers3D() {
+    if (!this.data?.points?.length) return;
+    const pts = this.data.points;
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    const candidates = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (this.coverCache.has(p.id) || this.coverQueuedSet.has(p.id)) continue;
+      const [wx, wy, wz] = this._ptCoords3D(i);
+      const z1 = -wx * sy + wz * cy;
+      const z2 = wy * sp + z1 * cp;
+      candidates.push([z2, p.id]);
+    }
+    // Load foreground (closest to camera) CD sleeves first
+    candidates.sort((a, b) => a[0] - b[0]);
+    for (const [, id] of candidates) {
+      this.coverQueue.push(id);
+      this.coverQueuedSet.add(id);
+    }
+    this._pumpCoverQueue();
+  }
+
+  _pumpCoverQueue() {
+    const MAX_CONCURRENT = 10;
+    while (this.coverActiveLoads < MAX_CONCURRENT && this.coverQueue.length > 0) {
+      const id = this.coverQueue.shift();
+      this.coverQueuedSet.delete(id);
+      if (this.coverCache.has(id)) continue;
+      this.coverCache.set(id, "loading");
+      this.coverActiveLoads += 1;
+
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        try {
+          const iw = img.naturalWidth || img.width || 72;
+          const ih = img.naturalHeight || img.height || 72;
+          const side = Math.min(iw, ih);
+          const ox = (iw - side) / 2;
+          const oy = (ih - side) / 2;
+
+          const crisp = document.createElement("canvas");
+          crisp.width = crisp.height = 72;
+          const cctx = crisp.getContext("2d");
+          cctx.imageSmoothingQuality = "high";
+          cctx.beginPath();
+          cctx.roundRect(0, 0, 72, 72, 2);
+          cctx.clip();
+          cctx.drawImage(img, ox, oy, side, side, 0, 0, 72, 72);
+
+          // Blur the silhouette too. A quarter-width margin on each side keeps
+          // the soft edge intact. Filtering is done once, never during orbit.
+          const defocus = (blur, brightness, saturation) => {
+            const layer = document.createElement("canvas");
+            layer.width = layer.height = 36;
+            const painter = layer.getContext("2d");
+            painter.filter = `blur(${blur}px) brightness(${brightness}) saturate(${saturation})`;
+            painter.drawImage(crisp, 6, 6, 24, 24);
+            return layer;
+          };
+          const mid = defocus(1.15, 0.66, 0.78);
+          const far = defocus(2.7, 0.48, 0.55);
+          this.coverCache.set(id, { crisp, mid, far });
+        } catch {
+          this.coverCache.set(id, "error");
+        }
+        this.coverActiveLoads -= 1;
+        this._scheduleCoverRedraw();
+        this._pumpCoverQueue();
+      };
+      img.onerror = () => {
+        this.coverCache.set(id, "error");
+        this.coverActiveLoads -= 1;
+        this._pumpCoverQueue();
+      };
+      img.src = `/api/cover/${id}`;
+    }
+  }
+
+  _scheduleCoverRedraw() {
+    if (this.coverRedrawTimer) return;
+    this.coverRedrawTimer = setTimeout(() => {
+      this.coverRedrawTimer = null;
+      if (this.root.classList.contains("active") && (this.viewMode === "3d" || this.zoom >= SLEEVE_ZOOM)) {
+        this.draw();
+      }
+    }, 60);
+  }
+
+  _ensureOrbitLoop() {
+    if (this.orbitRafId) return;
+    const tick = () => {
+      this.orbitRafId = null;
+      if (this.viewMode !== "3d" || !this.root.classList.contains("active")) return;
+
+      let dirty = false;
+      if (!this.dragging) {
+        if (Math.abs(this.velYaw) > 0.00015 || Math.abs(this.velPitch) > 0.00015) {
+          this.yaw += this.velYaw;
+          this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch + this.velPitch));
+          this.velYaw *= 0.91;
+          this.velPitch *= 0.91;
+          dirty = true;
+        } else {
+          this.velYaw = 0;
+          this.velPitch = 0;
+          if (this.autoRotate) {
+            this.yaw += 0.0032;
+            dirty = true;
+          }
+        }
+      }
+      if (dirty) {
+        this.draw();
+      }
+      if (this.autoRotate || Math.abs(this.velYaw) > 0.00015 || Math.abs(this.velPitch) > 0.00015) {
+        this.orbitRafId = requestAnimationFrame(tick);
+      }
+    };
+    this.orbitRafId = requestAnimationFrame(tick);
+  }
+
+  _setViewMode(mode) {
+    if (mode !== "2d" && mode !== "3d") return;
+    if (this.viewMode === mode) return;
+    if (mode === "3d" && this.route.length) this.setRoute([]);
+    this.viewMode = mode;
+    this.root.querySelectorAll("[data-vmode]").forEach((b) => b.classList.toggle("active", b.dataset.vmode === mode));
+    const spinBtn = this.root.querySelector("#map-spin-btn");
+    const hint = this.root.querySelector("#map-3d-hint");
+    const minimap = this.root.querySelector("#map-3d-minimap");
+    const axesPanel = this.root.querySelector("#map-axes-panel");
+    if (spinBtn) spinBtn.classList.toggle("hidden", mode !== "3d");
+    if (hint) hint.classList.toggle("hidden", mode !== "3d");
+    if (minimap) minimap.classList.toggle("hidden", mode !== "3d");
+    if (axesPanel) axesPanel.classList.toggle("hidden", mode === "3d");
+    if (mode === "3d") {
+      this._enqueueCovers3D();
+      this._ensureOrbitLoop();
+    } else if (this.orbitRafId) {
+      cancelAnimationFrame(this.orbitRafId);
+      this.orbitRafId = null;
+    }
+    this._measureHud();
+    this.draw();
+  }
+
+  async ensureLoaded(focusTrackId = null) {
+    if (!this.data) {
+      this.data = await api("/api/galaxy");
+      this.idMap.clear();
+      for (const p of this.data.points) this.idMap.set(p.id, p);
+      this._buildAxisRanges();
+      this._buildColorGroups();
+      this.renderShell();
+    } else {
+      if (this._rangesDataRef !== this.data) this._buildAxisRanges();
+      if (this._groupsDataRef !== this.data) {
+        this._buildColorGroups();
+        this._renderChips();
+      }
+    }
+    this._resize();
+    this._measureHud();
+    if (this.viewMode === "3d") this._ensureOrbitLoop();
+    if (focusTrackId && this.idMap.has(focusTrackId)) {
+      this.hovered = null;
+      const idx = this.data.points.findIndex((x) => x.id === focusTrackId);
+      const p = this.data.points[idx];
+      const [wx, wy] = this._ptCoords(idx);
+      if (this.selected !== p) {
+        this._setViewMode("2d");
+        this.camX = -wx;
+        this.camY = -wy;
+        this.zoom = Math.max(2.8, this.zoom);
+      }
+      this.selected = p;
+      this._updateCard();
+    }
+    this.draw();
+  }
+
+  async openWithPreset({ colorMode = null, filterGroup = null, focusId = null } = {}) {
+    await this.ensureLoaded(focusId);
+    const validModes = new Set(COLOR_MODES.map(([id]) => id));
+    if (colorMode && validModes.has(colorMode)) {
+      this.colorMode = colorMode;
+    }
+    this.filterGroup = filterGroup ?? null;
+    if (!focusId) {
+      this.hovered = null;
+      this.selected = null;
+      this._updateCard();
+      this._setViewMode("2d");
+      this.camX = 0;
+      this.camY = 0;
+      this.zoom = 1.0;
+    }
+    this._renderChips();
+    const leg = this.root.querySelector(".map-legend");
+    if (leg && colorMode && !focusId) leg.open = true;
+    this.draw();
+  }
+
+  _measureHud() {
+    const hud = this.root.querySelector(".map-hud-top");
+    const shell = this.canvas?.parentElement;
+    this._hudHeight = hud && hud.offsetHeight > 0 ? hud.offsetHeight + 22 : 68;
+    this._xBarHeight = 24;
+    this._railWidth = 28;
+    this._yRailWidth = 28;
+    if (shell) {
+      shell.style.setProperty("--tools-top", `${this._hudHeight}px`);
+    }
+  }
+
+  _syncMapControls() {
+    const legendLbl = this.root.querySelector("#map-legend-label");
+    if (legendLbl) {
+      legendLbl.textContent = COLOR_MODES.find(([id]) => id === this.colorMode)[1] + "图例";
+    }
+    const projSel = this.root.querySelector("#map-proj-select");
+    if (projSel) {
+      projSel.value = this.projection;
+      const pMeta = PROJECTION_METHODS.find(([id]) => id === this.projection);
+      if (pMeta) projSel.title = pMeta[2];
+    }
+    const colSel = this.root.querySelector("#map-color-select");
+    if (colSel) colSel.value = this.colorMode;
+    const xSel = this.root.querySelector("#map-xaxis-select");
+    if (xSel) xSel.value = this.xAxis;
+    const ySel = this.root.querySelector("#map-yaxis-select");
+    if (ySel) ySel.value = this.yAxis;
+    const axesReset = this.root.querySelector("#map-axes-reset");
+    if (axesReset) axesReset.classList.toggle("hidden", this._isEmbedView());
+
+    const current = this.root.querySelector("#map-group-current");
+    const group = this.colorGroups[this.colorMode]?.find((g) => g.key === this.filterGroup);
+    if (current) {
+      current.hidden = !group;
+      current.textContent = group ? `${group.label}  ×` : "";
+      current.title = group ? `清除筛选 · ${group.label}` : "";
+    }
+    for (const btn of this.root.querySelectorAll(".map-vmode-panel button, .map-chip")) {
+      btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
+    }
+  }
+
+  _renderChips() {
+    const bar = this.root.querySelector("#map-chips-bar");
+    if (!bar) return;
+    const groups = this.colorGroups[this.colorMode] || [];
+    bar.innerHTML = groups
+      .map(
+        (g) => `
+      <button class="map-chip ${this.filterGroup === g.key ? "active" : ""}" data-gkey="${esc(g.key)}" title="${esc(g.label)} · ${g.count} 首">
+        <span class="map-chip-dot" style="background:${starlight(g.color)}"></span>
+        <span class="map-chip-lbl">${esc(g.label)}</span>
+        <span class="map-chip-cnt tnum">${g.count}</span>
+      </button>`
+      )
+      .join("");
+
+    bar.querySelectorAll(".map-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const key = chip.dataset.gkey;
+        this.filterGroup = this.filterGroup === key ? null : key;
+        bar.querySelectorAll(".map-chip").forEach((c) => {
+          c.classList.toggle("active", c.dataset.gkey === this.filterGroup);
+        });
+        this._syncMapControls();
+        this._measureHud();
+        if (this.filterGroup !== null && this.colorMode === "cluster" && this._isEmbedView()) {
+          const grp = (this.colorGroups.cluster || []).find((g) => g.key === this.filterGroup);
+          if (this.viewMode === "3d" && grp) {
+            const tx = typeof grp.cx3 === "number" ? grp.cx3 : grp.cx;
+            const tz = typeof grp.cz3 === "number" ? grp.cz3 : 0;
+            this.yaw = Math.atan2(-tx, Math.max(0.05, Math.abs(tz) < 0.05 ? 0.5 : -tz));
+            this.velYaw = 0;
+            this.velPitch = 0;
+          } else if (grp && typeof grp.cx === "number" && typeof grp.cy === "number") {
+            this.camX = -grp.cx;
+            this.camY = -grp.cy;
+            this.zoom = 1.45;
+          }
+        }
+        this.draw();
+      });
+    });
+    this._syncMapControls();
+    this._measureHud();
+  }
+
+  setRoute(steps) {
+    this.route = steps.map(t => this.idMap.get(t.id)).filter(Boolean);
+    const strip = this.root.querySelector("#map-route");
+    strip.hidden = this.route.length < 2;
+    strip.replaceChildren();
+    if (!strip.hidden) {
+      this._setViewMode("2d");
+      this.root.querySelector(".map-legend").open = false;
+      this.selected = this.hovered = null;
+      this._updateCard();
+      strip.innerHTML = `<button class="map-inline-btn" data-fit>全程</button>
+        <div>${this.route.map((p, i) => `<button data-stop="${i}" title="${esc(p.title)} · ${esc(p.artist)}">
+          <img src="/api/cover/${p.id}" alt="">${i+1}<span>${esc(p.title)}</span></button>`).join("")}</div>
+        <button class="map-inline-btn" data-clear aria-label="收起路线">×</button>`;
+      strip.querySelector("[data-fit]").onclick = () => this._fitRoute();
+      strip.querySelector("[data-clear]").onclick = () => this.setRoute([]);
+      strip.querySelectorAll("[data-stop]").forEach(btn => {
+        btn.onclick = () => this.ensureLoaded(this.route[Number(btn.dataset.stop)].id);
+      });
+      this._fitRoute();
+    }
+    this._measureHud();
+    this.draw();
+  }
+
+  _fitRoute() {
+    this._setViewMode("2d");
+    this.selected = this.hovered = null;
+    this._updateCard();
+    this._measureHud();
+    const coords = this.route.map(p => this._ptCoords(this.data.points.indexOf(p)));
+    const [dx, dy] = [0, 1].map(axis => {
+      const values = coords.map(pt => pt[axis]);
+      const lo = Math.min(...values);
+      const hi = Math.max(...values);
+      if (axis === 0) this.camX = -(lo + hi) / 2;
+      else this.camY = -(lo + hi) / 2;
+      return Math.max(0.01, hi - lo);
+    });
+    const fit = Math.min((this.w - 120) / dx, (this.h - this._hudHeight - 105) / dy);
+    this.zoom = Math.max(0.65, Math.min(5, fit / this._baseScale()));
+    this.draw();
+  }
+
+  _drawRoute(ctx, indices, theme) {
+    this.routeHits = [];
+    if (this.route.length < 2) return;
+    const coords = this.route.map((p, i) => {
+      const idx = indices.get(p.id);
+      if (idx == null) return null;
+      const [x, y] = this._worldToScreen(...this._ptCoords(idx));
+      return { x, y, p, i };
+    }).filter(Boolean);
+    this.routeHits = coords;
+    ctx.save();
+    ctx.beginPath();
+    coords.forEach(({ x, y }) => ctx.lineTo(x, y));
+    ctx.strokeStyle = theme.bg;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+    ctx.font = "600 11px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const {x, y, p, i} of coords) {
+      ctx.beginPath();
+      ctx.arc(x, y, this.selected === p || this.hovered === p ? 13 : 10, 0, Math.PI * 2);
+      ctx.fillStyle = theme.accent;
+      ctx.strokeStyle = theme.bg;
+      ctx.lineWidth = 2;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = theme.bg;
+      ctx.fillText(String(i + 1), x, y);
+    }
+    ctx.restore();
+  }
+
+  _sleeveOpacity() {
+    const ratio = Math.min(1, Math.max(0, (this.zoom - SLEEVE_ZOOM) / (FULL_SLEEVE_ZOOM - SLEEVE_ZOOM)));
+    return ratio * ratio * (3 - 2 * ratio);
+  }
+
+  _drawSleeves(ctx, candidates, theme) {
+    this.sleeves = [];
+    if (this.zoom < SLEEVE_ZOOM || !this.root.classList.contains("active")) return;
+    const size = Math.min(54, 10 + (this.zoom - SLEEVE_ZOOM) * 9);
+    ctx.globalAlpha = this._sleeveOpacity();
+    // Keep one sleeve per neighbourhood and draw the selected song first.
+    candidates.sort((a, b) => b.priority - a.priority);
+    const reserved = [];
+    for (const item of candidates) {
+      const { p, x, y, priority } = item;
+      const half = priority ? Math.max(18, size / 2) : size / 2;
+      if (reserved.some(t => Math.abs(t.x - x) < t.half + half + 4 && Math.abs(t.y - y) < t.half + half + 4)) continue;
+      reserved.push({ x, y, half });
+      const art = this.coverCache.get(p.id);
+      if (art?.crisp) {
+        ctx.fillStyle = priority ? theme.accent : theme.bg;
+        ctx.fillRect(x-half-2, y-half-2, 2*half+4, 2*half+4);
+        ctx.drawImage(art.crisp, x-half, y-half, 2*half, 2*half);
+        if (ctx.globalAlpha >= 0.4) this.sleeves.push({ x, y, half, p });
+      } else if (!art && !this.coverQueuedSet.has(p.id)) {
+        this.coverQueue.push(p.id);
+        this.coverQueuedSet.add(p.id);
+      }
+      if (reserved.length >= 90) break;
+    }
+    ctx.globalAlpha = 1;
+    this._pumpCoverQueue();
+  }
+
+  setPlaylistFilter(pl) {
+    if (this.playlistFilter?.id !== pl?.id) {
+      if (this.route.length) this.setRoute([]);
+      this.hovered = this.selected = null;
+      this._updateCard();
+    }
+    if (pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0) {
+      this.playlistFilter = {
+        id: pl.id,
+        name: pl.name,
+        idSet: new Set(pl.track_ids),
+      };
+    } else {
+      this.playlistFilter = null;
+    }
+    this._syncPlaylistPill();
+    this.draw();
+  }
+
+  _syncPlaylistPill() {
+    const slot = this.root.querySelector("#map-pl-pill-slot");
+    if (!slot) return;
+    if (!this.playlistFilter) {
+      slot.innerHTML = "";
+      this._measureHud();
+      return;
+    }
+    slot.innerHTML = `<span class="map-pl-pill"><span>歌单：${esc(this.playlistFilter.name)} (${this.playlistFilter.idSet.size})</span><button id="map-pl-clear" type="button" title="清除歌单筛选">×</button></span>`;
+    this._measureHud();
+    slot.querySelector("#map-pl-clear")?.addEventListener("click", () => {
+      this.playlistFilter = null;
+      this._syncPlaylistPill();
+      this.draw();
+    });
+  }
+
+  renderShell() {
+    const activeProjDesc = PROJECTION_METHODS.find(([id]) => id === this.projection)?.[2] || "";
+    this.root.innerHTML = `
+      <div class="map-shell">
+        <canvas class="map-sky" aria-hidden="true"></canvas>
+        <canvas class="map-nebula" hidden aria-hidden="true"></canvas>
+        <canvas id="galaxy-canvas"></canvas>
+        <div class="map-families" hidden></div>
+        <div class="map-signature">
+          <div><i lang="en">Astra</i> 星图</div>
+          <span>${this.data.points.length.toLocaleString()} 首 · 滚轮放大看封面</span>
+        </div>
+
+        <div class="map-hud-top">
+          <div class="map-hud-row">
+            <div class="map-panel map-search-panel">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-3)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input class="map-search-input" id="map-search" placeholder="高亮歌名、艺人或分组…" aria-label="在星图中查找" />
+              <button class="map-inline-btn" id="map-reset-btn" type="button">重置</button>
+            </div>
+
+            <div class="map-panel map-vmode-panel" aria-label="视图维度">
+              <button class="map-mode-btn ${this.viewMode === "2d" ? "active" : ""}" data-vmode="2d" type="button">2D</button>
+              <button class="map-mode-btn ${this.viewMode === "3d" ? "active" : ""}" data-vmode="3d" type="button" title="3D 专辑封面星图">3D 封面</button>
+              <button class="map-mode-btn ${this.autoRotate ? "active" : ""} ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-spin-btn" type="button" title="自动缓慢旋转">旋转</button>
+            </div>
+
+            <div class="map-panel map-select-group">
+              <label class="map-select-wrap">
+                <span class="map-panel-lbl">配色</span>
+                <select class="map-hud-select" id="map-color-select" aria-label="配色方式">
+                  ${COLOR_MODES.map(([id, label]) =>
+                    `<option value="${id}" ${this.colorMode === id ? "selected" : ""}>${esc(label)}</option>`
+                  ).join("")}
+                </select>
+              </label>
+            </div>
+
+            <details class="map-options">
+              <summary class="map-panel">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></svg>
+                视图设置
+              </summary>
+              <div class="map-options-body">
+                  <label class="map-select-wrap">
+                    <span class="map-panel-lbl">投影</span>
+                    <select class="map-hud-select" id="map-proj-select" aria-label="降维投影方法" title="${esc(activeProjDesc)}">
+                      ${PROJECTION_METHODS.map(([id, lbl]) =>
+                        `<option value="${id}" ${this.projection === id ? "selected" : ""}>${esc(lbl)}</option>`
+                      ).join("")}
+                    </select>
+                  </label>
+                <div class="map-axes ${this.viewMode === "3d" ? "hidden" : ""}" id="map-axes-panel">
+                  <label class="map-select-wrap">
+                    <span class="map-panel-lbl">X 轴</span>
+                    <select class="map-hud-select" id="map-xaxis-select" aria-label="X 轴维度">
+                      ${AXIS_DEFS.map((a) =>
+                        `<option value="${a.key}" ${this.xAxis === a.key ? "selected" : ""}>${esc(a.short)}</option>`
+                      ).join("")}
+                    </select>
+                  </label>
+                  <label class="map-select-wrap">
+                    <span class="map-panel-lbl">Y 轴</span>
+                    <select class="map-hud-select" id="map-yaxis-select" aria-label="Y 轴维度">
+                      ${AXIS_DEFS.map((a) =>
+                        `<option value="${a.key}" ${this.yAxis === a.key ? "selected" : ""}>${esc(a.short)}</option>`
+                      ).join("")}
+                    </select>
+                  </label>
+                  <button class="map-inline-btn ${this._isEmbedView() ? "hidden" : ""}" id="map-axes-reset" type="button" title="回到星图默认二维布局">还原星图</button>
+                </div>
+              </div>
+            </details>
+
+            <span class="map-3d-hint ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-hint">拖拽旋转 · Shift+拖拽平移 · 滚轮缩放</span>
+
+            <div class="map-active-filters">
+              <div id="map-pl-pill-slot"></div>
+              <button id="map-group-current" type="button" hidden title="清除分组筛选"></button>
+            </div>
+          </div>
+          <div id="map-route" hidden></div>
+        </div>
+
+        <div class="map-color-stack">
+          <details class="map-legend">
+            <summary title="展开或收起图例">
+              <span id="map-legend-label"></span>
+              <svg class="map-chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
+            </summary>
+            <div class="map-chips-bar" id="map-chips-bar"></div>
+          </details>
+        </div>
+
+        <div class="map-3d-minimap ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-minimap" aria-label="3D 坐标小地图">
+          <canvas id="galaxy-minimap-canvas"></canvas>
+        </div>
+
+        <div class="map-card hidden" id="map-card"></div>
+      </div>
+    `;
+
+    this.releaseSky?.();
+    this.releaseSky = fitArtwork(this.root.querySelector(".map-sky"), drawSky);
+    this.nebula = this.root.querySelector(".map-nebula");
+    this.fieldCache = null;
+    this.familyHtml = "";
+    this.familyLinks = this.root.querySelector(".map-families");
+    this.familyLinks.addEventListener("click", e => {
+      const btn = e.target.closest("[data-family]");
+      if (!btn) return;
+      this.root.querySelector(`.map-chip[data-gkey="${btn.dataset.family}"]`)?.click();
+      this.root.querySelector("#map-group-current")?.focus({ preventScroll: true });
+    });
+    this.canvas = this.root.querySelector("#galaxy-canvas");
+    this.dpr = null;
+    this.ctx = this.canvas.getContext("2d");
+    this.minimapCanvas = this.root.querySelector("#galaxy-minimap-canvas");
+    this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext("2d") : null;
+    this._renderChips();
+    this._syncPlaylistPill();
+
+    const shell = this.canvas.parentElement;
+    this.root.querySelector(".map-legend").addEventListener("toggle", () => this.draw());
+    const options = shell.querySelector(".map-options");
+    shell.addEventListener("pointerdown", (event) => {
+      if (options.open && !options.contains(event.target)) options.open = false;
+    });
+    options.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && options.open) {
+        event.stopPropagation();
+        options.open = false;
+        options.querySelector("summary").focus();
+      }
+    });
+    this.canvas.addEventListener("mouseleave", () => {
+      this.hovered = null;
+      this.draw();
+    });
+    this.root.querySelector("#map-group-current")?.addEventListener("click", () => {
+      this.filterGroup = null;
+      this._renderChips();
+      this.draw();
+    });
+    this._shellObserver?.disconnect();
+    this._shellObserver = new ResizeObserver(() => {
+      if (this.root.classList.contains("active")) {
+        const resized = this._resize();
+        const previousHeight = this._hudHeight;
+        this._measureHud();
+        if (resized || previousHeight !== this._hudHeight) this.draw();
+      }
+    });
+
+    this._shellObserver.observe(shell);
+    this._shellObserver.observe(shell.querySelector(".map-hud-top"));
+    this.root.querySelector("#map-search").addEventListener("input", (e) => {
+      this.search = e.target.value.trim().toLowerCase();
+      this.draw();
+    });
+
+    this.root.querySelector("#map-reset-btn").addEventListener("click", () => {
+      this.setRoute([]);
+      this.hovered = this.selected = null;
+      this._updateCard();
+      this.camX = 0;
+      this.camY = 0;
+      this.zoom = 1.0;
+      this.yaw = 0.42;
+      this.pitch = 0.22;
+      this.zoom3d = 1.1;
+      this.pan3dX = 0;
+      this.pan3dY = 0;
+      this.velYaw = 0;
+      this.velPitch = 0;
+      this.filterGroup = null;
+      this.playlistFilter = null;
+      this.search = "";
+      const sIn = this.root.querySelector("#map-search");
+      if (sIn) sIn.value = "";
+      if (!this._isEmbedView()) {
+        this.xAxis = "embed";
+        this.yAxis = "embed";
+        this._syncMapControls();
+        this._animateToAxes();
+      }
+      this._syncPlaylistPill();
+      this._renderChips();
+      this.draw();
+    });
+
+    this.root.querySelectorAll("[data-vmode]").forEach((btn) => {
+      btn.addEventListener("click", () => this._setViewMode(btn.dataset.vmode));
+    });
+    this.root.querySelector("#map-spin-btn")?.addEventListener("click", (e) => {
+      this.autoRotate = !this.autoRotate;
+      e.currentTarget.classList.toggle("active", this.autoRotate);
+      if (this.autoRotate) this._ensureOrbitLoop();
+    });
+    this.root.querySelector("#map-proj-select")?.addEventListener("change", (e) => {
+      this._setProjection(e.target.value);
+    });
+
+    this.root.querySelector("#map-color-select")?.addEventListener("change", (e) => {
+      const next = e.target.value;
+      if (next === this.colorMode) return;
+      this.colorMode = next;
+      const leg = this.root.querySelector(".map-legend");
+      if (leg) leg.scrollTop = 0;
+      this.filterGroup = null;
+      this._renderChips();
+      this._updateCard();
+      this.draw();
+    });
+
+    this.root.querySelector("#map-xaxis-select")?.addEventListener("change", (e) => {
+      const next = e.target.value;
+      if (next === this.xAxis) return;
+      this.xAxis = next;
+      this.camX = 0;
+      this.camY = 0;
+      this.zoom = 1.0;
+      this._syncMapControls();
+      this._animateToAxes();
+    });
+
+    this.root.querySelector("#map-yaxis-select")?.addEventListener("change", (e) => {
+      const next = e.target.value;
+      if (next === this.yAxis) return;
+      this.yAxis = next;
+      this.camX = 0;
+      this.camY = 0;
+      this.zoom = 1.0;
+      this._syncMapControls();
+      this._animateToAxes();
+    });
+
+    this.root.querySelector("#map-axes-reset")?.addEventListener("click", () => {
+      this.xAxis = "embed";
+      this.yAxis = "embed";
+      this.camX = 0;
+      this.camY = 0;
+      this.zoom = 1.0;
+      this._syncMapControls();
+      this._animateToAxes();
+    });
+
+    // Pan & Zoom & Hit-test
+    this.canvas.addEventListener("mousedown", (e) => {
+      this.dragging = true;
+      this.moved = false;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.velYaw = 0;
+      this.velPitch = 0;
+    });
+    window.addEventListener("mouseup", () => {
+      if (this.dragging && this.viewMode === "3d") {
+        this.dragging = false;
+        this._ensureOrbitLoop();
+      } else {
+        this.dragging = false;
+      }
+    });
+    this.canvas.addEventListener("mousemove", (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      if (this.dragging) {
+        const dx = e.clientX - this.lastX;
+        const dy = e.clientY - this.lastY;
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.moved = true;
+        this.lastX = e.clientX;
+        this.lastY = e.clientY;
+        if (this.viewMode === "3d") {
+          if (e.shiftKey || e.buttons === 2 || e.buttons === 4) {
+            const scale = this._baseScale() * this.zoom3d;
+            this.pan3dX += dx / scale;
+            this.pan3dY += dy / scale;
+          } else {
+            const dyaw = dx * 0.0068;
+            const dpitch = dy * 0.0062;
+            this.yaw += dyaw;
+            this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch + dpitch));
+            this.velYaw = dyaw * 0.6;
+            this.velPitch = dpitch * 0.6;
+          }
+          this.draw();
+          return;
+        }
+        const scale = this._baseScale() * this.zoom;
+        this.camX += dx / scale;
+        this.camY += dy / scale;
+        this.draw();
+        return;
+      }
+      const hit = this._hitTest(mx, my);
+      if (hit !== this.hovered) {
+        this.hovered = hit;
+        this.canvas.style.cursor = hit ? "pointer" : "grab";
+        this.draw();
+      }
+    });
+    this.canvas.addEventListener("contextmenu", (e) => {
+      if (this.viewMode === "3d") e.preventDefault();
+    });
+    this.canvas.addEventListener("click", (e) => {
+      if (this.moved) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const hit = this._hitTest(e.clientX - rect.left, e.clientY - rect.top);
+      this.selected = hit;
+      this._updateCard();
+      this.draw();
+    });
+    this.canvas.addEventListener("dblclick", (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const hit = this._hitTest(e.clientX - rect.left, e.clientY - rect.top);
+      if (!hit) return;
+      e.preventDefault();
+      this.selected = hit;
+      this._updateCard();
+      this.draw();
+      this._playPoint(hit);
+    });
+    this.canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 0.87;
+        if (this.viewMode === "3d") {
+          this.zoom3d = Math.max(0.55, Math.min(4.2, this.zoom3d * factor));
+        } else {
+          const rect = this.canvas.getBoundingClientRect();
+          const [cx, cy] = this._worldToScreen(-this.camX, -this.camY);
+          const next = Math.max(0.65, Math.min(8.5, this.zoom * factor));
+          const shift = (1 / next - 1 / this.zoom) / this._baseScale();
+          this.camX += (e.clientX - rect.left - cx) * shift;
+          this.camY += (e.clientY - rect.top - cy) * shift;
+          this.zoom = next;
+        }
+        this.draw();
+      },
+      { passive: false }
+    );
+  }
+
+  _resize() {
+    if (!this.canvas || !this.root.classList.contains("active")) return false;
+    const rect = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Setting width/height discards both backing stores, even at the same size.
+    if (this.w === rect.width && this.h === rect.height && this.dpr === dpr) return false;
+    this.dpr = dpr;
+    this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    this.w = rect.width;
+    this.h = rect.height;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (this.minimapCanvas && this.minimapCtx) {
+      const mSize = 136;
+      this.minimapCanvas.width = Math.floor(mSize * dpr);
+      this.minimapCanvas.height = Math.floor(mSize * dpr);
+      this.minimapCanvas.style.width = `${mSize}px`;
+      this.minimapCanvas.style.height = `${mSize}px`;
+      this.minimapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    return true;
+  }
+
+  _baseScale() {
+    const availW = Math.max(260, (this.w || 800) - this._railWidth - this._yRailWidth - 28);
+    const availH = Math.max(220, (this.h || 600) - this._hudHeight - this._xBarHeight - 28);
+    if (this.viewMode === "2d" && this._isEmbedView()) {
+      const sideLabels = this.w >= 920 ? (this.w - 426) / 2 : Infinity;
+      return Math.min(availW * .485, availH * .51, sideLabels);
+    }
+    return Math.min(availW * 0.43, availH * 0.44);
+  }
+
+  _worldToScreen(wx, wy) {
+    const s = this._baseScale() * this.zoom;
+    const cx = this._railWidth + Math.max(120, this.w - this._railWidth - this._yRailWidth) / 2;
+    const cy = this._hudHeight + Math.max(120, this.h - this._hudHeight - this._xBarHeight) / 2;
+    return [cx + (wx + this.camX) * s, cy + (wy + this.camY) * s];
+  }
+
+  _hitTest(mx, my) {
+    if (!this.data) return null;
+    if (this.viewMode === "3d") {
+      // _projected3d is sorted back-to-front; scan reverse for top-most visible CD cover
+      for (let i = this._projected3d.length - 1; i >= 0; i--) {
+        const it = this._projected3d[i];
+        const half = Math.max(8, it.size * 0.52);
+        if (Math.abs(mx - it.sx) <= half && Math.abs(my - it.sy) <= half) {
+          return it.p;
+        }
+      }
+      return null;
+    }
+    let best = null;
+    const stop = this.routeHits.findLast(t => Math.hypot(t.x - mx, t.y - my) <= 11);
+    if (stop) return stop.p;
+    const sleeve = this.sleeves.find(t => Math.abs(t.x - mx) <= t.half && Math.abs(t.y - my) <= t.half);
+    if (sleeve) return sleeve.p;
+    let bestD2 = 11 * 11;
+    const pts = this.data.points;
+    for (let i = 0; i < pts.length; i++) {
+      const [wx, wy] = this._ptCoords(i);
+      const [sx, sy] = this._worldToScreen(wx, wy);
+      const dx = sx - mx;
+      const dy = sy - my;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = pts[i];
+      }
+    }
+    return best;
+  }
+
+  _draw3D(ctx, pts, idxById, gKeys, gColors) {
+    const ct = ATLAS;
+
+    // Subtle 3D orbital wireframe guide ring on Y=0 plane
+    ctx.strokeStyle = ct.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    let started = false;
+    for (let s = 0; s <= 64; s++) {
+      const a = (s / 64) * Math.PI * 2;
+      const pr = this._project3D(Math.cos(a) * 1.05, 0, Math.sin(a) * 1.05);
+      if (!pr) continue;
+      if (!started) {
+        ctx.moveTo(pr.sx, pr.sy);
+        started = true;
+      } else {
+        ctx.lineTo(pr.sx, pr.sy);
+      }
+    }
+    ctx.stroke();
+
+    const q = this.search;
+    const focus = this.hovered || this.selected;
+    const items = [];
+    const depths = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const [wx, wy, wz] = this._ptCoords3D(i);
+      const pr = this._project3D(wx, wy, wz);
+      if (!pr) continue;
+      depths.push(pr.z);
+
+      const gk = gKeys[i];
+      const col = gColors[i] || "#7c7c86";
+      let dimmed = false;
+      const outOfPlaylist = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
+      if (outOfPlaylist) dimmed = true;
+      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
+      let matched = false;
+      if (q && !outOfPlaylist) {
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        matched =
+          p.title.toLowerCase().includes(q) ||
+          p.artist.toLowerCase().includes(q) ||
+          (p.mood || "").toLowerCase().includes(q) ||
+          glbl.toLowerCase().includes(q);
+        if (!matched) dimmed = true;
+      }
+
+      const isFocus = Boolean(focus && focus.id === p.id);
+      let size = Math.max(9, Math.min(72, 20 * pr.persp * Math.pow(this.zoom3d, 0.45)));
+      if (dimmed && !isFocus && !matched) size *= 0.72;
+      if (matched) size = Math.max(size * 1.28, 28);
+      if (isFocus) size = Math.max(size * 1.55, 58);
+
+      const pad = size + 16;
+      if (pr.sx < -pad || pr.sx > this.w + pad || pr.sy < -pad || pr.sy > this.h + pad) continue;
+
+      items.push({ i, p, sx: pr.sx, sy: pr.sy, z: pr.z, persp: pr.persp, size, col, gk, dimmed, matched, isFocus, outOfPlaylist });
+    }
+
+    // Painter's algorithm: farthest first, keep focused cover last on top
+    items.sort((a, b) => {
+      if (a.isFocus !== b.isFocus) return a.isFocus ? 1 : -1;
+      return b.z - a.z;
+    });
+    this._projected3d = items;
+
+    // 3D nearest-neighbor constellation lines for focused cover
+    if (focus) {
+      const fi = idxById.get(focus.id);
+      if (fi !== undefined) {
+        const [fwx, fwy, fwz] = this._ptCoords3D(fi);
+        const fp = this._project3D(fwx, fwy, fwz);
+        if (fp) {
+          ctx.save();
+          ctx.strokeStyle = ct.accentLine;
+          ctx.lineWidth = 1.4;
+          for (const nid of focus.nn || []) {
+            const ni = idxById.get(nid);
+            if (ni === undefined) continue;
+            const [nwx, nwy, nwz] = this._ptCoords3D(ni);
+            const np = this._project3D(nwx, nwy, nwz);
+            if (!np) continue;
+            ctx.beginPath();
+            ctx.moveTo(fp.sx, fp.sy);
+            ctx.lineTo(np.sx, np.sy);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
+    // Use the full cloud, including offscreen tracks, so zooming or panning
+    // cannot change which sleeves are sharp. Rotate through a gradual focus falloff.
+    if (!depths.length) return;
+    depths.sort((a, b) => a - b);
+    const nearZ = depths[Math.floor((depths.length - 1) * 0.12)];
+    const farZ = depths[Math.floor((depths.length - 1) * 0.8)];
+    const span = Math.max(0.08, farZ - nearZ);
+    const smooth = (v) => {
+      const t = Math.min(1, Math.max(0, v));
+      return t * t * (3 - 2 * t);
+    };
+
+    // Draw floating CD covers with depth-of-field blur & distance fade
+    const hasFilter = this.filterGroup !== null || Boolean(q) || Boolean(this.playlistFilter);
+    ctx.imageSmoothingEnabled = true;
+    for (const it of items) {
+      const { p, sx, sy, z, size, col, dimmed, matched, isFocus } = it;
+      const depth = isFocus || matched ? 0 : (z - nearZ) / span;
+      const soft = smooth(depth / 0.47);
+      const distant = smooth((depth - 0.42) / 0.58);
+      const alpha = dimmed && !isFocus ? 0.09 : 1 - 0.22 * soft - 0.39 * distant;
+      const isBlurredFar = distant > 0.5;
+      const half = size / 2;
+      const x = sx - half;
+      const y = sy - half;
+      const r = Math.max(2, Math.min(8, size * 0.12));
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // Subtle vinyl disc peeking out to the right for closer / focused covers
+      if (size >= 22 && soft < 1 && (!dimmed || isFocus || matched)) {
+        ctx.globalAlpha = alpha * (1 - soft);
+        const discR = size * 0.44;
+        const discX = sx + size * 0.22;
+        ctx.fillStyle = ct.discEdge;
+        ctx.beginPath();
+        ctx.arc(discX, sy, discR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ct.discHole;
+        ctx.beginPath();
+        ctx.arc(discX, sy, discR * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft contact shadow separating front sleeves
+      if (!dimmed && soft < 1) {
+        ctx.globalAlpha = (1 - soft) * (ct.dark ? 0.8 : 0.36);
+        ctx.fillStyle = ct.sleeveShadow;
+        ctx.beginPath();
+        ctx.roundRect(x - 1, y + 1, size + 2, size + 3, 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+
+      // Subtle elevation shadow for focused sleeves (no neon glow)
+      if (isFocus) {
+        ctx.shadowColor = ct.sleeveShadow;
+        ctx.shadowBlur = 18;
+      } else if (matched) {
+        ctx.shadowColor = ct.sleeveShadow;
+        ctx.shadowBlur = 10;
+      }
+
+      const cached = this.coverCache.get(p.id);
+      ctx.beginPath();
+      ctx.roundRect(x, y, size, size, r);
+      if (cached && cached !== "loading" && cached !== "error") {
+        // Keep the near image opaque. Only blend the two adjacent focus levels.
+        if (distant > 0) {
+          ctx.globalAlpha = alpha * distant;
+          ctx.drawImage(cached.far, x - size / 4, y - size / 4, size * 1.5, size * 1.5);
+        }
+        if (soft > 0 && distant < 1) {
+          ctx.globalAlpha = alpha * soft * (1 - distant);
+          ctx.drawImage(cached.mid, x - size / 4, y - size / 4, size * 1.5, size * 1.5);
+        }
+        if (soft < 1) {
+          ctx.globalAlpha = alpha * (1 - soft);
+          ctx.drawImage(cached.crisp, x, y, size, size);
+        }
+      } else {
+        ctx.fillStyle = `${col}cc`;
+        ctx.fill();
+        if (size >= 14 && !isBlurredFar) {
+          ctx.strokeStyle = "rgba(255,255,255,0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(sx, sy, size * 0.26, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // Sleeve border (sharp archival framing)
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.roundRect(x, y, size, size, 2);
+      if (isFocus) {
+        ctx.strokeStyle = ct.accent;
+        ctx.lineWidth = 2.2;
+      } else if (matched) {
+        ctx.strokeStyle = ct.focusStroke;
+        ctx.lineWidth = 1.6;
+      } else if (hasFilter && !dimmed) {
+        ctx.strokeStyle = starlight(col);
+        ctx.lineWidth = isBlurredFar ? 0.9 : 1.4;
+      } else if (this.colorMode !== "cluster") {
+        ctx.strokeStyle = starlight(col);
+        ctx.lineWidth = isBlurredFar ? 0.7 : 1.0;
+      } else {
+        ctx.globalAlpha = alpha * (1 - soft) * 0.72;
+        ctx.strokeStyle = ct.sleeveBorder;
+        ctx.lineWidth = 0.8;
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Hover tooltip in 3D mode
+    if (this.hovered && this.hovered !== this.selected) {
+      const fItem = items.find((it) => it.p === this.hovered);
+      if (fItem) {
+        const p = fItem.p;
+        const extra = this.colorMode !== "cluster" ? ` · ${fItem.gk}` : "";
+        const label = `${p.title} — ${p.artist}${extra}`;
+        ctx.font = '500 12px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
+        const tw = ctx.measureText(label).width;
+        const bx = Math.min(this.w - tw - 28, Math.max(12, fItem.sx + fItem.size * 0.6));
+        const by = Math.max(this._hudHeight + 6, fItem.sy - 14);
+        ctx.fillStyle = ct.tipBg;
+        ctx.strokeStyle = ct.tipBorder;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw + 18, 26, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = ct.ink;
+        ctx.fillText(label, bx + 9, by + 17);
+      }
+    }
+  }
+
+  // Cache the graph in world coordinates. Moving the camera translates one layer,
+  // while the interactive canvas still handles dots, hits, labels and selection.
+  _positionField(colors) {
+    const layer = this.nebula;
+    const scale = this._baseScale();
+    const pts = this.data.points;
+    if (!this.fieldCache || this.fieldCache.colors !== colors || this.fieldCache.scale !== scale || this.fieldCache.dpr !== this.dpr) {
+      let extent = 1;
+      for (const p of pts) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+      const half = Math.ceil(scale * extent + 60);
+      const side = 2 * half;
+      const pixels = Math.min(1900, Math.ceil(side * this.dpr));
+      layer.width = layer.height = pixels;
+      layer.style.width = layer.style.height = `${side}px`;
+      const ctx = layer.getContext("2d");
+      ctx.scale(pixels / side, pixels / side);
+      const positions = pts.map((p, i) => ({
+        x: half + scale * p.x, y: half + scale * p.y,
+        col: starlight(colors[i]), weight: Math.min(1, this.incoming[i] / 12),
+      }));
+      this._drawGlows(ctx, positions);
+      const limit = Math.min(92, scale * .23);
+      const stride = Math.max(1, Math.ceil(pts.length / 1800));
+      ctx.lineWidth = .7;
+      ctx.strokeStyle = "#bbc6ff4a";
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i += stride) {
+        const { x, y } = positions[i];
+        for (const id of (pts[i].nn || []).slice(0, 2)) {
+          const to = positions[this.indexById.get(id)];
+          if (!to || (x - to.x) ** 2 + (y - to.y) ** 2 > limit * limit) continue;
+          ctx.moveTo(x, y);
+          ctx.lineTo(to.x, to.y);
+        }
+      }
+      ctx.stroke();
+      this.fieldCache = { colors, scale, half, dpr: this.dpr };
+    }
+    const [x, y] = this._worldToScreen(0, 0);
+    const half = this.fieldCache.half * this.zoom;
+    layer.style.transform = `translate3d(${x - half}px, ${y - half}px, 0) scale(${this.zoom})`;
+    layer.style.opacity = Math.min(1, (SLEEVE_ZOOM - this.zoom) * 2.5);
+  }
+
+  _drawGlows(ctx, points) {
+    ctx.save();
+    const stride = Math.ceil(points.length / 2600) || 1;
+    ctx.globalAlpha = Math.min(.56, this.w * this.h / (Math.min(points.length, 2600) * 2570));
+    for (let i = 0; i < points.length; i += stride) {
+      const { x, y, col: color, weight } = points[i];
+      if (!this.glows.has(color)) this.glows.set(color, starGlow(color));
+      const size = 58 + weight * 58;
+      ctx.drawImage(this.glows.get(color), x - size / 2, y - size / 2, size, size);
+    }
+    ctx.restore();
+  }
+
+  _drawFamilyIndex(ctx, labels, points) {
+    if (!labels.length || !points.length || this.w < 920 || this.h < 550) return false;
+    const widest = Math.max(...labels.map(l => l.w)) + 44;
+    let left = this.w, right = 0;
+    for (const { x } of points) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    if (left < widest + 7 || right > this.w - widest - 7) return false;
+    const top = Math.max(this._hudHeight + 60, this.h * .18);
+    const bottom = this.h - Math.max(196, this.h * .226);
+    const sorted = [...labels].sort((a, b) => a.x - b.x);
+    const links = [];
+    const half = Math.ceil(sorted.length / 2);
+    if (bottom - top < (half - 1) * 38) return false;
+    const spread = Math.min(bottom - top, (half - 1) * 75);
+    ctx.save();
+    for (const side of [-1, 1]) {
+      const group = (side < 0 ? sorted.slice(0, half) : sorted.slice(half)).sort((a, b) => a.y - b.y);
+      const anchor = side < 0 ? widest + 3 : this.w - widest - 3;
+      group.forEach((item, i) => {
+        const y = (top + bottom) * .5 + (i / Math.max(1, group.length - 1) - .5) * spread;
+        ctx.strokeStyle = item.col + "74";
+        ctx.lineWidth = .8;
+        ctx.beginPath();
+        ctx.moveTo(item.x, item.y);
+        ctx.lineTo(anchor - side * 39, y);
+        ctx.lineTo(anchor, y);
+        ctx.stroke();
+        ctx.fillStyle = item.col;
+        ctx.beginPath();
+        ctx.arc(anchor, y, 2, 0, Math.PI * 2);
+        ctx.fill();
+        links.push(`<button type="button" data-family="${item.id}"
+          style="${side < 0 ? "left" : "right"}:30px; top:${Math.round(y - 10)}px; text-align:${side < 0 ? "left" : "right"}; color:${item.col}">
+          ${esc(item.name)}<span>${item.count} 首</span>
+        </button>`);
+      });
+    }
+    ctx.restore();
+    const html = links.join("");
+    if (this.familyHtml !== html) {
+      this.familyLinks.innerHTML = html;
+      this.familyHtml = html;
+    }
+    if (this.familyLinks.hidden) this.familyLinks.hidden = false;
+    return true;
+  }
+
+  draw() {
+    // Playlist and projection changes can arrive while the almanac is open.
+    if (!this.root.classList.contains("active") || !this.ctx || !this.data || !this.w || !this.h) return;
+    if (this._rangesDataRef !== this.data) this._buildAxisRanges();
+    if (this._groupsDataRef !== this.data) this._buildColorGroups();
+
+    const ctx = this.ctx;
+    const pts = this.data.points;
+    const idxById = this.indexById;
+
+    const gKeys = this.ptGroupKey[this.colorMode] || [];
+    const gColors = this.ptGroupColor[this.colorMode] || [];
+
+    ctx.clearRect(0, 0, this.w, this.h);
+    const header = this.viewMode === "2d" && !this.route.length && !this.search &&
+      !this.selected && this.zoom < 1.24 && !this.filterGroup && this._isEmbedView() &&
+      Math.abs(this.camX) + Math.abs(this.camY) < .15;
+    this.canvas.parentElement.classList.toggle("map-overview", header);
+    if (!this.familyLinks.hidden && (!header || this.colorMode !== "cluster" || this.playlistFilter)) {
+      this.familyLinks.hidden = true;
+    }
+
+    const overview = this.viewMode === "2d" && this._isEmbedView() && !this.route.length && this.zoom < SLEEVE_ZOOM;
+    const field = overview && !this.rafId && !this.playlistFilter && !this.search && this.filterGroup === null;
+    if (this.nebula.hidden !== !field) this.nebula.hidden = !field;
+    if (field) this._positionField(gColors);
+
+    if (this.viewMode === "3d") {
+      this._draw3D(ctx, pts, idxById, gKeys, gColors);
+      this._drawMiniMap3D(pts, gKeys, gColors);
+      return;
+    }
+
+    const ct = ATLAS;
+
+    // Open L-style axis guides & dashed anchor crosshairs
+    if (!this._isEmbedView()) {
+      const [x0, yTop] = this._worldToScreen(-0.98, -0.98);
+      const [x1, yBot] = this._worldToScreen(0.98, 0.98);
+      const xDef = AXIS_BY_KEY[this.xAxis];
+      const yDef = AXIS_BY_KEY[this.yAxis];
+      const xR = this.axisRanges[this.xAxis];
+      const yR = this.axisRanges[this.yAxis];
+
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = ct.gridStrong;
+      ctx.lineWidth = 1;
+      if (xDef && typeof xDef.anchor === "number" && xR) {
+        const ax = ((xDef.anchor - xR.min) / (xR.max - xR.min)) * 1.9 - 0.95;
+        const [sx] = this._worldToScreen(ax, 0);
+        if (sx > x0 && sx < x1) {
+          ctx.beginPath(); ctx.moveTo(sx, yTop); ctx.lineTo(sx, yBot); ctx.stroke();
+        }
+      }
+      if (yDef && typeof yDef.anchor === "number" && yR) {
+        const ay = -(((yDef.anchor - yR.min) / (yR.max - yR.min)) * 1.9 - 0.95);
+        const [, sy] = this._worldToScreen(0, ay);
+        if (sy > yTop && sy < yBot) {
+          ctx.beginPath(); ctx.moveTo(x0, sy); ctx.lineTo(x1, sy); ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+
+      ctx.font = '500 11px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
+      const fmtVal = (def, v) => {
+        if (!def || def.key === "embed") return "";
+        const d = typeof def.digits === "number" ? def.digits : 1;
+        return `${v.toFixed(d)}${def.unit || ""}`;
+      };
+      const gy = Math.min(this.h - this._xBarHeight - 8, yBot + 16);
+      if (xDef.key !== "embed" && xR) {
+        ctx.fillStyle = ct.inkMuted;
+        ctx.textAlign = "left";
+        ctx.fillText(`${xDef.low} ${fmtVal(xDef, xR.min)}`, x0, gy);
+        ctx.textAlign = "right";
+        ctx.fillText(`${fmtVal(xDef, xR.max)} ${xDef.high}`, x1, gy);
+        ctx.fillStyle = ct.accent;
+        ctx.textAlign = "center";
+        ctx.fillText(xDef.label, (x0 + x1) / 2, gy);
+      } else {
+        ctx.fillStyle = ct.inkMuted;
+        ctx.textAlign = "center";
+        ctx.fillText("语义向量 X", (x0 + x1) / 2, gy);
+      }
+
+      const gx = Math.min(this.w - this._yRailWidth - 6, x1 + 10);
+      if (yDef.key !== "embed" && yR) {
+        ctx.fillStyle = ct.inkMuted;
+        ctx.textAlign = "left";
+        ctx.fillText(`${yDef.high} ${fmtVal(yDef, yR.max)}`, gx, yTop + 10);
+        ctx.fillText(`${yDef.low} ${fmtVal(yDef, yR.min)}`, gx, yBot);
+        ctx.fillStyle = ct.accent;
+        ctx.fillText(yDef.short, gx, (yTop + yBot) / 2 + 4);
+      }
+      ctx.textAlign = "left";
+    }
+
+    // Nearest-neighbor constellation lines for hovered or selected point
+    const focus = this.hovered || this.selected;
+    if (focus) {
+      const fi = idxById.get(focus.id);
+      const [fwx, fwy] = fi !== undefined ? this._ptCoords(fi) : [focus.x, focus.y];
+      const [fx, fy] = this._worldToScreen(fwx, fwy);
+      ctx.strokeStyle = ct.accentLine;
+      ctx.lineWidth = 1.3;
+      for (const nid of focus.nn || []) {
+        const ni = idxById.get(nid);
+        if (ni === undefined) continue;
+        const [nwx, nwy] = this._ptCoords(ni);
+        const [nx, ny] = this._worldToScreen(nwx, nwy);
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
+      }
+    }
+
+    const q = this.search;
+    const activeDraw = [];
+    const sleeves = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const [wx, wy] = this._ptCoords(i);
+      const [sx, sy] = this._worldToScreen(wx, wy);
+      if (sx < -20 || sx > this.w + 20 || sy < -20 || sy > this.h + 20) continue;
+
+      const gk = gKeys[i];
+      const col = starlight(gColors[i] || ct.accent);
+
+      let dimmed = false;
+      const outOfPlaylist = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
+      if (outOfPlaylist) dimmed = true;
+      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
+      let matched = false;
+      if (q && !outOfPlaylist) {
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        matched =
+          p.title.toLowerCase().includes(q) ||
+          p.artist.toLowerCase().includes(q) ||
+          (p.mood || "").toLowerCase().includes(q) ||
+          glbl.toLowerCase().includes(q);
+        if (!matched) dimmed = true;
+      }
+
+      const isFocus = Boolean(focus && focus.id === p.id);
+      if (!dimmed || isFocus || matched) {
+        const weight = Math.min(1, this.incoming[i] / 12);
+        activeDraw.push({ x: sx, y: sy, col, isFocus, matched, outOfPlaylist, weight });
+        if (this.zoom >= SLEEVE_ZOOM && !outOfPlaylist) {
+          sleeves.push({ p, x: sx, y: sy, priority: isFocus ? 3 : this.selected === p ? 2 : matched ? 1 : 0 });
+        }
+      } else {
+        ctx.globalAlpha = outOfPlaylist ? 0.36 : 0.16;
+        ctx.fillStyle = outOfPlaylist ? ct.outOfPl : col;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.min(3.6, 2.2 + this.zoom * 0.34), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const hasPl = Boolean(this.playlistFilter);
+    if (overview && !field && !this.rafId) this._drawGlows(ctx, activeDraw);
+    for (const { x: sx, y: sy, col, isFocus, matched, outOfPlaylist, weight } of activeDraw) {
+      const baseR = Math.min(3.8, 1.25 + weight * 1.9 + this.zoom * .47) + (hasPl && !outOfPlaylist ? 0.55 : 0);
+      const rad = isFocus ? 6.2 : matched ? 4.6 : baseR;
+      ctx.globalAlpha = isFocus || matched ? 1.0 : hasPl && !outOfPlaylist ? 0.96 : this.filterGroup !== null ? 0.92 : .84 + .16 * weight;
+      ctx.fillStyle = outOfPlaylist && !isFocus ? ct.outOfPl : col;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.fill();
+      if (overview && weight >= .75) {
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad * .52, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (isFocus || matched) {
+        ctx.strokeStyle = ct.focusStroke;
+        ctx.lineWidth = isFocus ? 1.8 : 1.1;
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    this._drawSleeves(ctx, sleeves, ct);
+    this._drawRoute(ctx, idxById, ct);
+    if (this.zoom < FULL_SLEEVE_ZOOM && !this.route.length && !this.search && !this.playlistFilter && this.colorMode === "cluster" && this._isEmbedView()) {
+      ctx.font = '600 11px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+      const items = [];
+      for (const c of this.data.clusters) {
+        if (this.filterGroup !== null && this.filterGroup !== String(c.id)) continue;
+        const [sx, sy] = this._worldToScreen(c.cx, c.cy);
+        if (sx < this._railWidth || sx > this.w - 30 || sy < this._hudHeight || sy > this.h - 32) continue;
+        const col = starlight(CLUSTER_PALETTE[c.id % CLUSTER_PALETTE.length] || c.color);
+        const tw = ctx.measureText(c.name).width;
+        const bw = tw + 16;
+        const bh = 20;
+        items.push({ id: c.id, name: c.name, col, count: c.count, x: sx, y: sy, w: bw, h: bh });
+      }
+      const indexVisible = header && !this.root.querySelector(".map-legend").open &&
+        this._drawFamilyIndex(ctx, items, activeDraw);
+      if (indexVisible) items.length = 0;
+      else this.familyLinks.hidden = true;
+      items.sort((a, b) => b.count - a.count);
+      const placed = [];
+      const pad = 4;
+      for (const it of items) {
+        let px = it.x;
+        let py = it.y;
+        const overlaps = (cx, cy) =>
+          placed.some(
+            (q) => Math.abs(cx - q.x) < (it.w + q.w) / 2 + pad && Math.abs(cy - q.y) < (it.h + q.h) / 2 + pad
+          );
+        if (overlaps(px, py) || px - it.w / 2 <= this._railWidth || px + it.w / 2 >= this.w - 10 || py - it.h / 2 < this._hudHeight) {
+          let found = false;
+          for (let step = 1; step <= 6 && !found; step++) {
+            const dy = step * 22;
+            const dx = step * 18;
+            const tries = [
+              [px, py - dy], [px, py + dy],
+              [px - dx, py - dy * 0.5], [px + dx, py - dy * 0.5],
+              [px - dx, py + dy * 0.5], [px + dx, py + dy * 0.5],
+              [px - dx * 1.4, py], [px + dx * 1.4, py],
+            ];
+            for (const [tx, ty] of tries) {
+              if (tx - it.w / 2 < this._railWidth + 4 || tx + it.w / 2 > this.w - 10) continue;
+              if (ty - it.h / 2 < this._hudHeight + 4 || ty + it.h / 2 > this.h - 24) continue;
+              if (!overlaps(tx, ty)) {
+                px = tx;
+                py = ty;
+                found = true;
+                break;
+              }
+            }
+          }
+          if (!found) continue;
+        }
+        placed.push({ ...it, x: px, y: py });
+      }
+      ctx.globalAlpha = 1 - this._sleeveOpacity();
+      for (const it of placed) {
+        const bx = it.x - it.w / 2;
+        const by = it.y - it.h / 2;
+        ctx.fillStyle = ct.pillBg;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, it.w, it.h, 10);
+        ctx.fill();
+
+        ctx.fillStyle = it.col;
+        ctx.textAlign = "center";
+        ctx.fillText(it.name, it.x, it.y + 3.8);
+      }
+      ctx.textAlign = "left";
+      ctx.globalAlpha = 1;
+    }
+
+    // Hover tooltip
+    if (this.hovered && this.hovered !== this.selected) {
+      const p = this.hovered;
+      const hi = idxById.get(p.id);
+      const [hwx, hwy] = hi !== undefined ? this._ptCoords(hi) : [p.x, p.y];
+      const [sx, sy] = this._worldToScreen(hwx, hwy);
+      const extraParts = [];
+      if (hi !== undefined && this.colorMode !== "cluster") extraParts.push(gKeys[hi]);
+      const fmtTipAxis = (k) => {
+        const def = AXIS_BY_KEY[k];
+        if (!def || k === "embed" || !def.get) return null;
+        const v = Number(def.get(p));
+        if (!Number.isFinite(v)) return `${def.label}:未测`;
+        const d = typeof def.digits === "number" ? def.digits : 2;
+        return `${def.label}:${v.toFixed(d)}${def.unit || ""}`;
+      };
+      const xt = fmtTipAxis(this.xAxis);
+      const yt = fmtTipAxis(this.yAxis);
+      if (xt) extraParts.push(xt);
+      if (yt && yt !== xt) extraParts.push(yt);
+      const extra = extraParts.length ? ` · ${extraParts.join(" · ")}` : "";
+      const label = `${p.title} — ${p.artist}${extra}`;
+      ctx.font = '500 12px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const bx = Math.min(this.w - tw - 28, Math.max(12, sx + 12));
+      const by = Math.max(this._hudHeight + 6, sy - 28);
+      ctx.fillStyle = ct.tipBg;
+      ctx.strokeStyle = ct.tipBorder;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw + 18, 26, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ct.ink;
+      ctx.fillText(label, bx + 9, by + 17);
+    }
+  }
+
+  _drawMiniMap3D(pts, gKeys, gColors) {
+    const mctx = this.minimapCtx;
+    if (!mctx) return;
+    const S = 136;
+    const cx = S / 2;
+    const cy = S / 2;
+    const rUnit = 46;
+
+    const ct = ATLAS;
+    mctx.clearRect(0, 0, S, S);
+
+    // Subtle circular bounding frame
+    mctx.strokeStyle = ct.gridStrong;
+    mctx.lineWidth = 1;
+    mctx.beginPath();
+    mctx.arc(cx, cy, rUnit + 8, 0, Math.PI * 2);
+    mctx.stroke();
+
+    const cosY = Math.cos(this.yaw);
+    const sinY = Math.sin(this.yaw);
+    const cosP = Math.cos(this.pitch);
+    const sinP = Math.sin(this.pitch);
+    const proj = (wx, wy, wz) => {
+      const x1 = wx * cosY + wz * sinY;
+      const z1 = -wx * sinY + wz * cosY;
+      const y2 = wy * cosP - z1 * sinP;
+      const z2 = wy * sinP + z1 * cosP;
+      const p = 3.2 / (3.2 + z2);
+      return [cx + x1 * rUnit * p, cy + y2 * rUnit * p, z2];
+    };
+
+    // Draw albums as tiny depth-sorted dots
+    const q = this.search;
+    const focus = this.hovered || this.selected;
+    const dots = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const [wx, wy, wz] = this._ptCoords3D(i);
+      const [sx, sy, z] = proj(wx, wy, wz);
+      const gk = gKeys[i];
+      const col = gColors[i] || "#7c7c86";
+      let dimmed = false;
+      const outOfPl = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
+      if (outOfPl) dimmed = true;
+      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
+      let matched = false;
+      if (q && !outOfPl) {
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        matched =
+          p.title.toLowerCase().includes(q) ||
+          p.artist.toLowerCase().includes(q) ||
+          (p.mood || "").toLowerCase().includes(q) ||
+          glbl.toLowerCase().includes(q);
+        if (!matched) dimmed = true;
+      }
+      const isFocus = Boolean(focus && focus.id === p.id);
+      dots.push([sx, sy, z, col, dimmed, matched, isFocus]);
+    }
+    dots.sort((a, b) => {
+      if (a[6] !== b[6]) return a[6] ? 1 : -1;
+      return b[2] - a[2];
+    });
+    for (const [sx, sy, z, col, dimmed, matched, isFocus] of dots) {
+      const dAlpha = Math.max(0.28, Math.min(0.92, 0.96 - (z + 1.0) * 0.3));
+      mctx.globalAlpha = isFocus || matched ? 1.0 : dimmed ? 0.14 : dAlpha;
+      mctx.fillStyle = isFocus ? ct.accent : matched ? ct.ink : starlight(col);
+      mctx.beginPath();
+      mctx.arc(sx, sy, isFocus ? 3.2 : matched ? 2.1 : 1.15, 0, Math.PI * 2);
+      mctx.fill();
+    }
+    mctx.globalAlpha = 1;
+
+    // Draw 3D coordinate axes (negative faint, positive solid + label)
+    const xLabel = this.xAxis === "embed" ? "X" : (AXIS_BY_KEY[this.xAxis]?.short || "X");
+    const yLabel = this.yAxis === "embed" ? "Y" : (AXIS_BY_KEY[this.yAxis]?.short || "Y");
+    const zLabel = this._hasNative3D() ? "Z" : "能量";
+    const axes = [
+      { v: [1, 0, 0], col: "#e87373", lbl: xLabel },
+      { v: [0, -1, 0], col: "#78c99d", lbl: yLabel },
+      { v: [0, 0, 1], col: "#62c5e8", lbl: zLabel },
+    ];
+    axes.sort((a, b) => proj(...b.v)[2] - proj(...a.v)[2]);
+
+    const [ox, oy] = proj(0, 0, 0);
+    mctx.font = "600 9.5px system-ui, 'PingFang SC', 'Microsoft YaHei UI', sans-serif";
+    mctx.textAlign = "center";
+    mctx.textBaseline = "middle";
+    for (const ax of axes) {
+      const [px, py] = proj(ax.v[0] * 1.1, ax.v[1] * 1.1, ax.v[2] * 1.1);
+      const [nx, ny] = proj(-ax.v[0] * 0.85, -ax.v[1] * 0.85, -ax.v[2] * 0.85);
+      // Negative faint axis
+      mctx.strokeStyle = `${ax.col}38`;
+      mctx.lineWidth = 1;
+      mctx.setLineDash([2, 2]);
+      mctx.beginPath();
+      mctx.moveTo(ox, oy);
+      mctx.lineTo(nx, ny);
+      mctx.stroke();
+      mctx.setLineDash([]);
+      // Positive solid axis
+      mctx.strokeStyle = ax.col;
+      mctx.lineWidth = 1.5;
+      mctx.beginPath();
+      mctx.moveTo(ox, oy);
+      mctx.lineTo(px, py);
+      mctx.stroke();
+      // Axis tip dot
+      mctx.fillStyle = ax.col;
+      mctx.beginPath();
+      mctx.arc(px, py, 2.1, 0, Math.PI * 2);
+      mctx.fill();
+      // Label slightly beyond tip
+      const [lx, ly] = proj(ax.v[0] * 1.32, ax.v[1] * 1.32, ax.v[2] * 1.32);
+      mctx.fillText(
+        ax.lbl,
+        Math.max(12, Math.min(S - 12, lx)),
+        Math.max(10, Math.min(S - 10, ly))
+      );
+    }
+    // Origin dot
+    mctx.fillStyle = ct.inkMuted;
+    mctx.beginPath();
+    mctx.arc(ox, oy, 1.8, 0, Math.PI * 2);
+    mctx.fill();
+  }
+
+  _playPoint(p) {
+    if (!p) return;
+    player.play({
+      id: p.id,
+      title: p.title,
+      artist: p.artist,
+      bpm: p.bpm,
+      duration_sec: p.duration_sec,
+      chorus_start_sec: p.chorus_start_sec,
+      preview_start_sec: p.preview_start_sec,
+      cover_url: `/api/cover/${p.id}`,
+      audio_url: `/api/audio/${p.id}`,
+    });
+  }
+
+  _updateCard() {
+    const card = this.root.querySelector("#map-card");
+    if (!card) return;
+    this.root.querySelectorAll("[data-stop]").forEach(btn => {
+      btn.classList.toggle("current", this.route[Number(btn.dataset.stop)] === this.selected);
+    });
+    if (!this.selected) {
+      card.classList.add("hidden");
+      return;
+    }
+    const p = this.selected;
+    const c = this.data.clusters[p.c];
+    const famCol = CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || c.color;
+    const idx = this.data.points.indexOf(p);
+    const activeLbl = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupKey[this.colorMode]?.[idx] : null;
+    const activeCol = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupColor[this.colorMode]?.[idx] : null;
+    card.classList.remove("hidden");
+    card.innerHTML = `
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;">
+        <img src="/api/cover/${p.id}" style="width:54px;height:54px;border-radius:2px;object-fit:cover;flex-shrink:0;" alt=""/>
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:500;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.title)}</div>
+          <div class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.artist)}</div>
+        </div>
+        <button class="icon-btn" id="map-card-close" style="width:26px;height:26px;">×</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px;">
+        <span class="chip" style="border-color:color-mix(in srgb, ${famCol} 42%, transparent);color:color-mix(in srgb, ${famCol} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix))">${esc(c.name)}</span>
+        ${activeLbl && activeCol ? `<span class="chip" style="border-color:color-mix(in srgb, ${activeCol} 42%, transparent);color:color-mix(in srgb, ${activeCol} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix))">${esc(activeLbl)}</span>` : ""}
+        ${p.mood && activeLbl !== p.mood ? `<span class="chip">${esc(p.mood)}</span>` : ""}
+        ${p.bpm ? `<span class="chip tnum">${Math.round(p.bpm)} BPM</span>` : ""}
+        ${p.lang && activeLbl !== p.lang ? `<span class="chip">${esc(p.lang)}</span>` : ""}
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn ghost sm" style="flex:1" id="map-card-play">试听</button>
+        <button class="btn primary sm" style="flex:1" id="map-card-roam">从这首漫游</button>
+      </div>
+    `;
+    card.querySelector("#map-card-close").addEventListener("click", () => {
+      this.selected = null;
+      this._updateCard();
+      this.draw();
+    });
+    card.querySelector("#map-card-play").addEventListener("click", () => {
+      this._playPoint(p);
+    });
+    card.querySelector("#map-card-roam").addEventListener("click", () => this.onRoam(p.id));
+  }
+}

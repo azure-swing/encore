@@ -1,0 +1,13 @@
+{
+  "title": "",
+  "listening_cue": "",
+  "label": "",
+  "total": 0,
+  "track_ids": [],
+  "query": {
+    "playlist_id": null,
+    "conditions": [
+      { "type": "tag", "id": "", "mode": "strong" }
+    ]
+  }
+}
