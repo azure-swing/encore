@@ -24,6 +24,10 @@ macOS 和 Linux 上可以使用 `python3 start.py`。应用默认打开 [本机�
 
 **Windows 便携版**　可在 GitHub Releases 页面下载 `Encore-Windows-x64.zip`（仓库本身不包含 `dist/` 与 `runtime/`）。把整个压缩包解压到有写入权限的位置，例如「文档」文件夹，双击 `start_viewer.bat`。保留旁边的 `runtime` 目录。浏览器会自动打开，不用另装 Python 或 FFmpeg。请先解压，别直接在压缩包里运行。
 
+
+https://github.com/user-attachments/assets/6d09d6e2-554b-454c-89c8-1f361e58f8a6
+
+
 ## 第一次听歌
 
 1. 在首页点 **选择文件夹**，或粘贴本机音乐目录的完整路径。先挑一张熟悉的专辑就行。
