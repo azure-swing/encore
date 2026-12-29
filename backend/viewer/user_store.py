@@ -178,21 +178,6 @@ class UserStore:
             out[(int(r["track_a"]), int(r["track_b"]))] = int(r["verdict"])
         return out
 
-    def get_feedback_for_pair(self, a: int, b: int, lens: str = "hybrid") -> int:
-        pa, pb = _pair_key(a, b)
-        with self._connect() as conn:
-            r = conn.execute(
-                "SELECT verdict FROM link_feedback WHERE track_a = ? AND track_b = ? AND lens = ?",
-                (pa, pb, lens),
-            ).fetchone()
-            if r:
-                return int(r["verdict"])
-            r2 = conn.execute(
-                "SELECT verdict FROM link_feedback WHERE track_a = ? AND track_b = ? ORDER BY updated_at DESC LIMIT 1",
-                (pa, pb),
-            ).fetchone()
-        return int(r2["verdict"]) if r2 else 0
-
     def set_link_feedback(self, a: int, b: int, verdict: int, lens: str = "hybrid") -> dict[str, Any]:
         pa, pb = _pair_key(a, b)
         now = _now_iso()

@@ -7,14 +7,13 @@ selections with concise liner notes, bipolar mood profiles, and companion picks.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import random
 from typing import Any
 
 import numpy as np
 
-from viewer.engine import MusicEngine
+from viewer.engine import MusicEngine, seed_int
 
 _NATIVE_AXIS_DEFS = (
     ("axis_valence", "低沉", "明朗", "#5d87c9", "#d9a85c"),
@@ -23,13 +22,6 @@ _NATIVE_AXIS_DEFS = (
     ("axis_scale", "私密", "宏大", "#7c8496", "#9f82bf"),
     ("axis_tone", "庄重", "俏皮", "#7587a6", "#d49c5a"),
 )
-
-
-def _seed_int(seed: str | None, salt: str = "") -> int:
-    if seed is None or not str(seed).strip():
-        return 42
-    digest = hashlib.sha256(f"{seed}:{salt}".encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big")
 
 
 def _track_mood_axes(eng: MusicEngine, idx: int) -> list[dict[str, Any]]:
@@ -173,7 +165,6 @@ def _compute_scope_summary(
     *,
     shelf_title: str,
     shelf_subtitle: str,
-    feat_space: np.ndarray,
 ) -> dict[str, Any]:
     if not indices or eng.n == 0:
         return {
@@ -331,7 +322,7 @@ def _pick_curated_records(
     if not pool:
         return []
 
-    rng = random.Random(_seed_int(seed, salt="curated"))
+    rng = random.Random(seed_int(seed, salt="curated"))
     used: set[int] = set()
     used_artists: dict[str, int] = {}
     items: list[dict[str, Any]] = []
@@ -539,7 +530,7 @@ def _interleaved_shuffle(eng: MusicEngine, pool: list[int], seed: str) -> list[i
     """Deterministically shuffle the full pool while interleaving sound families."""
     if len(pool) <= 1:
         return list(pool)
-    rng = random.Random(_seed_int(seed, salt="interleave"))
+    rng = random.Random(seed_int(seed, salt="interleave"))
     by_fam: dict[int, list[int]] = {}
     for i in pool:
         by_fam.setdefault(eng.tracks[i]["cluster_id"], []).append(i)
@@ -627,7 +618,6 @@ def build_crate_payload(
                 [],
                 shelf_title="唱片架尚空",
                 shelf_subtitle="先在「曲库管理」扫描并标注曲目",
-                feat_space=np.zeros((0, 0), dtype=np.float32),
             ),
             "records": [],
         }
@@ -661,7 +651,7 @@ def build_crate_payload(
         cluster_meta = next((c for c in eng.clusters if c["id"] == cid), None)
         members = [i for i in range(eng.n) if eng.tracks[i]["cluster_id"] == cid]
         if seed and len(members) > 1:
-            rng = random.Random(_seed_int(effective_seed, salt=f"cluster:{cid}"))
+            rng = random.Random(seed_int(effective_seed, salt=f"cluster:{cid}"))
             rng.shuffle(members)
         elif members and feat_space.shape[1] > 0:
             sub = feat_space[members]
@@ -686,7 +676,7 @@ def build_crate_payload(
                 if idx is not None:
                     members.append(idx)
         if seed and len(members) > 1:
-            rng = random.Random(_seed_int(effective_seed, salt=f"playlist:{shelf_id}"))
+            rng = random.Random(seed_int(effective_seed, salt=f"playlist:{shelf_id}"))
             rng.shuffle(members)
         summary_indices = members
         total_in_shelf = len(members)
@@ -700,7 +690,7 @@ def build_crate_payload(
         members = [eng.id_to_idx[tid] for tid in fav_ids if tid in eng.id_to_idx]
         members.sort(key=lambda i: (notes_map.get(eng.tracks[i]["id"], {}).get("updated_at") or ""), reverse=True)
         if seed and len(members) > 1:
-            rng = random.Random(_seed_int(effective_seed, salt="favorites"))
+            rng = random.Random(seed_int(effective_seed, salt="favorites"))
             rng.shuffle(members)
         summary_indices = members
         total_in_shelf = len(members)
@@ -735,7 +725,6 @@ def build_crate_payload(
             summary_indices,
             shelf_title=title,
             shelf_subtitle=subtitle,
-            feat_space=feat_space,
         )
         if offset == 0
         else None

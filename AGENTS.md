@@ -25,6 +25,7 @@
 | `start.py` / `start_viewer.bat` | 跨平台自检、可选的项目内虚拟环境、Windows 便携运行环境和浏览器启动 |
 | `run_tagging.bat` / `run_embeddings.bat` | 调用命令行批处理。与网页分别读取参数，打标脚本会提交待处理音频 |
 | `docs/skills/sonora-taxonomy-designer/SKILL.md` | 自定义 `gemini-decision-2` MIR 打标题目的设计规范与校准方法 |
+| `docs/skills/encore-sound-feature/SKILL.md` | 声音特写（Sound Feature）编排规范与本地候选提取脚本（`scripts/topics.py`） |
 
 ### `backend/` — 离线扫描、DSP、MIR 打标与向量化
 
@@ -34,7 +35,7 @@
 | `backend/catalog.py` / `backend/metadata.py` | 只读快照、可用曲目范围、向量分组与文件名元数据 |
 | `backend/local_analysis.py` | 可中断的离线音高图补扫和有界调度 |
 | `backend/task_control.py` | 网页任务通过标准输入管道感知停止和服务退出，独立命令行可使用 `SONORA_STOP_FILE` |
-| `backend/db.py` | `music_tags.db` SQLite WAL 表结构与自动迁移、跨进程文件锁 `acquire_db_lock`、打标结果写入与状态查询 |
+| `backend/db.py` | `music_tags.db` SQLite WAL 表结构与自动迁移、跨进程文件锁 `acquire_db_lock`、单曲二进制打包表（`track_decision_packs` + `decision_layouts`）、无损压缩归档表（`track_decisions_archive`）、精简高相关 `decision_nouls` 与 `rebuild_packs_from_archive` |
 | `backend/scanner.py` | 增量扫描（按 `file_size + file_mtime` 复用）、缺失文件标记、跨格式去重（`EXT_PRIORITY`）、跳过 `<60s` 短曲并触发副歌补扫 |
 | `backend/audio_decrypt.py` | 私有音频格式解密插件加载器：自动发现 `backend/decryptors/*.py`，统一暴露 `prepare_audio_input` / `decrypt_audio` / `read_proprietary_metadata` / `extract_proprietary_cover` |
 | `backend/audio_prep.py` | 调用 `prepare_audio_input`（私有格式内存解密）并用 FFmpeg 转码为临时全曲 MP3（默认 `64k/24kHz/立体声`，超过 `18MB` 自动降为 `32k/16kHz/单声道`） |
@@ -45,7 +46,7 @@
 | `backend/gemini_cli.py` | Decisions 请求。优先本机 CLI，缺失时使用内置 HTTP 实现，已提交的请求不跨通道重复发送 |
 | `backend/gemini_api.py` | 打标和向量化共享的网络请求、密钥脱敏、退避、额度和批次中止策略 |
 | `backend/rate_limiter.py` | MIR 打标与向量化共用的 `SlidingWindowRateLimiter`（60s RPM/TPM 滑动窗口 + 24h RPD 上限 + 实际 Token 校准 + 全局冷却） |
-| `backend/main.py` | MIR 管线 CLI 入口（`scan` / `tag-one` / `run` / `status` / `inspect`） |
+| `backend/main.py` | MIR 管线 CLI 入口（`scan` / `tag-one` / `run` / `status` / `inspect` / `rebuild-packs`） |
 | `backend/embeddings.py` | `gemini-embedding-2` 向量化管线与 CLI（`run` / `status` / `similar` / `search`），直连官方 REST `embedContent`，支持 `center` / `mean_pool` 切片与图文联合向量化 |
 
 ### `backend/viewer/` — Web 查看器后端
@@ -53,7 +54,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `backend/viewer/server.py` | FastAPI 入口：`Host`/跨站 `Origin` 安全中间件、全部 REST API、支持 HTTP Range 的 `/api/audio/{track_id}` 流媒体、端口探测 |
-| `backend/viewer/engine.py` | 内存检索引擎 `MusicEngine`（只读 `music_tags.db`）：相似度融合、IDF 稀有度解释、5 种漫游透镜、桥梁寻路、7 种 2D/3D 星图投影（缓存在 `.cache/`）、纯图双中心校正 |
+| `backend/viewer/engine.py` | 内存检索引擎 `MusicEngine`（只读 `music_tags.db`）：二进制打包零拷贝加载、原生二进制 KNN 缓存、相似度融合、IDF 稀有度解释、5 种漫游透镜、桥梁寻路、7 种 2D/3D 星图投影（缓存在 `.cache/`）、纯图双中心校正 |
+| `backend/viewer/home.py` / `crate.py` / `showcase.py` | 发现首页（声音特写/随手翻翻/曲库一瞥）、黑胶翻箱策展（Crate）与声音年鉴（Showcase）只读编排引擎 |
 | `backend/viewer/similarity.py` / `projections.py` / `cache.py` | 特征缺失时的逐对回退、分块近邻计算、星图投影与原子缓存 |
 | `backend/viewer/folder_dialog.py` | 用户主动选择目录时在独立进程中打开本机文件夹选择器 |
 | `backend/viewer/guide.py` | 离线渲染 `docs/README.md` 为 `/guide` 使用手册页面 |
@@ -68,12 +70,16 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、样式、路由、Spotlight 搜索与视图协调 |
-| `frontend/utils.js` / `palette.js` / `player.js` | API 封装、导出/Toast、调色板、全局播放器（队列/副歌跳转/悬浮试听） |
-| `frontend/charts.js` / `inspector.js` | 情绪轴、十维雷达图与右侧曲目详情面板 |
-| `frontend/library.js` / `roam.js` / `bridge.js` / `map.js` / `query.js` / `portrait.js` / `artist.js` | 曲库罗盘、星座漫游、连连看桥梁、2D/3D 星图、语义与标签筛选、曲库画像、艺人/专辑页 |
-| `frontend/manage.js` / `settings.js` | 曲库管理（触发扫描/打标/向量化、日志、歌单导入）与设置页（目录、代理、MIR 限流、DPAPI 密钥） |
-| `frontend/onboarding.js` / `styles/onboarding.css` | 初次选目录、快速入库、检查工具及连接失败时的提示 |
+| `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、模块化样式清单、路由、Spotlight 搜索与视图协调 |
+| `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |
+| `frontend/utils.js` / `palette.js` / `theme.js` / `cover-tint.js` | API 封装、导出/Toast、调色板、明暗主题切换与封面环境取色 |
+| `frontend/player.js` / `audition.js` / `listening.js` / `pitch-line.js` / `press-art.js` | 全局播放器（队列/副歌跳转/悬浮试听）、对比试听控制器、听感线索、音高走势线与装饰绘景 |
+| `frontend/charts.js` / `inspector.js` / `selection.js` | 情绪轴、十维雷达图、右侧曲目详情面板与唱片袋多选暂存 |
+| `frontend/discovery.js` / `crate.js` / `crate-card.js` / `poster-utils.js` | 发现首页、黑胶翻箱视图、档案卡与展报共享 Canvas 绘制工具 |
+| `frontend/showcase.js` / `showcase-{art,details,poster,score,ui}.js` | 声音年鉴剧场视图、分章编排、详情页、视觉舞台与年鉴展报导出 |
+| `frontend/library.js` / `library-{display,viewport}.js` | 曲库罗盘、虚拟滚动视口与展示格式化 |
+| `frontend/roam.js` / `bridge.js` / `map.js` / `query.js` / `portrait.js` / `artist.js` | 星座漫游、连连看桥梁、2D/3D 星图、语义与标签筛选、曲库画像、艺人/专辑页 |
+| `frontend/manage.js` / `settings.js` / `onboarding.js` | 曲库管理（扫描/打标/向量化、日志、歌单导入）、设置页与初次引导 |
 
 ---
 

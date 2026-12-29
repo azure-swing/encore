@@ -340,10 +340,6 @@ class PlayerController {
     return !this.audio.paused && Boolean(this.current);
   }
 
-  hasLoadedTrack() {
-    return Boolean(this.current);
-  }
-
   _clearPreviewPending() {
     if (this.previewSeekTimer) {
       clearTimeout(this.previewSeekTimer);

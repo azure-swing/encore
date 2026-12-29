@@ -8,12 +8,14 @@ and local BPM) using IDF rarity weighting for genuinely surprising explanations.
 
 from __future__ import annotations
 
+import hashlib
 import heapq
+import json
 import math
 import random
 import re
 import sqlite3
-from datetime import date
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +23,10 @@ import numpy as np
 
 from config import DEFAULT_TAXONOMY_PATH, MIN_DURATION_SEC
 from viewer import projections
+from viewer.cache import save_cache
 from viewer.similarity import Similarity
 from threading import Lock
-from catalog import catalogue_rows, load_vectors, snapshot, tables_in
+from catalog import catalogue_rows, load_vectors, raw_cursor, snapshot, tables_in
 from metadata import artist_and_title
 from taxonomy_adapter import load_and_adapt_taxonomy
 
@@ -163,6 +166,26 @@ CLUSTER_PALETTE = [
 BORING_EXPLAIN_TAGS: frozenset[str] = frozenset()
 
 
+def seed_int(seed: str | None, salt: str = "", default: int = 42) -> int:
+    """Derive a deterministic 64-bit integer seed from a string seed and salt."""
+    if seed is None or not str(seed).strip():
+        return default
+    digest = hashlib.sha256(f"{seed}:{salt}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+_DARK_CLUSTER_WORDS = ("神秘", "幽深", "恐怖", "悬疑", "惊悚", "激进", "愤怒", "诡异", "哀伤", "忧郁")
+_LIGHT_CLUSTER_WORDS = ("诙谐", "喜剧", "甜蜜", "浪漫", "元气", "萌", "欢快", "俏皮")
+
+
+def _cluster_words_clash(a: str, b: str) -> bool:
+    a_dark = any(k in a for k in _DARK_CLUSTER_WORDS)
+    a_light = any(k in a for k in _LIGHT_CLUSTER_WORDS)
+    b_dark = any(k in b for k in _DARK_CLUSTER_WORDS)
+    b_light = any(k in b for k in _LIGHT_CLUSTER_WORDS)
+    return (a_dark and b_light) or (a_light and b_dark)
+
+
 def _short_zh(name: str) -> str:
     if " / " in name:
         return name.rsplit(" / ", 1)[-1].strip()
@@ -291,27 +314,26 @@ class MusicEngine:
                 "SELECT question_id, question_type, name, category, desc FROM taxonomy_questions ORDER BY category, question_id"
             ).fetchall()
         q_rows = q_rows or fallback_q_rows
-        # Old taxonomies may leave unused entries behind. Only look up obsolete IDs.
-        if active_qids:
-            legacy = {q["question_id"] for q in q_rows} - active_qids
-            for table in ("decision_scores", "decision_nouls", "decision_choices"):
-                if table not in tables or not legacy:
-                    continue
-                ids = ",".join("?" for _ in legacy)
-                for tid, qid in conn.execute(
-                    f"SELECT track_id, question_id FROM {table} WHERE question_id IN ({ids})", tuple(legacy)
-                ):
-                    if tid in tagged:
-                        active_qids.add(qid)
-            q_rows = [q for q in q_rows if q["question_id"] in active_qids]
+        has_packs = "track_decision_packs" in tables and "decision_layouts" in tables
+        layout_rows: dict[int, tuple[list[str], list[str]]] = {}
+        if has_packs and tagged:
+            for lid, s_json, n_json in raw_cursor(conn).execute(
+                "SELECT layout_id, score_qids_json, noul_qids_json FROM decision_layouts"
+            ):
+                layout_rows[int(lid)] = (json.loads(s_json), json.loads(n_json))
 
-        # Stream the dense answer tables into their final matrices. Large libraries
-        # should not keep a second Python object for every question on every song.
-        def answers(table: str, column: str):
-            if table in tables and tagged:
-                for row in conn.execute(f"SELECT track_id, question_id, {column} FROM {table}"):
-                    if row[0] in tagged:
-                        yield row
+        # Keep taxonomy entries referenced by any stored decision layout alongside the active taxonomy.
+        if active_qids:
+            extra_qids = {q["question_id"] for q in q_rows} - active_qids
+            if extra_qids and layout_rows:
+                for s_qids, n_qids in layout_rows.values():
+                    for qid in s_qids:
+                        if qid in extra_qids:
+                            active_qids.add(qid)
+                    for qid in n_qids:
+                        if qid in extra_qids:
+                            active_qids.add(qid)
+            q_rows = [q for q in q_rows if q["question_id"] in active_qids]
 
         self.tracks: list[dict[str, Any]] = []
         self.id_to_idx: dict[int, int] = {}
@@ -431,13 +453,67 @@ class MusicEngine:
         self.genre_cols = [q["col"] for q in self.noul_qs if q["is_genre"]]
         self.timbre_cols = [q["col"] for q in self.noul_qs if q["is_timbre"]]
 
-        # 4. Decision Scores matrix (N, S)
+        # 4-6. Load decisions via zero-copy binary packs.
         self.score_mat = np.zeros((self.n, len(self.score_qs)), dtype=np.float32)
-        for r in answers("decision_scores", "score"):
-            idx = self.id_to_idx.get(int(r["track_id"]))
-            col = score_id_to_col.get(r["question_id"])
-            if idx is not None and col is not None:
-                self.score_mat[idx, col] = float(r["score"])
+        self.noul_mat = np.zeros((self.n, len(self.noul_qs)), dtype=np.float32)
+        self.choices: list[dict[str, str]] = [{} for _ in range(self.n)]
+        choice_df: dict[str, dict[str, int]] = {}
+
+        if has_packs and tagged and layout_rows:
+            # Precompute vectorized column index mappings per layout once.
+            layout_maps: dict[int, tuple[int, np.ndarray, np.ndarray, bool, int, np.ndarray, np.ndarray, bool]] = {}
+            n_scores = len(self.score_qs)
+            n_nouls = len(self.noul_qs)
+            for lid, (s_qids, n_qids) in layout_rows.items():
+                s_pairs = [(i, score_id_to_col[qid]) for i, qid in enumerate(s_qids) if qid in score_id_to_col]
+                n_pairs = [(i, noul_id_to_col[qid]) for i, qid in enumerate(n_qids) if qid in noul_id_to_col]
+                s_src = np.asarray([p[0] for p in s_pairs], dtype=np.intp)
+                s_dst = np.asarray([p[1] for p in s_pairs], dtype=np.intp)
+                n_src = np.asarray([p[0] for p in n_pairs], dtype=np.intp)
+                n_dst = np.asarray([p[1] for p in n_pairs], dtype=np.intp)
+                s_ident = (
+                    len(s_qids) == n_scores
+                    and s_src.size == n_scores
+                    and np.array_equal(s_src, s_dst)
+                )
+                n_ident = (
+                    len(n_qids) == n_nouls
+                    and n_src.size == n_nouls
+                    and np.array_equal(n_src, n_dst)
+                )
+                layout_maps[lid] = (len(s_qids), s_src, s_dst, s_ident, len(n_qids), n_src, n_dst, n_ident)
+
+            for tid, lid, choices_raw, scores_blob, nouls_blob in raw_cursor(conn).execute(
+                "SELECT track_id, layout_id, choices_json, scores_blob, nouls_blob FROM track_decision_packs"
+            ):
+                if tid not in tagged:
+                    continue
+                idx = self.id_to_idx.get(tid)
+                lmap = layout_maps.get(lid)
+                if idx is None or lmap is None:
+                    continue
+                s_len, s_src, s_dst, s_ident, n_len, n_src, n_dst, n_ident = lmap
+                if isinstance(scores_blob, (bytes, memoryview)) and len(scores_blob) == s_len * 4:
+                    s_arr = np.frombuffer(scores_blob, dtype="<f4")
+                    if s_ident:
+                        self.score_mat[idx] = s_arr
+                    elif s_src.size:
+                        self.score_mat[idx, s_dst] = s_arr[s_src]
+                if isinstance(nouls_blob, (bytes, memoryview)) and len(nouls_blob) == n_len * 4:
+                    n_arr = np.frombuffer(nouls_blob, dtype="<f4")
+                    if n_ident:
+                        self.noul_mat[idx] = n_arr
+                    elif n_src.size:
+                        self.noul_mat[idx, n_dst] = n_arr[n_src]
+                if choices_raw:
+                    ch_dict = json.loads(choices_raw)
+                    for qid, val in ch_dict.items():
+                        if qid in HIDDEN_CHOICE_IDS:
+                            continue
+                        val_s = str(val)
+                        self.choices[idx][qid] = val_s
+                        choice_df.setdefault(qid, {})
+                        choice_df[qid][val_s] = choice_df[qid].get(val_s, 0) + 1
 
         if self.tagged_count and self.score_qs:
             tagged_scores = self.score_mat[self.has_tags]
@@ -450,14 +526,6 @@ class MusicEngine:
             self.score_mean = np.zeros(len(self.score_qs), dtype=np.float32)
             self.score_std = np.ones(len(self.score_qs), dtype=np.float32)
             self.score_z = np.zeros((self.n, len(self.score_qs)), dtype=np.float32)
-
-        # 5. Decision Nouls matrix (N, M)
-        self.noul_mat = np.zeros((self.n, len(self.noul_qs)), dtype=np.float32)
-        for r in answers("decision_nouls", "prob_true"):
-            idx = self.id_to_idx.get(int(r["track_id"]))
-            col = noul_id_to_col.get(r["question_id"])
-            if idx is not None and col is not None:
-                self.noul_mat[idx, col] = float(r["prob_true"])
 
         # IDF rarity weights & dynamic corpus-specific common-tag detection
         df = (self.noul_mat >= 0.55).sum(axis=0).astype(np.float32) if self.n > 0 else np.zeros(len(self.noul_qs), dtype=np.float32)
@@ -483,20 +551,6 @@ class MusicEngine:
             else:
                 q["explain_penalty"] = 1.0
 
-        # 6. Decision Choices
-        self.choices: list[dict[str, str]] = [{} for _ in range(self.n)]
-        choice_df: dict[str, dict[str, int]] = {}
-        for r in answers("decision_choices", "choice"):
-            qid = r["question_id"]
-            if qid in HIDDEN_CHOICE_IDS:
-                continue
-            idx = self.id_to_idx.get(int(r["track_id"]))
-            if idx is None:
-                continue
-            val = str(r["choice"])
-            self.choices[idx][qid] = val
-            choice_df.setdefault(qid, {})
-            choice_df[qid][val] = choice_df[qid].get(val, 0) + 1
         self.choice_df = choice_df
 
         # Attach quick choice labels to track objects
@@ -785,16 +839,6 @@ class MusicEngine:
                         break
 
             # Craft unique, coherent 2-part family name (prevent duplicates & mood/scene clashes)
-            dark_words = ("神秘", "幽深", "恐怖", "悬疑", "惊悚", "激进", "愤怒", "诡异", "哀伤", "忧郁")
-            light_words = ("诙谐", "喜剧", "甜蜜", "浪漫", "元气", "萌", "欢快", "俏皮")
-
-            def _clashes(a: str, b: str) -> bool:
-                a_dark = any(k in a for k in dark_words)
-                a_light = any(k in a for k in light_words)
-                b_dark = any(k in b for k in dark_words)
-                b_light = any(k in b for k in light_words)
-                return (a_dark and b_light) or (a_light and b_dark)
-
             first_word = _clean_cluster_word(top_mood_q["name"], 6)
             scene_word = _clean_cluster_word(top_scene_q["name"].split("配乐")[0], 6)
             if first_word in used_words and scene_word and scene_word not in used_words:
@@ -808,7 +852,7 @@ class MusicEngine:
             for cand in candidates:
                 if not cand or cand == first_word or cand in first_word or first_word in cand:
                     continue
-                if _clashes(first_word, cand):
+                if _cluster_words_clash(first_word, cand):
                     continue
                 if f"{first_word} · {cand}" not in used_words:
                     second_word = cand
@@ -817,11 +861,11 @@ class MusicEngine:
             if not second_word:
                 # Fallback: pick scene if compatible, else flip to style_tags[0] + style_tags[1]
                 sc_full = _clean_cluster_word(top_scene_q["name"], 8)
-                if sc_full and sc_full != first_word and not _clashes(first_word, sc_full):
+                if sc_full and sc_full != first_word and not _cluster_words_clash(first_word, sc_full):
                     second_word = sc_full
                 elif len(candidates) >= 2:
                     first_word, second_word = candidates[0], candidates[1]
-                elif candidates and candidates[0] != first_word and _clashes(first_word, candidates[0]):
+                elif candidates and candidates[0] != first_word and _cluster_words_clash(first_word, candidates[0]):
                     first_word = candidates[0]
                     second_word = ""
 
@@ -877,6 +921,92 @@ class MusicEngine:
             )
         return clusters
 
+    def _knn_cache_path(self) -> Path:
+        digest = hashlib.blake2b(digest_size=12)
+        digest.update(struct.pack("<I", self.n))
+        digest.update(np.asarray([t["id"] for t in self.tracks], dtype="<i8").tobytes())
+        digest.update(np.ascontiguousarray(self.has_tags, dtype=np.uint8).tobytes())
+        digest.update(np.ascontiguousarray(self.has_emb_mask, dtype=np.uint8).tobytes())
+        for arr in (self.emb_mat, self._norm_mood, self._norm_timbre, self._norm_genre, self.similarity.duration):
+            digest.update(np.ascontiguousarray(arr, dtype="<f4").tobytes())
+        for codes, _, _ in self.similarity.fields:
+            digest.update(np.ascontiguousarray(codes, dtype="<i4").tobytes())
+        return self.cache_dir / f"knn_v1_{digest.hexdigest()}.bin"
+
+    def _try_load_knn_cache(self, path: Path) -> bool:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return False
+        if len(raw) < 20 or raw[:8] != b"EKNN1\x00\x00\x00":
+            return False
+        n, total_edges, top3_w = struct.unpack_from("<III", raw, 8)
+        if n != self.n or top3_w != 3:
+            return False
+        expected = 20 + n + n * top3_w * 4 + n * 2 + total_edges * 8
+        if len(raw) != expected:
+            return False
+        off = 20
+        top3_lens = np.frombuffer(raw, dtype=np.uint8, count=n, offset=off)
+        off += n
+        top3_ids = np.frombuffer(raw, dtype="<i4", count=n * top3_w, offset=off).reshape(n, top3_w)
+        off += n * top3_w * 4
+        counts = np.frombuffer(raw, dtype="<u2", count=n, offset=off)
+        off += n * 2
+        if int(counts.sum()) != total_edges or (top3_lens > top3_w).any():
+            return False
+        dst = np.frombuffer(raw, dtype="<i4", count=total_edges, offset=off)
+        off += total_edges * 4
+        scores = np.frombuffer(raw, dtype="<f4", count=total_edges, offset=off)
+        if total_edges and ((dst < 0).any() or (dst >= n).any()):
+            return False
+        self.vec_top3 = [
+            [int(x) for x in top3_ids[i, : int(top3_lens[i])]]
+            for i in range(n)
+        ]
+        knn: list[list[tuple[int, float]]] = []
+        pos = 0
+        for c in counts:
+            cnt = int(c)
+            knn.append([(int(dst[j]), float(scores[j])) for j in range(pos, pos + cnt)])
+            pos += cnt
+        self.knn = knn
+        return True
+
+    def _save_knn_cache(self, path: Path) -> None:
+        n = self.n
+        top3_w = 3
+        top3_lens = np.zeros(n, dtype=np.uint8)
+        top3_ids = np.zeros((n, top3_w), dtype="<i4")
+        counts = np.zeros(n, dtype="<u2")
+        for i in range(n):
+            t3 = self.vec_top3[i][:top3_w]
+            top3_lens[i] = len(t3)
+            if t3:
+                top3_ids[i, : len(t3)] = t3
+            counts[i] = len(self.knn[i])
+        total_edges = int(counts.sum())
+        dst = np.empty(total_edges, dtype="<i4")
+        scores = np.empty(total_edges, dtype="<f4")
+        pos = 0
+        for links in self.knn:
+            for j, sc in links:
+                dst[pos] = j
+                scores[pos] = sc
+                pos += 1
+        blob = b"".join(
+            (
+                b"EKNN1\x00\x00\x00",
+                struct.pack("<III", n, total_edges, top3_w),
+                top3_lens.tobytes(),
+                top3_ids.tobytes(),
+                counts.tobytes(),
+                dst.tobytes(),
+                scores.tobytes(),
+            )
+        )
+        save_cache(path, blob)
+
     def _build_knn_graph(self) -> None:
         self.knn: list[list[tuple[int, float]]] = [[] for _ in range(self.n)]
         self.vec_top3: list[list[int]] = [[] for _ in range(self.n)]
@@ -892,6 +1022,9 @@ class MusicEngine:
                 self.knn[i] = sorted(links, key=lambda x: -x[1])[:k]
                 self.vec_top3[i] = [self.tracks[j]["id"] for j, _ in self.knn[i][:3]]
             return
+        cache_path = self._knn_cache_path()
+        if self._try_load_knn_cache(cache_path):
+            return
         kv = min(6, self.n - 1)
         batch = max(1, min(128, 1_000_000 // self.n))
         for start in range(0, self.n, batch):
@@ -904,6 +1037,7 @@ class MusicEngine:
                 self.knn[i] = [
                     (int(j), float(max(0, min(1, row[j])))) for j in sorted(set(top) | set(vtop))
                 ]
+        self._save_knn_cache(cache_path)
 
     def _build_track_summaries(self) -> None:
         self.top_moods: list[list[dict[str, Any]]] = []
@@ -1338,7 +1472,7 @@ class MusicEngine:
             if gap >= 1.25:
                 diff_candidates.append((gap, a, b, q))
         diff_candidates.sort(key=lambda x: -x[0])
-        for gap, a, b, q in diff_candidates[:3]:
+        for _gap, a, b, q in diff_candidates[:3]:
             direction = "更强" if b > a else "更克制"
             diffs.append(
                 {
@@ -1707,125 +1841,6 @@ class MusicEngine:
         pool = cands[: max(1, min(20, len(cands) // 4 or 1))]
         j = rng.choice(pool) if pool else pool_idxs[0]
         return self.tracks[i]["id"], self.tracks[j]["id"]
-
-    # ------------------------------------------------------------------
-    # Serendipity Cards (Home)
-    # ------------------------------------------------------------------
-    def get_serendipity_cards(
-        self,
-        seed: str | None = None,
-        count: int = 6,
-        allowed_ids: set[int] | None = None,
-    ) -> list[dict[str, Any]]:
-        if self.n < 2:
-            return []
-        if not seed:
-            seed = date.today().isoformat()
-        rng = random.Random(seed)
-        cards: list[dict[str, Any]] = []
-        used_ids: set[int] = set()
-
-        allowed_idxs: set[int] | None = None
-        if allowed_ids is not None:
-            allowed_idxs = {self.id_to_idx[tid] for tid in allowed_ids if tid in self.id_to_idx}
-            if len(allowed_idxs) < 2:
-                return []
-
-        def try_add(kind: str, title: str, badge: str, color: str, i: int, j: int, lens: str, ctype: str | None = None):
-            tid_a, tid_b = self.tracks[i]["id"], self.tracks[j]["id"]
-            if tid_a in used_ids or tid_b in used_ids:
-                return False
-            used_ids.add(tid_a)
-            used_ids.add(tid_b)
-            cards.append(
-                {
-                    "kind": kind,
-                    "title": title,
-                    "badge": badge,
-                    "color": color,
-                    "lens": lens,
-                    "track_a": self.brief_track(i),
-                    "track_b": self.brief_track(j),
-                    "explain": self.explain_pair(i, j, lens=lens, contrast_type=ctype),
-                }
-            )
-            return True
-
-        # Sample candidate anchors
-        anchors = sorted(allowed_idxs) if allowed_idxs is not None else list(range(self.n))
-        rng.shuffle(anchors)
-        off_twin = 40 if len(anchors) > 120 else 0
-        off_mir = 80 if len(anchors) > 120 else 0
-        v_col = self.score_id_to_col.get("emotional_valence")
-        e_col = self.score_id_to_col.get("energy_intensity")
-
-        def mask_outside(score_arr: np.ndarray) -> np.ndarray:
-            if allowed_idxs is None:
-                return score_arr
-            out = np.full_like(score_arr, -999.0)
-            for idx in allowed_idxs:
-                out[idx] = score_arr[idx]
-            return out
-
-        # 2x 跨界同魂
-        for i in anchors:
-            if len([c for c in cards if c["kind"] == "cross_mood"]) >= 2:
-                break
-            if not self.has_tags[i]:
-                continue
-            m_row = self._mood_sim_row(i)
-            score = mask_outside(np.where(self.has_tags, (0.55 * m_row + 0.45 * self._vec_sim_row(i)) - 0.80 * self._genre_sim_row(i), -999.0))
-            score[i] = -999.0
-            best = np.argsort(-score)[:25]
-            for j_np in best:
-                j = int(j_np)
-                if score[j] <= -900.0:
-                    break
-                if self.is_same_artist(i, j) or float(m_row[j]) < (0.52 if allowed_idxs is not None else 0.62):
-                    continue
-                if try_add("cross_mood", "风格相去甚远，情绪底色却几乎一样", "跨界同魂", "#c97da0", i, j, "contrast", "same_mood_diff_genre"):
-                    break
-
-        # 2x 隐藏双胞胎
-        for i in anchors[off_twin:]:
-            if len([c for c in cards if c["kind"] == "twin"]) >= 2:
-                break
-            v_raw = self._vec_sim_row(i) if (self.embed_dim > 0 and self.has_emb_mask[i]) else self._hybrid_sim_row(i)
-            v = mask_outside(v_raw.copy())
-            v[i] = -999.0
-            best = np.argsort(-v)[:20]
-            for j_np in best:
-                j = int(j_np)
-                if v[j] <= -900.0:
-                    break
-                if self.is_same_artist(i, j) or float(v_raw[j]) < (0.58 if allowed_idxs is not None else 0.72):
-                    continue
-                if try_add("twin", "听感出奇相似的一对隐藏双胞胎", "听感双胞胎", "#6c9bd2", i, j, "vector"):
-                    break
-
-        # 2x 反差镜像
-        for i in anchors[off_mir:]:
-            if len([c for c in cards if c["kind"] == "mirror"]) >= 2:
-                break
-            if v_col is None or e_col is None:
-                break
-            if not self.has_tags[i]:
-                continue
-            vdiff = np.abs(self.score_mat[:, v_col] - self.score_mat[i, v_col]) / 4.0
-            ediff = np.abs(self.score_mat[:, e_col] - self.score_mat[i, e_col]) / 4.0
-            score = mask_outside(np.where(self.has_tags, self._genre_sim_row(i) + 0.6 * (vdiff + ediff) - 0.5 * self._mood_sim_row(i), -999.0))
-            score[i] = -999.0
-            best = np.argsort(-score)[:25]
-            for j_np in best:
-                j = int(j_np)
-                if score[j] <= -900.0:
-                    break
-                if self.is_same_artist(i, j) or (vdiff[j] < (0.25 if allowed_idxs is not None else 0.35) and ediff[j] < (0.25 if allowed_idxs is not None else 0.35)):
-                    continue
-                if try_add("mirror", "穿着相似的流派外衣，情绪却走向两极", "反差镜像", "#d97c6c", i, j, "contrast", "same_genre_diff_mood"):
-                    break
-
-        return cards[:count]
 
     # ------------------------------------------------------------------
     # Galaxy Map Payload
@@ -2247,22 +2262,6 @@ class MusicEngine:
                 }
             )
         return out[:limit]
-
-    def facet_histogram(self, score_id: str, track_ids: list[int] | None = None) -> dict[str, Any] | None:
-        col = self.score_id_to_col.get(score_id)
-        if col is None:
-            return None
-        if track_ids is not None:
-            idxs = [self.id_to_idx[tid] for tid in track_ids if tid in self.id_to_idx]
-        else:
-            idxs = list(range(self.n))
-        idxs = [i for i in idxs if self.has_tags[i]]
-        vals = self.score_mat[idxs, col] if idxs else np.array([], dtype=np.float32)
-        bins = [0] * 10
-        for v in vals:
-            b = min(9, max(0, int(v * 2)))
-            bins[b] += 1
-        return {"id": score_id, "name": self.score_qs[col]["name"], "bins": bins, "total": len(idxs)}
 
     def query_tracks(
         self,

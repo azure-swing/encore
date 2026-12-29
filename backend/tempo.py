@@ -515,7 +515,6 @@ def _estimate_deeprhythm(pcm: np.ndarray, sr: int, device: str) -> dict[str, Any
 # ---------------------------------------------------------------------------
 def decode_pcm_mono(
     path: Path,
-    duration: float | None = None,
     *,
     sr: int = DECODE_SR,
     full_track: bool = False,
@@ -581,7 +580,6 @@ def estimate_from_pcm(
 
 def analyze_detailed(
     path: Path,
-    duration: float | None = None,
     *,
     backend: str = "auto",
     device: str | None = None,
@@ -590,7 +588,7 @@ def analyze_detailed(
     """Decode audio and estimate BPM, returning detailed metadata dict."""
     chain = resolve_backend_chain(backend=backend, device=device)
     sr = 16000 if chain == ["dsp"] else DECODE_SR
-    pcm = decode_pcm_mono(path, duration=duration, sr=sr, full_track=full_track)
+    pcm = decode_pcm_mono(path, sr=sr, full_track=full_track)
     if pcm is None or len(pcm) == 0:
         return {"bpm": None, "confidence": 0.0, "backend": "none", "beats": 0, "downbeats": 0}
     return estimate_from_pcm(pcm, sr=sr, backend=backend, device=device, full_track=full_track)
@@ -598,14 +596,13 @@ def analyze_detailed(
 
 def analyze(
     path: Path,
-    duration: float | None = None,
     *,
     backend: str = "auto",
     device: str | None = None,
     full_track: bool = False,
 ) -> tuple[float, float] | None:
     """Estimate (bpm, confidence) for an audio file, or None if pulse is weak/unreadable."""
-    info = analyze_detailed(path, duration=duration, backend=backend, device=device, full_track=full_track)
+    info = analyze_detailed(path, backend=backend, device=device, full_track=full_track)
     if info["bpm"] is None:
         return None
     return float(info["bpm"]), float(info["confidence"])
@@ -708,7 +705,7 @@ def scan_library_bpm(
                     return False
                 fpath = Path(r["file_path"])
                 fut = decoder_pool.submit(
-                    decode_pcm_mono, fpath, r["duration_sec"], sr=sr, full_track=full_track
+                    decode_pcm_mono, fpath, sr=sr, full_track=full_track
                 )
                 future_queue.append((r, fut))
                 return True
@@ -744,7 +741,7 @@ def scan_library_bpm(
             if not fpath.is_file():
                 raise FileNotFoundError(str(fpath))
             info = analyze_detailed(
-                fpath, duration=r["duration_sec"], backend=backend, device=dev, full_track=full_track
+                fpath, backend=backend, device=dev, full_track=full_track
             )
             return int(r["id"]), r["title"] or fpath.stem, info
 

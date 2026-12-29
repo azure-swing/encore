@@ -8,8 +8,6 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from audio_decrypt import COMMON_AUDIO_EXTS
-
 BACKEND_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = BACKEND_DIR.parent
 DATABASE_DIR = WORKSPACE_DIR / "database"
@@ -53,7 +51,6 @@ DEFAULT_RPD_LIMIT = 9_800
 DEFAULT_MAX_CONCURRENCY = 1
 
 
-SUPPORTED_AUDIO_EXTS = set(COMMON_AUDIO_EXTS)
 EXCLUDED_DIR_NAMES = {"__pycache__", ".git", ".venv", "venv", "node_modules"}
 
 # Compact full-track MP3 transcode settings (always keeps entire song duration).

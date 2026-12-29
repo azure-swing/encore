@@ -269,14 +269,18 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                 if previous and previous["file_sha256"] != t.file_sha256:
                     # A new recording at the same path must not inherit the old sound.
                     tid = previous["id"]
-                    for table in ("decision_choices", "decision_scores", "decision_nouls", "track_embeddings"):
+                    for table in (
+                        "decision_nouls",
+                        "track_decision_packs",
+                        "track_decisions_archive",
+                        "track_embeddings",
+                    ):
                         conn.execute(f"DELETE FROM {table} WHERE track_id = ?", (tid,))
                     conn.execute(
                         """UPDATE tracks SET status='pending', bpm=NULL, tag_version=NULL,
                            chorus_start_sec=NULL, chorus_confidence=NULL, chorus_method=NULL,
                            error_message=NULL, model=NULL, input_tokens=NULL, total_tokens=NULL,
-                           audio_bytes_sent=NULL, prompt_feedback_json=NULL, raw_usage_json=NULL,
-                           processed_at=NULL WHERE id=?""", (tid,),
+                           audio_bytes_sent=NULL, processed_at=NULL WHERE id=?""", (tid,),
                     )
                 conn.execute(
                     """

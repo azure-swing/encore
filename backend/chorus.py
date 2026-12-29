@@ -30,7 +30,6 @@ FRAME_SEC = 0.50
 HOP_SEC = 0.25
 CLIP_SEC = 18.0
 MIN_LAG_SEC = 28.0
-CHORUS_LEAD_SEC = 2.0
 
 CHORUS_COLUMNS = (
     ("chorus_start_sec", "REAL"),
@@ -86,7 +85,7 @@ _MEL_FB = _build_mel_filterbank(_N_FFT, SR, 24)
 _HI_MASK = (_FREQS >= 800.0) & (_FREQS <= 3500.0)
 
 
-def decode_mono_f32(path: Path, ext: str, ffmpeg_exe: str) -> np.ndarray:
+def decode_mono_f32(path: Path, ffmpeg_exe: str) -> np.ndarray:
     in_path, raw_bytes = prepare_audio_input(path)
     cmd = [
         ffmpeg_exe, "-y", "-hide_banner", "-loglevel", "error",
@@ -223,11 +222,11 @@ def detect_chorus_from_samples(samples: np.ndarray) -> dict[str, float | str | N
     }
 
 
-def analyze_track_chorus(path: Path, ext: str, duration_sec: float | None, ffmpeg_exe: str) -> dict[str, float | str | None]:
+def analyze_track_chorus(path: Path, duration_sec: float | None, ffmpeg_exe: str) -> dict[str, float | str | None]:
     if duration_sec is not None and duration_sec < MIN_DURATION_SEC:
         return {"chorus_start_sec": None, "confidence": 0.0, "method": "skipped_short"}
     try:
-        samples = decode_mono_f32(path, ext.lower(), ffmpeg_exe)
+        samples = decode_mono_f32(path, ffmpeg_exe)
     except DecryptorNotFoundError:
         return {"chorus_start_sec": None, "confidence": 0.0, "method": "skipped_no_decryptor"}
     return detect_chorus_from_samples(samples)
@@ -282,7 +281,7 @@ def scan_missing_chorus(
         fpath = Path(r["file_path"])
         if not fpath.is_file():
             raise FileNotFoundError(str(fpath))
-        res = analyze_track_chorus(fpath, r["ext"], r["duration_sec"], ffmpeg_exe)
+        res = analyze_track_chorus(fpath, r["duration_sec"], ffmpeg_exe)
         return r["id"], r["title"] or fpath.stem, res
 
     for fut in completed_jobs(_work, rows, workers):

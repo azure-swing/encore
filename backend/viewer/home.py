@@ -15,7 +15,6 @@ Builds the three-layer discovery homepage strictly from the read-only in-memory
 
 from __future__ import annotations
 
-import hashlib
 import json
 import random
 from datetime import date
@@ -24,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from viewer.engine import MusicEngine
+from viewer.engine import MusicEngine, seed_int
 
 SOUND_CATEGORIES = {"instruments_timbres", "vocals", "production_structure"}
 
@@ -310,11 +309,6 @@ _FEATURE_COPY: dict[str, tuple[str, str]] = {
 _LANGUAGE_PALETTE = ("#4c7fd1", "#d4844a", "#4fa387", "#9a72c9")
 
 
-def _seed_int(seed: str, salt: str = "") -> int:
-    digest = hashlib.sha256(f"{seed}:{salt}".encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big")
-
-
 def _primary_artist(artist: str) -> str:
     raw = (artist or "").strip()
     if not raw:
@@ -584,7 +578,7 @@ def _build_catalog_features(
     # Take a top editorial pool and rotate daily so opening Encore each day feels fresh
     top_pool = candidates[: min(18, len(candidates))]
     if len(top_pool) > 1:
-        rot = _seed_int(day_seed, salt=f"feature_rot:{playlist_id}") % len(top_pool)
+        rot = seed_int(day_seed, salt=f"feature_rot:{playlist_id}") % len(top_pool)
         top_pool = top_pool[rot:] + top_pool[:rot]
 
     features: list[dict[str, Any]] = []
@@ -650,7 +644,7 @@ def _build_casual_shelf(
     if not pool:
         return []
     avoid_ids = avoid_ids or set()
-    rng = random.Random(_seed_int(seed, salt="casual_shelf"))
+    rng = random.Random(seed_int(seed, salt="casual_shelf"))
 
     # Prefer tracks outside the active hero feature when pool is comfortably larger
     working = [i for i in pool if eng.tracks[i]["id"] not in avoid_ids]
@@ -1066,7 +1060,7 @@ def _build_collection_insights(
 
     # Daily rotation so the default visible insight varies calmly day to day
     if len(insights) > 1:
-        rot = _seed_int(day_seed, salt=f"insight_rot:{playlist_id}") % len(insights)
+        rot = seed_int(day_seed, salt=f"insight_rot:{playlist_id}") % len(insights)
         insights = insights[rot:] + insights[:rot]
     return insights
 
@@ -1134,7 +1128,7 @@ def build_home_payload(
         notes_map=notes_map,
     )
     if len(curated) > 1:
-        rot = _seed_int(effective_seed, salt=f"curated_rot:{playlist_id}") % len(curated)
+        rot = seed_int(effective_seed, salt=f"curated_rot:{playlist_id}") % len(curated)
         curated = curated[rot:] + curated[:rot]
 
     used_tags = {f["tag_id"] for f in curated if f.get("tag_id")}

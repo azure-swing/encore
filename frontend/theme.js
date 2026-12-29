@@ -22,7 +22,7 @@ export function getTheme() {
   return "light";
 }
 
-export function isDarkTheme() {
+function isDarkTheme() {
   return getTheme() === "dark";
 }
 

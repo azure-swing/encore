@@ -51,15 +51,7 @@ _QQ_SHORT_HOSTS = {"c6.y.qq.com", "c.y.qq.com"}
 _KUGOU_SHORT_HOSTS = {"t1.kugou.com", "t2.kugou.com", "t3.kugou.com", "t4.kugou.com"}
 _SPOTIFY_SHORT_HOSTS = {"spotify.link", "spoti.fi"}
 
-SUPPORTED_SOURCES = ("netease", "qq", "kugou", "spotify", "apple")
 DOMESTIC_SOURCES = frozenset({"netease", "qq", "kugou"})
-SOURCE_LABELS = {
-    "netease": "网易云",
-    "qq": "QQ 音乐",
-    "kugou": "酷狗",
-    "spotify": "Spotify",
-    "apple": "Apple Music",
-}
 
 _ncm_cache_lock = threading.Lock()
 _ncm_id_cache: dict[str, tuple[int, str]] = {}  # path_str -> (mtime_ns, music_id)

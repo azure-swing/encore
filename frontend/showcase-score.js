@@ -244,7 +244,7 @@ export function buildChapters(data) {
 }
 
 // /more uses the same transport and artwork as the main performance.
-export function buildEncore(card) {
+function buildEncore(card) {
   let parts;
   let art;
   if (card.kind === "contrast_pair" && card.track_a && card.track_b) {

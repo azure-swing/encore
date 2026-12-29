@@ -8,7 +8,6 @@ shortest-path bridge engine. Strictly read-only against ``music_tags.db``.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import random
 from typing import Any
@@ -16,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from viewer.crate import _NATIVE_AXIS_DEFS, _compose_liner_note, _track_mood_axes, _track_rare_tags
-from viewer.engine import MusicEngine
+from viewer.engine import MusicEngine, seed_int
 
 _QUAD_DEFS = (
     ("热烈", "#cf835c", "明朗 · 高能量"),
@@ -25,13 +24,6 @@ _QUAD_DEFS = (
     ("惬意", "#75ab8a", "明朗 · 低能量"),
     ("平和", "#9b9890", "情绪均衡"),
 )
-
-
-def _seed_int(seed: str | None, salt: str = "") -> int:
-    if not seed or not str(seed).strip():
-        return 2026
-    h = hashlib.sha256(f"{seed}:{salt}".encode("utf-8")).digest()
-    return int.from_bytes(h[:8], "big")
 
 
 def _track_card(eng: MusicEngine, idx: int, notes_map: dict[int, dict[str, Any]]) -> dict[str, Any]:
@@ -82,7 +74,7 @@ def _mine_contrast_pairs(
     if len(pool) < 3:
         return {"same_mood_diff_genre": None, "same_genre_diff_mood": None}
 
-    rng = random.Random(_seed_int(seed, salt="contrast_pairs"))
+    rng = random.Random(seed_int(seed, salt="contrast_pairs", default=2026))
     pool_arr = np.asarray(pool, dtype=np.int64)
     pool_pos = {int(idx): p for p, idx in enumerate(pool)}
 
@@ -188,7 +180,7 @@ def _build_showcase_bridge(
 ) -> dict[str, Any] | None:
     if len(pool) < 3:
         return None
-    rng = random.Random(_seed_int(seed, salt="bridge"))
+    rng = random.Random(seed_int(seed, salt="bridge", default=2026))
     pool_arr = np.asarray(pool, dtype=np.int64)
 
     # Pick two far-apart tracks from different sound families
@@ -286,7 +278,7 @@ def build_showcase_payload(
             "playlists": pl_options,
         }
 
-    rng = random.Random(_seed_int(seed, salt="showcase"))
+    rng = random.Random(seed_int(seed, salt="showcase", default=2026))
     pool_arr = np.asarray(pool, dtype=np.int64)
     n_scope = len(pool)
     feat_space = eng._projection_feature_matrix()
@@ -822,7 +814,7 @@ def build_showcase_more(
         return {"page": page, "cards": []}
 
     page_seed = f"{seed or 'sonora'}:more:{page}"
-    rng = random.Random(_seed_int(page_seed, salt="endless"))
+    rng = random.Random(seed_int(page_seed, salt="endless", default=2026))
     cards: list[dict[str, Any]] = []
 
     # Card 1: A fresh serendipity/contrast pair from the library

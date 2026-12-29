@@ -8,81 +8,15 @@
 import { esc, toast } from "./utils.js";
 import { AlmanacArt, scenePaint } from "./showcase-art.js";
 import { buildChapters, collectionSummary, formatCount } from "./showcase-score.js";
-
-const THEMES = {
-  obsidian: {
-    bg: "#0d0e11",
-    panel: "#16181d",
-    rule: "rgba(255, 255, 255, 0.12)",
-    ruleSoft: "rgba(255, 255, 255, 0.06)",
-    ink: "#f2f4f7",
-    muted: "#949ba8",
-    dim: "#626978",
-    accent: "#6487f5",
-    trackBg: "rgba(255, 255, 255, 0.10)",
-  },
-  paper: {
-    bg: "#ffffff",
-    panel: "#f6f7f9",
-    rule: "rgba(15, 23, 42, 0.10)",
-    ruleSoft: "rgba(15, 23, 42, 0.05)",
-    ink: "#0f1115",
-    muted: "#525866",
-    dim: "#858c99",
-    accent: "#2f5be8",
-    trackBg: "rgba(15, 23, 42, 0.08)",
-  },
-};
-
-const FONT_SANS = '"SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
-const FONT_SERIF = '"SF Pro Display", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
-const FONT_MONO = '"SF Mono", "Cascadia Mono", Consolas, monospace';
-
-function loadImage(url) {
-  return new Promise((resolve) => {
-    if (!url) return resolve(null);
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
-}
-
-function fit(ctx, text, maxW) {
-  const s = String(text || "").trim();
-  if (!s) return "";
-  if (ctx.measureText(s).width <= maxW) return s;
-  let lo = 0;
-  let hi = s.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (ctx.measureText(s.slice(0, mid) + "…").width <= maxW) lo = mid;
-    else hi = mid - 1;
-  }
-  return s.slice(0, Math.max(1, lo)) + "…";
-}
-
-function drawCover(ctx, img, x, y, sz, theme, fallbackColor = "#525866") {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, sz, sz);
-  ctx.clip();
-  if (img) {
-    const sc = Math.max(sz / img.width, sz / img.height);
-    ctx.drawImage(img, x + (sz - img.width * sc) / 2, y + (sz - img.height * sc) / 2, img.width * sc, img.height * sc);
-  } else {
-    ctx.fillStyle = theme.panel;
-    ctx.fillRect(x, y, sz, sz);
-    ctx.fillStyle = fallbackColor;
-    ctx.globalAlpha = 0.25;
-    ctx.fillRect(x, y, sz, sz);
-  }
-  ctx.restore();
-  ctx.strokeStyle = theme.rule;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, sz - 1, sz - 1);
-}
+import {
+  FONT_MONO,
+  FONT_SANS,
+  FONT_SERIF,
+  POSTER_THEMES,
+  drawCoverBox,
+  fitCanvasText,
+  loadImage,
+} from "./poster-utils.js";
 
 async function renderAlmanacPrint(data) {
   const chapter = buildChapters(data).at(-1);
@@ -106,7 +40,7 @@ async function renderAlmanacPrint(data) {
     ctx.fillStyle = color;
     ctx.font = `700 ${size}px "Encore Jakarta", ${FONT_SANS}`;
     ctx.textAlign = align;
-    ctx.fillText(fit(ctx, text, maxWidth), x, y);
+    ctx.fillText(fitCanvasText(ctx, text, maxWidth), x, y);
   };
   write("Encore   /   声音年鉴", 64, 90, 32, paint[1]);
   write(data.scope.label, 1016, 90, 26, paint[1], "right", 540);
@@ -132,9 +66,9 @@ async function renderAlmanacPrint(data) {
   return canvas;
 }
 
-export async function renderShowcasePoster(data, themeKey = "obsidian") {
+async function renderShowcasePoster(data, themeKey = "obsidian") {
   if (themeKey === "almanac") return renderAlmanacPrint(data);
-  const theme = THEMES[themeKey] || THEMES.obsidian;
+  const theme = POSTER_THEMES[themeKey] || POSTER_THEMES.obsidian;
   const W = 1080;
   const H = 1620;
   const pad = 74;
@@ -179,7 +113,7 @@ export async function renderShowcasePoster(data, themeKey = "obsidian") {
   ctx.fillText("Encore · 声音年鉴", pad, y);
   ctx.fillStyle = theme.dim;
   ctx.textAlign = "right";
-  ctx.fillText(fit(ctx, data.scope?.label || "全部曲库", 320), W - pad, y);
+  ctx.fillText(fitCanvasText(ctx, data.scope?.label || "全部曲库", 320), W - pad, y);
   ctx.textAlign = "left";
 
   y += 22;
@@ -195,12 +129,12 @@ export async function renderShowcasePoster(data, themeKey = "obsidian") {
   const headW = innerW - mapR * 2 - 44;
   ctx.fillStyle = theme.ink;
   ctx.font = `600 48px ${FONT_SERIF}`;
-  ctx.fillText(fit(ctx, ov.persona_title || "声音年鉴", headW), pad, y);
+  ctx.fillText(fitCanvasText(ctx, ov.persona_title || "声音年鉴", headW), pad, y);
 
   y += 38;
   ctx.fillStyle = theme.muted;
   ctx.font = `400 20px ${FONT_SANS}`;
-  ctx.fillText(fit(ctx, collectionSummary(data), headW), pad, y);
+  ctx.fillText(fitCanvasText(ctx, collectionSummary(data), headW), pad, y);
 
   // Constellation stamp right
   const mcx = W - pad - mapR;
@@ -274,16 +208,16 @@ export async function renderShowcasePoster(data, themeKey = "obsidian") {
   const hSize = Math.min(218, Math.floor((innerW - hGap * (hCols - 1)) / hCols));
   heroItems.forEach((item, i) => {
     const hx = pad + i * (hSize + hGap);
-    drawCover(ctx, heroImgs[i], hx, y, hSize, theme, item.tr?.cluster_color);
+    drawCoverBox(ctx, heroImgs[i], hx, y, hSize, theme, item.tr?.cluster_color);
     ctx.fillStyle = theme.accent;
     ctx.font = `500 12.5px ${FONT_SANS}`;
     ctx.fillText(item.tag, hx, y + hSize + 22);
     ctx.fillStyle = theme.ink;
     ctx.font = `500 16px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, item.tr?.title, hSize), hx, y + hSize + 44);
+    ctx.fillText(fitCanvasText(ctx, item.tr?.title, hSize), hx, y + hSize + 44);
     ctx.fillStyle = theme.muted;
     ctx.font = `400 13px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, item.tr?.artist, hSize), hx, y + hSize + 64);
+    ctx.fillText(fitCanvasText(ctx, item.tr?.artist, hSize), hx, y + hSize + 64);
   });
 
   // Middle Split: Top Sound Families (left) + Mood Quadrants & 5 Axes (right)
@@ -309,7 +243,7 @@ export async function renderShowcasePoster(data, themeKey = "obsidian") {
   for (const f of fams) {
     ctx.fillStyle = theme.ink;
     ctx.font = `500 15.5px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, f.name, colL - 80), pad, fy);
+    ctx.fillText(fitCanvasText(ctx, f.name, colL - 80), pad, fy);
     ctx.fillStyle = theme.muted;
     ctx.font = `500 14px ${FONT_MONO}`;
     ctx.textAlign = "right";
@@ -405,17 +339,17 @@ export async function renderShowcasePoster(data, themeKey = "obsidian") {
     ctx.fillText(pair.title, pad, y + 32);
     ctx.fillStyle = theme.ink;
     ctx.font = `500 17px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, `${pair.track_a.title}  ×  ${pair.track_b.title}`, colL), pad, y + 60);
+    ctx.fillText(fitCanvasText(ctx, `${pair.track_a.title}  ×  ${pair.track_b.title}`, colL), pad, y + 60);
     ctx.fillStyle = theme.muted;
     ctx.font = `400 14px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, pair.explain?.summary || pair.tagline, colL), pad, y + 86);
+    ctx.fillText(fitCanvasText(ctx, pair.explain?.summary || pair.tagline, colL), pad, y + 86);
   }
 
   let sy = y + 34;
   for (const s of (ob.signatures || []).slice(0, 4)) {
     ctx.fillStyle = theme.ink;
     ctx.font = `500 15px ${FONT_SANS}`;
-    ctx.fillText(fit(ctx, s.name, colRW - 90), colRX, sy);
+    ctx.fillText(fitCanvasText(ctx, s.name, colRW - 90), colRX, sy);
     ctx.fillStyle = theme.dim;
     ctx.font = `400 13px ${FONT_MONO}`;
     ctx.textAlign = "right";

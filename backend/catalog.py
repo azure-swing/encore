@@ -23,6 +23,13 @@ def snapshot(path: Path) -> Iterator[sqlite3.Connection | None]:
         yield conn
 
 
+def raw_cursor(conn: sqlite3.Connection) -> sqlite3.Cursor:
+    """Return a tuple cursor without sqlite3.Row overhead for bulk matrix scans."""
+    cur = conn.cursor()
+    cur.row_factory = None
+    return cur
+
+
 def tables_in(conn: sqlite3.Connection | None) -> set[str]:
     if conn is None:
         return set()
@@ -79,19 +86,26 @@ def catalogue_rows(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], dict]:
 def load_vectors(conn: sqlite3.Connection, ids: set[int], only_model: str | None = None) -> tuple[str, int, dict]:
     """Use a single model/dimension space. Ignore invalid rows without affecting playback."""
     spaces: dict[tuple[str, int], dict[int, tuple[np.ndarray, str]]] = {}
-    for tid, model, dim, mode, blob in conn.execute(
-        """SELECT track_id, model, dimensions, segment_mode, vector_blob FROM track_embeddings
-           WHERE status='done' AND dimensions > 0 ORDER BY track_id, model"""
-    ):
-        if only_model and model != only_model:
-            continue
+    cur = raw_cursor(conn)
+    if only_model:
+        rows = cur.execute(
+            """SELECT track_id, model, dimensions, segment_mode, vector_blob FROM track_embeddings
+               WHERE status='done' AND dimensions > 0 AND model = ? ORDER BY track_id""",
+            (only_model,),
+        )
+    else:
+        rows = cur.execute(
+            """SELECT track_id, model, dimensions, segment_mode, vector_blob FROM track_embeddings
+               WHERE status='done' AND dimensions > 0 ORDER BY track_id, model"""
+        )
+    for tid, model, dim, mode, blob in rows:
         if tid not in ids or not isinstance(blob, bytes) or len(blob) != dim * 4:
             continue
         vector = np.frombuffer(blob, dtype=np.float32)
         norm = float(np.linalg.norm(vector))
         if not np.isfinite(norm) or norm <= 1e-8:
             continue
-        spaces.setdefault((model, dim), {})[tid] = (vector / norm, mode)
+        spaces.setdefault((model, dim), {})[tid] = (vector / norm if abs(norm - 1.0) > 1e-5 else vector.copy(), mode)
     if not spaces:
         return "", 0, {}
     model, dim = max(spaces, key=lambda key: (len(spaces[key]), key[0] == "gemini-embedding-2", key[1]))

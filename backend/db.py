@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sqlite3
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+import numpy as np
+
 from catalog import eligible_sql, snapshot
 from taxonomy_adapter import QuestionMeta
+
+HOT_NOUL_THRESHOLD = 0.50
 
 EMBEDDING_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS track_embeddings (
@@ -76,8 +82,6 @@ CREATE TABLE IF NOT EXISTS tracks (
     input_tokens INTEGER,
     total_tokens INTEGER,
     audio_bytes_sent INTEGER,
-    prompt_feedback_json TEXT,
-    raw_usage_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     processed_at TEXT
@@ -87,22 +91,28 @@ CREATE INDEX IF NOT EXISTS idx_tracks_status ON tracks(status);
 CREATE INDEX IF NOT EXISTS idx_tracks_dedup ON tracks(dedup_key);
 CREATE INDEX IF NOT EXISTS idx_tracks_sha256 ON tracks(file_sha256);
 
-CREATE TABLE IF NOT EXISTS decision_choices (
-    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-    question_id TEXT NOT NULL REFERENCES taxonomy_questions(question_id),
-    choice TEXT NOT NULL,
-    confidence REAL NOT NULL,
-    probabilities_json TEXT NOT NULL,
-    PRIMARY KEY (track_id, question_id)
+CREATE TABLE IF NOT EXISTS decision_layouts (
+    layout_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    layout_hash TEXT UNIQUE NOT NULL,
+    score_qids_json TEXT NOT NULL,
+    noul_qids_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS decision_scores (
-    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-    question_id TEXT NOT NULL REFERENCES taxonomy_questions(question_id),
-    score REAL NOT NULL,
-    confidence REAL NOT NULL,
-    probabilities_json TEXT NOT NULL,
-    PRIMARY KEY (track_id, question_id)
+CREATE TABLE IF NOT EXISTS track_decision_packs (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    layout_id INTEGER NOT NULL REFERENCES decision_layouts(layout_id),
+    choices_json TEXT NOT NULL,
+    scores_blob BLOB NOT NULL,
+    nouls_blob BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS track_decisions_archive (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    tag_version TEXT,
+    payload_zlib BLOB NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS decision_nouls (
@@ -111,19 +121,6 @@ CREATE TABLE IF NOT EXISTS decision_nouls (
     prob_true REAL NOT NULL,
     confidence REAL NOT NULL,
     PRIMARY KEY (track_id, question_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_nouls_prob ON decision_nouls(question_id, prob_true DESC);
-CREATE INDEX IF NOT EXISTS idx_choices_val ON decision_choices(question_id, choice);
-
-CREATE TABLE IF NOT EXISTS artist_profiles (
-    artist_key TEXT PRIMARY KEY,
-    display_name TEXT NOT NULL,
-    artist_form TEXT, -- solo_male | solo_female | male_band | female_band | mixed_band | girl_group | boy_group | mixed_group | vocaloid | composer | other
-    vocal_gender_override TEXT,
-    vocal_count_override TEXT,
-    notes TEXT,
-    updated_at TEXT NOT NULL
 );
 
 CREATE VIEW IF NOT EXISTS v_track_positive_tags AS
@@ -169,11 +166,13 @@ def acquire_db_lock(db_path: Path) -> Iterator[None]:
     lock_path = Path(f"{db_path}.lock")
     guard = lock_path.open("a+b")
     locked = False
+    if os.name == "nt":
+        import msvcrt
+    else:
+        import fcntl
     try:
         try:
             if os.name == "nt":
-                import msvcrt
-
                 guard.seek(0)
                 if lock_path.stat().st_size == 0:
                     guard.write(b"0")
@@ -181,8 +180,6 @@ def acquire_db_lock(db_path: Path) -> Iterator[None]:
                     guard.seek(0)
                 msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
             else:
-                import fcntl
-
                 fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             locked = True
         except OSError as exc:
@@ -192,13 +189,9 @@ def acquire_db_lock(db_path: Path) -> Iterator[None]:
         if locked:
             try:
                 if os.name == "nt":
-                    import msvcrt
-
                     guard.seek(0)
                     msvcrt.locking(guard.fileno(), msvcrt.LK_UNLCK, 1)
                 else:
-                    import fcntl
-
                     fcntl.flock(guard, fcntl.LOCK_UN)
             except OSError:
                 pass
@@ -242,20 +235,129 @@ def init_db(db_path: Path, metas: dict[str, QuestionMeta] | None = None) -> None
                     for m in metas.values()
                 ],
             )
-            placeholders = ",".join("?" for _ in metas)
+            protected_qids = set(metas.keys())
+            for row in conn.execute("SELECT score_qids_json, noul_qids_json FROM decision_layouts"):
+                protected_qids.update(json.loads(row["score_qids_json"]))
+                protected_qids.update(json.loads(row["noul_qids_json"]))
+            placeholders = ",".join("?" for _ in protected_qids)
             conn.execute(
                 f"""
                 DELETE FROM taxonomy_questions
                 WHERE question_id NOT IN ({placeholders})
-                  AND NOT EXISTS (SELECT 1 FROM decision_choices c WHERE c.question_id = taxonomy_questions.question_id)
-                  AND NOT EXISTS (SELECT 1 FROM decision_scores s WHERE s.question_id = taxonomy_questions.question_id)
                   AND NOT EXISTS (SELECT 1 FROM decision_nouls n WHERE n.question_id = taxonomy_questions.question_id)
                 """,
-                list(metas.keys()),
+                sorted(protected_qids),
             )
         conn.commit()
     finally:
         conn.close()
+
+
+def _get_or_create_layout(
+    conn: sqlite3.Connection,
+    score_qids: list[str],
+    noul_qids: list[str],
+    now: str,
+    cache: dict[str, int] | None = None,
+) -> int:
+    score_json = json.dumps(score_qids, separators=(",", ":"), ensure_ascii=False)
+    noul_json = json.dumps(noul_qids, separators=(",", ":"), ensure_ascii=False)
+    digest = hashlib.sha256(f"{score_json}\n{noul_json}".encode("utf-8")).hexdigest()
+    if cache is not None and digest in cache:
+        return cache[digest]
+    row = conn.execute(
+        "SELECT layout_id FROM decision_layouts WHERE layout_hash = ?",
+        (digest,),
+    ).fetchone()
+    if row is not None:
+        lid = int(row[0])
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO decision_layouts (layout_hash, score_qids_json, noul_qids_json, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (digest, score_json, noul_json, now),
+        )
+        lid = int(cur.lastrowid)
+    if cache is not None:
+        cache[digest] = lid
+    return lid
+
+
+def _pack_answers(
+    answers: dict[str, Any],
+    *,
+    hot_threshold: float = HOT_NOUL_THRESHOLD,
+) -> tuple[dict[str, str], list[str], bytes, list[str], bytes, list[tuple[str, float, float]]]:
+    choices: dict[str, str] = {}
+    scores: list[tuple[str, float]] = []
+    nouls: list[tuple[str, float]] = []
+    hot_nouls: list[tuple[str, float, float]] = []
+
+    for qid, ans in answers.items():
+        atype = ans.get("type")
+        conf = float(ans.get("confidence", 0.0))
+        if atype == "choice":
+            choices[qid] = str(ans.get("choice", ""))
+        elif atype == "score":
+            scores.append((qid, float(ans.get("score", 0.0))))
+        elif atype == "noul":
+            prob = float(ans.get("noul", 0.0))
+            nouls.append((qid, prob))
+            if prob >= hot_threshold:
+                hot_nouls.append((qid, prob, conf))
+
+    scores.sort(key=lambda item: item[0])
+    nouls.sort(key=lambda item: item[0])
+    score_qids = [qid for qid, _ in scores]
+    noul_qids = [qid for qid, _ in nouls]
+    scores_blob = np.asarray([val for _, val in scores], dtype="<f4").tobytes()
+    nouls_blob = np.asarray([val for _, val in nouls], dtype="<f4").tobytes()
+    return choices, score_qids, scores_blob, noul_qids, nouls_blob, hot_nouls
+
+
+def encode_archive_payload(payload: dict[str, Any]) -> bytes:
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return zlib.compress(raw, level=6)
+
+
+def decode_archive_payload(blob: bytes) -> dict[str, Any]:
+    return json.loads(zlib.decompress(blob).decode("utf-8"))
+
+
+def load_track_archive(conn: sqlite3.Connection, track_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT payload_zlib FROM track_decisions_archive WHERE track_id = ?",
+        (track_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return decode_archive_payload(row[0])
+
+
+def load_track_pack(conn: sqlite3.Connection, track_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        """
+        SELECT p.choices_json, p.scores_blob, p.nouls_blob,
+               l.score_qids_json, l.noul_qids_json
+        FROM track_decision_packs p
+        JOIN decision_layouts l ON l.layout_id = p.layout_id
+        WHERE p.track_id = ?
+        """,
+        (track_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    score_qids = json.loads(row[3])
+    noul_qids = json.loads(row[4])
+    score_vals = np.frombuffer(row[1], dtype="<f4")
+    noul_vals = np.frombuffer(row[2], dtype="<f4")
+    return {
+        "choices": json.loads(row[0]),
+        "scores": {qid: float(val) for qid, val in zip(score_qids, score_vals)},
+        "nouls": {qid: float(val) for qid, val in zip(noul_qids, noul_vals)},
+    }
 
 
 def save_decision_result(
@@ -267,7 +369,7 @@ def save_decision_result(
     bpm: float | None = None,
     tag_version: str = "1.5.0",
 ) -> tuple[int, int]:
-    """Persist choice/score/noul answers and usage stats for a track in a single transaction.
+    """Persist packed binary features, lossless raw archive, and high-relevance SQL tags.
 
     Returns:
         (input_tokens, total_tokens)
@@ -279,67 +381,62 @@ def save_decision_result(
     input_tokens = int(usage.get("total_input_tokens") or usage.get("input_tokens") or 0)
     total_tokens = int(usage.get("total_tokens") or input_tokens or 0)
 
-    choice_rows = []
-    score_rows = []
-    noul_rows = []
-
-    for qid, ans in answers.items():
-        atype = ans.get("type")
-        conf = float(ans.get("confidence", 0.0))
-        if atype == "choice":
-            choice_rows.append(
-                (
-                    track_id,
-                    qid,
-                    str(ans.get("choice", "")),
-                    conf,
-                    json.dumps(ans.get("probabilities") or {}, ensure_ascii=False),
-                )
-            )
-        elif atype == "score":
-            score_rows.append(
-                (
-                    track_id,
-                    qid,
-                    float(ans.get("score", 0.0)),
-                    conf,
-                    json.dumps(ans.get("probabilities") or {}, ensure_ascii=False),
-                )
-            )
-        elif atype == "noul":
-            noul_rows.append((track_id, qid, float(ans.get("noul", 0.0)), conf))
+    choices, score_qids, scores_blob, noul_qids, nouls_blob, hot_nouls = _pack_answers(answers)
+    archive_blob = encode_archive_payload(
+        {
+            "answers": answers,
+            "usage": usage,
+            "prompt_feedback": prompt_feedback,
+        }
+    )
 
     now = utc_now_iso()
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute("DELETE FROM decision_choices WHERE track_id = ?", (track_id,))
-            conn.execute("DELETE FROM decision_scores WHERE track_id = ?", (track_id,))
-            conn.execute("DELETE FROM decision_nouls WHERE track_id = ?", (track_id,))
+            layout_id = _get_or_create_layout(conn, score_qids, noul_qids, now)
+            conn.execute(
+                """
+                INSERT INTO track_decision_packs (
+                    track_id, layout_id, choices_json, scores_blob, nouls_blob, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    layout_id = excluded.layout_id,
+                    choices_json = excluded.choices_json,
+                    scores_blob = excluded.scores_blob,
+                    nouls_blob = excluded.nouls_blob,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    track_id,
+                    layout_id,
+                    json.dumps(choices, separators=(",", ":"), ensure_ascii=False),
+                    sqlite3.Binary(scores_blob),
+                    sqlite3.Binary(nouls_blob),
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO track_decisions_archive (track_id, tag_version, payload_zlib, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    tag_version = excluded.tag_version,
+                    payload_zlib = excluded.payload_zlib,
+                    updated_at = excluded.updated_at
+                """,
+                (track_id, tag_version, sqlite3.Binary(archive_blob), now),
+            )
 
-            if choice_rows:
-                conn.executemany(
-                    """
-                    INSERT INTO decision_choices (track_id, question_id, choice, confidence, probabilities_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    choice_rows,
-                )
-            if score_rows:
-                conn.executemany(
-                    """
-                    INSERT INTO decision_scores (track_id, question_id, score, confidence, probabilities_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    score_rows,
-                )
-            if noul_rows:
+            # Refresh high-relevance positive tags in decision_nouls for SQL views.
+            conn.execute("DELETE FROM decision_nouls WHERE track_id = ?", (track_id,))
+            if hot_nouls:
                 conn.executemany(
                     """
                     INSERT INTO decision_nouls (track_id, question_id, prob_true, confidence)
                     VALUES (?, ?, ?, ?)
                     """,
-                    noul_rows,
+                    [(track_id, qid, prob, conf) for qid, prob, conf in hot_nouls],
                 )
 
             conn.execute(
@@ -351,8 +448,6 @@ def save_decision_result(
                     input_tokens = ?,
                     total_tokens = ?,
                     audio_bytes_sent = ?,
-                    prompt_feedback_json = ?,
-                    raw_usage_json = ?,
                     updated_at = ?,
                     processed_at = ?
                 WHERE id = ?
@@ -362,8 +457,6 @@ def save_decision_result(
                     input_tokens,
                     total_tokens,
                     audio_bytes_sent,
-                    json.dumps(prompt_feedback, ensure_ascii=False) if prompt_feedback else None,
-                    json.dumps(usage, ensure_ascii=False),
                     now,
                     now,
                     track_id,
@@ -373,6 +466,72 @@ def save_decision_result(
         conn.close()
 
     return input_tokens, total_tokens
+
+
+def rebuild_packs_from_archive(
+    db_path: Path,
+    *,
+    hot_threshold: float = HOT_NOUL_THRESHOLD,
+) -> dict[str, Any]:
+    """Rebuild binary packs and high-relevance decision_nouls purely from track_decisions_archive."""
+    init_db(db_path)
+    now = utc_now_iso()
+    conn = get_connection(db_path)
+    rebuilt = 0
+    hot_total = 0
+    layout_cache: dict[str, int] = {}
+    try:
+        rows = conn.execute(
+            "SELECT track_id, payload_zlib FROM track_decisions_archive ORDER BY track_id ASC"
+        ).fetchall()
+        with conn:
+            for r in rows:
+                tid = int(r["track_id"])
+                payload = decode_archive_payload(r["payload_zlib"])
+                answers = payload.get("answers") or {}
+                choices, score_qids, scores_blob, noul_qids, nouls_blob, hot_nouls = _pack_answers(
+                    answers, hot_threshold=hot_threshold
+                )
+                layout_id = _get_or_create_layout(conn, score_qids, noul_qids, now, layout_cache)
+                conn.execute(
+                    """
+                    INSERT INTO track_decision_packs (
+                        track_id, layout_id, choices_json, scores_blob, nouls_blob, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(track_id) DO UPDATE SET
+                        layout_id = excluded.layout_id,
+                        choices_json = excluded.choices_json,
+                        scores_blob = excluded.scores_blob,
+                        nouls_blob = excluded.nouls_blob,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        tid,
+                        layout_id,
+                        json.dumps(choices, separators=(",", ":"), ensure_ascii=False),
+                        sqlite3.Binary(scores_blob),
+                        sqlite3.Binary(nouls_blob),
+                        now,
+                    ),
+                )
+                conn.execute("DELETE FROM decision_nouls WHERE track_id = ?", (tid,))
+                if hot_nouls:
+                    conn.executemany(
+                        """
+                        INSERT INTO decision_nouls (track_id, question_id, prob_true, confidence)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        [(tid, qid, prob, conf) for qid, prob, conf in hot_nouls],
+                    )
+                    hot_total += len(hot_nouls)
+                rebuilt += 1
+    finally:
+        conn.close()
+    return {
+        "rebuilt_tracks": rebuilt,
+        "hot_noul_rows": hot_total,
+        "hot_threshold": hot_threshold,
+    }
 
 
 def mark_track_status(

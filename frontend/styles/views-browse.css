@@ -1297,8 +1297,6 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 }
 
 /* Shared Album Shelf (used by Artist & Album views) */
-.am-shelf { margin-bottom: 48px; }
-.am-shelf-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 18px; gap: 12px; }
 .am-shelf-title { font-family: var(--font-display); font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.025em; margin: 0; color: var(--ink); }
 .am-album-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px; }
 .am-album-card { display: flex; flex-direction: column; gap: 10px; cursor: pointer; min-width: 0; }

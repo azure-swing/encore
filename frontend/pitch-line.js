@@ -1,6 +1,6 @@
 // The cached PNG stores band strength as alpha, bass at the bottom. Estimate
 // a relative pitch trend from the musical register, not a vocal transcription.
-export function pitchTrend(pixels, width, height) {
+function pitchTrend(pixels, width, height) {
   const band = hz => Math.round(height * Math.log((hz + 100) / 130) / Math.log(20100 / 130) - .5);
   const bins = [];
   for (let i = band(110); i <= band(1100); i++) {
@@ -25,7 +25,7 @@ export function pitchTrend(pixels, width, height) {
 
 // Pool neighbouring time slices before drawing. A horizontal tangent at every
 // turn keeps the line smooth without introducing peaks between measured values.
-export function pitchPath(trace, count) {
+function pitchPath(trace, count) {
   if (!trace.length) return "";
   const step = trace.length / count;
   const values = Array.from({ length: count }, (_, i) => {

@@ -123,8 +123,6 @@
   transition: color 130ms ease, background 130ms ease;
 }
 .am-text-btn:hover { color: var(--ink); background: var(--surface-hover); }
-.am-text-btn.muted-link { color: var(--ink-2); font-weight: 500; }
-.am-text-btn.muted-link:hover { color: var(--ink); }
 
 .icon-btn {
   display: inline-flex;

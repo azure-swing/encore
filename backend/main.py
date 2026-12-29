@@ -16,7 +16,7 @@ from typing import Any
 
 from audio_decrypt import DecryptorNotFoundError
 from audio_prep import prepare_temp_mp3
-from catalog import eligible_sql, snapshot, tracks_in_directory
+from catalog import eligible_sql, snapshot, tables_in, tracks_in_directory
 from config import (
     DEFAULT_COMPILED_QUESTIONS_PATH,
     DEFAULT_DB_PATH,
@@ -34,6 +34,7 @@ from config import (
 )
 from db import (
     DatabaseLockedError,
+    HOT_NOUL_THRESHOLD,
     acquire_db_lock,
     count_processed_last_24h,
     get_connection,
@@ -41,7 +42,10 @@ from db import (
     get_summary_stats,
     get_track_by_path,
     init_db,
+    load_track_archive,
+    load_track_pack,
     mark_track_status,
+    rebuild_packs_from_archive,
     save_decision_result,
 )
 from gemini_cli import call_gemini_decide
@@ -120,7 +124,7 @@ async def _process_one_track(
                 print(f"[SKIP] {file_path.name} (<{MIN_DURATION_SEC}s)")
                 return True, 0
         try:
-            pulse = await asyncio.to_thread(analyze, tmp_mp3, duration_sec)
+            pulse = await asyncio.to_thread(analyze, tmp_mp3)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             print(f"[BPM] {file_path.name}: {exc}", file=sys.stderr)
             pulse = None
@@ -185,7 +189,7 @@ async def _process_one_track(
             await asyncio.to_thread(cm.__exit__, None, None, None)
 
 
-def _print_track_inspection(config: PipelineConfig, file_path: Path) -> None:
+def _print_track_inspection(config: PipelineConfig, file_path: Path, *, full: bool = False) -> None:
     with snapshot(config.db_path) as conn:
         if conn is None:
             print("请先扫描音乐目录")
@@ -194,51 +198,66 @@ def _print_track_inspection(config: PipelineConfig, file_path: Path) -> None:
         if not t:
             print(f"Track not found in DB: {file_path}")
             return
-        print(f"=== Track #{t['id']}: {t['file_name']} ===")
+        tid = int(t["id"])
+        tables = tables_in(conn)
+        qmeta = {
+            r["question_id"]: (r["name"], r["category"], r["rowid"])
+            for r in conn.execute("SELECT rowid, question_id, name, category FROM taxonomy_questions")
+        }
+        print(f"=== Track #{tid}: {t['file_name']} ===")
         print(f"Status: {t['status']} | Duration: {t['duration_sec']}s | BPM: {dict(t).get('bpm') or '—'} | Tokens: {t['input_tokens']} | Sent MP3: {t['audio_bytes_sent']} bytes")
 
+        archive = load_track_archive(conn, tid) if "track_decisions_archive" in tables else None
+        pack = load_track_pack(conn, tid) if ("track_decision_packs" in tables and "decision_layouts" in tables) else None
+
+        if full and archive is not None:
+            answers = archive.get("answers") or {}
+            print(f"\n[Archive] Full raw payload loaded ({len(answers)} questions)")
+            choices = [(qid, a) for qid, a in answers.items() if a.get("type") == "choice"]
+            scores = [(qid, a) for qid, a in answers.items() if a.get("type") == "score"]
+            nouls = [(qid, a) for qid, a in answers.items() if a.get("type") == "noul"]
+            choices.sort(key=lambda x: qmeta.get(x[0], ("", "", 10**9))[2])
+            scores.sort(key=lambda x: qmeta.get(x[0], ("", "", 10**9))[2])
+            nouls.sort(key=lambda x: -float(x[1].get("noul", 0.0)))
+
+            print(f"\n-- Choice ({len(choices)} groups) --")
+            for qid, a in choices:
+                name = qmeta.get(qid, (qid, "", 0))[0]
+                print(f"  {qid} ({name}): {a.get('choice')} (conf={float(a.get('confidence', 0.0)):.3f})")
+
+            print(f"\n-- Score ({len(scores)} items) --")
+            for qid, a in scores:
+                name = qmeta.get(qid, (qid, "", 0))[0]
+                print(f"  {qid} ({name}): {float(a.get('score', 0.0)):.2f} (conf={float(a.get('confidence', 0.0)):.3f})")
+
+            print(f"\n-- All Noul Tags ({len(nouls)} items, sorted by prob) --")
+            for qid, a in nouls:
+                name, cat, _ = qmeta.get(qid, (qid, "", 0))
+                print(f"  [{cat}] {qid} ({name}): p={float(a.get('noul', 0.0)):.4f} (conf={float(a.get('confidence', 0.0)):.3f})")
+            return
+
+        if pack is None:
+            print("\nTrack has no saved decision pack yet.")
+            return
+
         print("\n-- Choice (8 groups) --")
-        choices = conn.execute(
-            """
-            SELECT c.question_id, q.name, c.choice, c.confidence
-            FROM decision_choices c
-            JOIN taxonomy_questions q ON q.question_id = c.question_id
-            WHERE c.track_id = ?
-            ORDER BY q.rowid
-            """,
-            (t["id"],),
-        ).fetchall()
-        for r in choices:
-            print(f"  {r['question_id']} ({r['name']}): {r['choice']} (conf={r['confidence']:.3f})")
+        for qid, val in sorted(pack["choices"].items(), key=lambda x: qmeta.get(x[0], ("", "", 10**9))[2]):
+            name = qmeta.get(qid, (qid, "", 0))[0]
+            print(f"  {qid} ({name}): {val}")
 
         print("\n-- Score (base / mood / scene) --")
-        scores = conn.execute(
-            """
-            SELECT s.question_id, q.name, s.score, s.confidence
-            FROM decision_scores s
-            JOIN taxonomy_questions q ON q.question_id = s.question_id
-            WHERE s.track_id = ?
-            ORDER BY q.rowid
-            """,
-            (t["id"],),
-        ).fetchall()
-        for r in scores:
-            print(f"  {r['question_id']} ({r['name']}): {r['score']:.2f} (conf={r['confidence']:.3f})")
+        for qid, val in sorted(pack["scores"].items(), key=lambda x: qmeta.get(x[0], ("", "", 10**9))[2]):
+            name = qmeta.get(qid, (qid, "", 0))[0]
+            print(f"  {qid} ({name}): {val:.2f}")
 
         print("\n-- Top Positive Noul Tags (prob >= 0.5, top 25) --")
-        nouls = conn.execute(
-            """
-            SELECT n.question_id, q.category, q.name, n.prob_true, n.confidence
-            FROM decision_nouls n
-            JOIN taxonomy_questions q ON q.question_id = n.question_id
-            WHERE n.track_id = ? AND n.prob_true >= 0.5
-            ORDER BY n.prob_true DESC
-            LIMIT 25
-            """,
-            (t["id"],),
-        ).fetchall()
-        for r in nouls:
-            print(f"  [{r['category']}] {r['question_id']} ({r['name']}): p={r['prob_true']:.3f}")
+        top_nouls = sorted(
+            ((qid, p) for qid, p in pack["nouls"].items() if p >= 0.5),
+            key=lambda x: -x[1],
+        )[:25]
+        for qid, p in top_nouls:
+            name, cat, _ = qmeta.get(qid, (qid, "", 0))
+            print(f"  [{cat}] {qid} ({name}): p={p:.3f}")
 
 
 def cmd_scan(config: PipelineConfig) -> None:
@@ -420,6 +439,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_insp = sub.add_parser("inspect", help="Inspect saved tags for a track path")
     p_insp.add_argument("--path", type=Path, required=True)
+    p_insp.add_argument("--full", action="store_true", help="Read full raw probabilities and confidence from archive")
+
+    p_reb = sub.add_parser(
+        "rebuild-packs",
+        help="Rebuild binary decision packs and high-relevance decision_nouls from track_decisions_archive",
+    )
+    p_reb.add_argument(
+        "--threshold",
+        type=float,
+        default=HOT_NOUL_THRESHOLD,
+        help="Minimum prob_true to keep in SQL decision_nouls table (default: 0.50)",
+    )
 
     return p
 
@@ -463,13 +494,21 @@ def main() -> int:
             cmd_status(config)
             return 0
         if args.command == "inspect":
-            _print_track_inspection(config, args.path.expanduser().resolve())
+            _print_track_inspection(config, args.path.expanduser().resolve(), full=args.full)
+            return 0
+        if args.command == "rebuild-packs":
+            res = rebuild_packs_from_archive(config.db_path, hot_threshold=args.threshold)
+            print("Rebuild from archive complete:")
+            print(
+                f"  rebuilt_tracks: {res['rebuilt_tracks']} | "
+                f"hot_noul_rows (>={res['hot_threshold']}): {res['hot_noul_rows']}"
+            )
             return 0
         return 1
 
     # Hold one OS lock per database across both the CLI and web launchers.
     try:
-        if args.command in ("scan", "run", "tag-one", "test-one"):
+        if args.command in ("scan", "run", "tag-one", "test-one", "rebuild-packs"):
             with acquire_db_lock(config.db_path):
                 return _dispatch()
         return _dispatch()

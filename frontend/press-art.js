@@ -26,7 +26,7 @@ export function fitArtwork(canvas, paint) {
   };
 }
 
-export function randomSequence(seed) {
+function randomSequence(seed) {
   let state = (seed >>> 0) || 1;
   return () => {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
@@ -36,7 +36,7 @@ export function randomSequence(seed) {
 
 const TAU = Math.PI * 2;
 
-export function tempoCurve(points, u) {
+function tempoCurve(points, u) {
   if (!points.length) return .5;
   const position = Math.max(0, Math.min(points.length - 1, u * points.length - .5));
   const i = Math.floor(position);
@@ -159,67 +159,6 @@ export function orbitGeometry(w, h, count) {
     return { x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry, a };
   });
   return { cx, cy, rx, ry, stations };
-}
-
-// The sun is a radial print of the local neighbourhood. Each lobe grows with affinity.
-export function drawOrbit(ctx, w, h, scores, id) {
-  const { cx, cy, rx, ry } = orbitGeometry(w, h, scores.length);
-  const rnd = randomSequence(id);
-  const phase = rnd() * TAU;
-  const radius = Math.min(rx, ry);
-  const polar = (a, r) => [r * Math.cos(a), r * Math.sin(a)];
-  const wave = a => {
-    if (!scores.length) return radius * .58;
-    const u = (a / TAU + 1.25) * scores.length - (scores.length >= 7 ? .5 : 0);
-    const i = Math.floor(u);
-    const t = .5 - Math.cos((u - i) * Math.PI) / 2;
-    const v = (scores[i % scores.length] || 0) * (1 - t) + (scores[(i + 1) % scores.length] || 0) * t;
-    return radius * (.50 + v * .0027 + .055 * Math.sin(a * 13 + phase) + .032 * Math.cos(a * 23));
-  };
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.lineWidth = 1;
-  for (const scale of [.91, 1, 1.29]) {
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx * scale, ry * scale, 0, 0, TAU);
-    ctx.strokeStyle = scale === 1 ? "#95664a9e" : "#9965494a";
-    ctx.stroke();
-  }
-  const sun = ctx.createLinearGradient(-radius, radius, radius, -radius);
-  sun.addColorStop(0, "#fd9c19");
-  sun.addColorStop(.5, "#fd4015");
-  sun.addColorStop(1, "#e62326");
-  ctx.fillStyle = sun;
-  ctx.beginPath();
-  for (let i = 0; i < 256; i++) {
-    const a = i * TAU / 256;
-    const r = wave(a) * (.96 + .12 * rnd());
-    ctx.moveTo(0, 0);
-    ctx.lineTo(...polar(a, r));
-    ctx.lineTo(...polar(a + .016, r));
-    ctx.closePath();
-  }
-  ctx.fill();
-  for (let i = 0; i < 180; i++) {
-    const a = TAU * i / 180;
-    const c = Math.cos(a), s = Math.sin(a);
-    const tick = i % 15 ? 4 : 13;
-    ctx.strokeStyle = i % 15 ? "#95664a82" : "#95664acf";
-    ctx.beginPath();
-    ctx.moveTo(rx * c, ry * s);
-    ctx.lineTo((rx + tick) * c, (ry + tick) * s);
-    ctx.stroke();
-  }
-  ctx.fillStyle = "#d63318";
-  for (let i = 0; i < 480; i++) {
-    const a = rnd() * TAU;
-    const r = wave(a) + rnd() ** 2 * radius * .45;
-    ctx.globalAlpha = rnd() * .8;
-    ctx.beginPath();
-    ctx.arc(...polar(a, r), rnd() * 1.7 + .35, 0, TAU);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 export const ORBIT_BAR_COUNT = 128;

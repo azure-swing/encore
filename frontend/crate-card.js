@@ -6,67 +6,15 @@
 
 import { fmtTime, toast } from "./utils.js";
 import { getTheme } from "./theme.js";
-
-const THEMES = {
-  obsidian: {
-    label: "深色",
-    bg: "#0d0e11",
-    panel: "#16181d",
-    rule: "rgba(255, 255, 255, 0.12)",
-    ruleSoft: "rgba(255, 255, 255, 0.06)",
-    ink: "#f2f4f7",
-    muted: "#949ba8",
-    dim: "#626978",
-    accent: "#6487f5",
-    accentSoft: "rgba(100, 135, 245, 0.16)",
-    trackBg: "rgba(255, 255, 255, 0.10)",
-  },
-  paper: {
-    label: "浅色",
-    bg: "#ffffff",
-    panel: "#f6f7f9",
-    rule: "rgba(15, 23, 42, 0.10)",
-    ruleSoft: "rgba(15, 23, 42, 0.05)",
-    ink: "#0f1115",
-    muted: "#525866",
-    dim: "#858c99",
-    accent: "#2f5be8",
-    accentSoft: "rgba(47, 91, 232, 0.11)",
-    trackBg: "rgba(15, 23, 42, 0.08)",
-  },
-};
-
-const FONT_SANS = '"SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
-const FONT_SERIF = '"SF Pro Display", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
-const FONT_MONO = '"SF Mono", "Cascadia Mono", Consolas, monospace';
-
-function loadImage(url) {
-  return new Promise((resolve) => {
-    if (!url) {
-      resolve(null);
-      return;
-    }
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
-}
-
-function fitText(ctx, text, maxW) {
-  const s = String(text || "").trim();
-  if (!s) return "";
-  if (ctx.measureText(s).width <= maxW) return s;
-  let lo = 0;
-  let hi = s.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (ctx.measureText(s.slice(0, mid) + "…").width <= maxW) lo = mid;
-    else hi = mid - 1;
-  }
-  return s.slice(0, Math.max(1, lo)) + "…";
-}
+import {
+  FONT_MONO,
+  FONT_SANS,
+  FONT_SERIF,
+  POSTER_THEMES,
+  drawCoverBox,
+  fitCanvasText,
+  loadImage,
+} from "./poster-utils.js";
 
 function drawWrappedText(ctx, text, x, y, maxW, lineH, maxLines = 2) {
   const chars = Array.from(String(text || "").trim());
@@ -79,7 +27,7 @@ function drawWrappedText(ctx, text, x, y, maxW, lineH, maxLines = 2) {
     if (ctx.measureText(next).width > maxW && line) {
       lineCount += 1;
       if (lineCount >= maxLines) {
-        ctx.fillText(fitText(ctx, line + chars.slice(i).join(""), maxW), x, y);
+        ctx.fillText(fitCanvasText(ctx, line + chars.slice(i).join(""), maxW), x, y);
         return y + lineH;
       }
       ctx.fillText(line, x, y);
@@ -94,31 +42,6 @@ function drawWrappedText(ctx, text, x, y, maxW, lineH, maxLines = 2) {
     y += lineH;
   }
   return y;
-}
-
-function drawCoverSquare(ctx, img, x, y, size, theme, fallbackColor = "#525866") {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, size, size);
-  ctx.clip();
-  if (img) {
-    const scale = Math.max(size / img.width, size / img.height);
-    const dw = img.width * scale;
-    const dh = img.height * scale;
-    ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
-  } else {
-    ctx.fillStyle = theme.panel;
-    ctx.fillRect(x, y, size, size);
-    ctx.fillStyle = fallbackColor;
-    ctx.globalAlpha = 0.28;
-    ctx.beginPath();
-    ctx.arc(x + size / 2, y + size / 2, size * 0.26, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-  ctx.strokeStyle = theme.rule;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
 }
 
 function drawMiniStarMap(ctx, points, cx, cy, radius, theme) {
@@ -149,7 +72,7 @@ function drawMiniStarMap(ctx, points, cx, cy, radius, theme) {
   ctx.restore();
 }
 
-export async function renderArchiveCardCanvas({
+async function renderArchiveCardCanvas({
   title,
   subtitle,
   personaTitle,
@@ -162,7 +85,7 @@ export async function renderArchiveCardCanvas({
   totalDurationSec = 0,
   themeKey = "obsidian",
 }) {
-  const theme = THEMES[themeKey] || THEMES.obsidian;
+  const theme = POSTER_THEMES[themeKey] || POSTER_THEMES.obsidian;
   const W = 1080;
   const H = 1520;
   const pad = 76;
@@ -218,7 +141,7 @@ export async function renderArchiveCardCanvas({
   y += 66;
   ctx.fillStyle = theme.ink;
   ctx.font = `600 46px ${FONT_SERIF}`;
-  ctx.fillText(fitText(ctx, title || "馆藏策展 · 声音图鉴", headTextW), pad, y);
+  ctx.fillText(fitCanvasText(ctx, title || "馆藏策展 · 声音图鉴", headTextW), pad, y);
 
   if (hasMap) {
     drawMiniStarMap(ctx, miniPoints, W - pad - 74, y + 32, 68, theme);
@@ -228,7 +151,7 @@ export async function renderArchiveCardCanvas({
   if (personaTitle) {
     ctx.fillStyle = theme.accent;
     ctx.font = `500 24px ${FONT_SANS}`;
-    ctx.fillText(fitText(ctx, personaTitle, headTextW), pad, y);
+    ctx.fillText(fitCanvasText(ctx, personaTitle, headTextW), pad, y);
     y += 36;
   }
 
@@ -260,7 +183,7 @@ export async function renderArchiveCardCanvas({
     ctx.fillText(k, sx, y);
     ctx.fillStyle = theme.ink;
     ctx.font = `500 20px ${FONT_SANS}`;
-    ctx.fillText(fitText(ctx, v, colWidths[idx] - 12), sx, y + 30);
+    ctx.fillText(fitCanvasText(ctx, v, colWidths[idx] - 12), sx, y + 30);
     sx += colWidths[idx];
   });
 
@@ -291,14 +214,14 @@ export async function renderArchiveCardCanvas({
       const row = Math.floor(i / cols);
       const cx = startX + col * (coverSz + gap);
       const cy = y + row * (coverSz + 58);
-      drawCoverSquare(ctx, imgs[i], cx, cy, coverSz, theme, r.cluster_color);
+      drawCoverBox(ctx, imgs[i], cx, cy, coverSz, theme, r.cluster_color, { circleFallback: true });
 
       ctx.fillStyle = theme.ink;
       ctx.font = `500 16px ${FONT_SANS}`;
-      ctx.fillText(fitText(ctx, r.title, coverSz), cx, cy + coverSz + 22);
+      ctx.fillText(fitCanvasText(ctx, r.title, coverSz), cx, cy + coverSz + 22);
       ctx.fillStyle = theme.muted;
       ctx.font = `400 13.5px ${FONT_SANS}`;
-      ctx.fillText(fitText(ctx, r.artist, coverSz), cx, cy + coverSz + 42);
+      ctx.fillText(fitCanvasText(ctx, r.artist, coverSz), cx, cy + coverSz + 42);
     }
     y += rows * (coverSz + 58) + 8;
   }
@@ -330,7 +253,7 @@ export async function renderArchiveCardCanvas({
     ctx.fillStyle = theme.ink;
     ctx.font = `500 16.5px ${FONT_SANS}`;
     const metaRight = r.duration_sec ? fmtTime(r.duration_sec) : "";
-    ctx.fillText(fitText(ctx, `${r.title} — ${r.artist}`, leftW - 96), pad + 34, ty);
+    ctx.fillText(fitCanvasText(ctx, `${r.title} — ${r.artist}`, leftW - 96), pad + 34, ty);
 
     ctx.fillStyle = theme.dim;
     ctx.font = `400 14px ${FONT_MONO}`;

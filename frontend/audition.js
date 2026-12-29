@@ -1,7 +1,7 @@
 import { player } from "./player.js";
 
 // Use the temporary preview channel. A/B switches must never replace the current queue.
-export class Audition {
+class Audition {
   constructor(transport) {
     this.player = transport;
     this.track = null;

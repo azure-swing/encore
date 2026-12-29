@@ -37,7 +37,7 @@ if str(BACKEND_DIR) not in sys.path:
 from audio_decrypt import DecryptorNotFoundError, has_decryptor, is_common_audio_ext
 from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, cache_for_database
 from viewer import spectrum
-from viewer.control import router as control_router, stop_task, task_active
+from viewer.control import get_api_key_value, load_settings, router as control_router, stop_task, task_active
 from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
 from viewer.guide import render_guide
 from viewer.media import MediaCache, guess_audio_mime
@@ -207,18 +207,6 @@ def _resolve_playlist_ids(store: UserStore, playlist_id: int | None) -> set[int]
     return {int(tid) for tid in (pl.get("track_ids") or [])}
 
 
-@app.get("/api/serendipity")
-def api_serendipity(
-    seed: str | None = None,
-    count: int = Query(6, ge=1, le=12),
-    playlist_id: int | None = None,
-):
-    eng = _get_engine()
-    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
-    cards = eng.get_serendipity_cards(seed=seed, count=count, allowed_ids=allowed)
-    return {"seed": seed or "today", "cards": cards}
-
-
 @app.get("/api/home")
 def api_home(
     playlist_id: int | None = None,
@@ -319,22 +307,6 @@ def api_roam(
     for nb in res["neighbors"]:
         _attach_note(nb["track"], notes)
     return res
-
-
-@app.get("/api/explain/{id_a}/{id_b}")
-def api_explain(id_a: int, id_b: int, lens: str = "hybrid"):
-    eng = _get_engine()
-    store = _get_store()
-    ia = eng.id_to_idx.get(id_a)
-    ib = eng.id_to_idx.get(id_b)
-    if ia is None or ib is None:
-        raise HTTPException(404, "Track not found")
-    return {
-        "track_a": eng.brief_track(ia),
-        "track_b": eng.brief_track(ib),
-        "explain": eng.explain_pair(ia, ib, lens=lens),
-        "feedback": store.get_feedback_for_pair(id_a, id_b, lens=lens),
-    }
 
 
 @app.get("/api/bridge")
@@ -506,19 +478,6 @@ def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
     return {"items": _get_engine().suggest_facets(q, limit=limit)}
 
 
-class HistRequest(BaseModel):
-    score_id: str
-    track_ids: list[int] | None = None
-
-
-@app.post("/api/facets/histogram")
-def api_facets_histogram(req: HistRequest):
-    res = _get_engine().facet_histogram(req.score_id, req.track_ids)
-    if res is None:
-        raise HTTPException(404, "Score dimension not found")
-    return res
-
-
 class QueryRequest(BaseModel):
     conditions: list[dict[str, Any]] = Field(default_factory=list)
     text: str = ""
@@ -582,7 +541,6 @@ def _decode_image_data_url(data_url: str) -> tuple[bytes, str]:
 @app.post("/api/query/embed")
 async def api_query_embed(req: EmbedQueryRequest):
     from embeddings import DEFAULT_EMBED_MODEL, EmbeddingConfig, embed_multimodal_async
-    from viewer.control import get_api_key_value, load_settings
 
     text = (req.text or "").strip()
     image_bytes: bytes | None = None
@@ -674,12 +632,7 @@ class PlaylistImportRequest(BaseModel):
     source: str = "auto"
 
 
-class NeteaseImportRequest(BaseModel):
-    url_or_id: str
-
-
 def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str, Any]:
-    from viewer.control import load_settings
     from viewer.playlists import DOMESTIC_SOURCES, detect_playlist_source, fetch_playlist, match_playlist_tracks
 
     raw = (raw_url_or_id or "").strip()
@@ -752,11 +705,6 @@ def api_get_playlist(playlist_id: int):
 @app.post("/api/playlists/import")
 def api_import_playlist(req: PlaylistImportRequest):
     return _import_playlist_impl(req.url_or_id, source=req.source)
-
-
-@app.post("/api/playlists/import/netease")
-def api_import_netease_playlist(req: NeteaseImportRequest):
-    return _import_playlist_impl(req.url_or_id, source="netease")
 
 
 @app.delete("/api/playlists/{playlist_id}")

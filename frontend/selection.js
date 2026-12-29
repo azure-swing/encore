@@ -2,7 +2,7 @@ import { downloadExport, esc, toast } from "./utils.js";
 import { openArchiveCardModal } from "./crate-card.js";
 
 // Keep existing crate selections. Only store display / playback data, never notes or API responses.
-export const SELECTION_KEY = "sonora_crate_bag_v1";
+const SELECTION_KEY = "sonora_crate_bag_v1";
 
 function pickFields(t) {
   const { id, title, artist, album, bpm, duration_sec, preview_start_sec, chorus_start_sec,
@@ -14,7 +14,7 @@ function pickFields(t) {
     cover_url: `/api/cover/${id}`, audio_url: `/api/audio/${id}` };
 }
 
-export function readSelection(raw) {
+function readSelection(raw) {
   try {
     const records = JSON.parse(raw);
     const seen = new Set();
