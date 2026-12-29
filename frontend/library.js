@@ -807,7 +807,7 @@ export class LibraryView {
     };
     this.root.querySelector("#lib-filter-clear")?.addEventListener("click", () => {
       this.sound.reset();
-      if (this.sort === "confidence") this.sort = "default";
+      if (this.sort === "match") this.sort = "default";
       if (this.filterMode.startsWith("cluster:")) this.filterMode = "all";
       this.langFilter = "";
       if (this.playlistFilter) {
@@ -899,8 +899,8 @@ export class LibraryView {
               筛选${filterCount ? `<span class="lib-compass-badge tnum">${filterCount}</span>` : ""}
             </button>
             <select class="lib-select lib-sort" id="lib-sort-select" aria-label="排序方式">
-              <option value="default" ${this.sort === "default" ? "selected" : ""}>${this.sound.vector ? "相似度由高到低" : this.sound.decisions.length ? "置信度由高到低" : "默认排序"}</option>
-              ${this.sound.vector && this.sound.decisions.length ? `<option value="confidence" ${this.sort === "confidence" ? "selected" : ""}>置信度由高到低</option>` : ""}
+              <option value="default" ${this.sort === "default" ? "selected" : ""}>${this.sound.vector ? "相似度由高到低" : this.sound.ranked.length ? "符合度由高到低" : "默认排序"}</option>
+              ${this.sound.vector && this.sound.ranked.length ? `<option value="match" ${this.sort === "match" ? "selected" : ""}>符合度由高到低</option>` : ""}
               <option value="title" ${this.sort === "title" ? "selected" : ""}>歌名 A–Z</option>
               <option value="artist" ${this.sort === "artist" ? "selected" : ""}>艺人 A–Z</option>
               <option value="album" ${this.sort === "album" ? "selected" : ""}>专辑 A–Z</option>

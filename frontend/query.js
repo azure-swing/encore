@@ -48,7 +48,12 @@ export class QueryView {
       onChange: live => {
         this.cursor = 0;
         if (live) this.updateResults();
-        else { this.dismissed.clear(); this.sort = "default"; this.render(); }
+        else {
+          this.dismissed.clear();
+          this.sort = "default";
+          this.limit = 50;
+          if (this.mode === "facets") this.render();
+        }
       },
     });
 
@@ -121,14 +126,18 @@ export class QueryView {
     const box = this.root.querySelector("#find-results");
     if (!box) return;
     const list = this._visibleItems();
+    const byVector = this.sound.vector && this.sort === "default";
+    const ranked = this.sound.ranked;
+    const order = byVector ? "按参考曲相似度排序" : !ranked.length ? "按曲库顺序" :
+      ranked.length === 1 && ranked[0].type === "score" ? "按得分从高到低" : "按符合度从高到低";
     box.innerHTML = `<div class="sf-count" role="status">${list.length.toLocaleString()} 首
-      ${this.sound.size ? " · " + (this.sound.vector && this.sort === "default" ? "按余弦相似度排序" : this.sound.decisions.length ? "按最低置信度排序" : "按曲库顺序") : ""}
-      ${this.sound.vector && this.sound.decisions.length ? '<button class="inline-link" id="switch-rank">切换排序</button>' : ""}
+      ${this.sound.size ? " · " + order : ""}
+      ${this.sound.vector && ranked.length ? `<button class="inline-link" id="switch-rank">${byVector ? "按标签符合度排序" : "按参考曲相似度排序"}</button>` : ""}
     </div>${this._renderResultRows(list.slice(0,this.limit),false)}
     ${list.length > this.limit ? '<button class="btn sm" id="more-hits">显示更多</button>' : ""}`;
     box.querySelector("#more-hits")?.addEventListener("click", () => { this.limit += 50; this.updateResults(); });
     box.querySelector("#switch-rank")?.addEventListener("click", () => {
-      this.sort = this.sort === "default" ? "confidence" : "default";
+      this.sort = this.sort === "default" ? "match" : "default";
       this.cursor = 0;
       this.updateResults();
     });
@@ -170,7 +179,13 @@ export class QueryView {
     } finally {
       if (request === this.embedRequest) {
         this.embedLoading = false;
-        if (this.mode === "embed") this.render();
+        if (this.mode === "embed") {
+          this.render();
+          if (this.root.classList.contains("active") && this.embedRes) {
+            const first = this.root.querySelector(".query-results > :first-child");
+            first?.scrollIntoView({ block: "nearest" });
+          }
+        }
       }
     }
   }
@@ -185,12 +200,21 @@ export class QueryView {
     try {
       const dataUrl = await fileToResizedDataUrl(file, 1280);
       if (request !== this.imageRequest) return;
+      this.clearMatch();
       this.embedImageUrl = dataUrl;
-      this.embedError = "";
       if (this.mode === "embed") this.render();
     } catch (err) {
       toast(`图片处理失败：${err.message}`);
     }
+  }
+
+  clearMatch() {
+    this.embedRequest++;
+    this.embedLoading = false;
+    this.embedRes = null;
+    this.embedError = "";
+    this.dismissed.clear();
+    this.cursor = 0;
   }
 
   _visibleItems() {
@@ -206,7 +230,7 @@ export class QueryView {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     if (document.querySelector("dialog[open], .crate-card-modal, #spotlight-modal:not(.hidden)")) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-    if (document.activeElement?.closest("#right-inspector")) return;
+    if (document.activeElement?.closest("#right-inspector, .tag-browser")) return;
     if (e.key === " " && document.activeElement?.matches("button, summary")) return;
     const list = this._visibleItems();
     if (list.length === 0) return;
@@ -292,10 +316,10 @@ export class QueryView {
     </div>`;
   }
 
-  _renderEmbedMain(list, landing) {
+  _renderEmbedMain(list) {
     const modeLabel = { local: "本地关键词", text: "文字", image: "图片", multimodal: "文字 + 图片" };
     return `
-      ${landing ? this._renderCovers() : ""}
+      ${this._renderCovers()}
       <label class="embed-prompt" for="embed-text-input">想听什么样的歌？</label>
       <div class="embed-card" id="embed-drop-zone">
         <div class="embed-inputs ${this.localOnly ? "local-only" : ""}">
@@ -384,7 +408,7 @@ export class QueryView {
 
   render() {
     const list = this._visibleItems();
-    const landing = this.mode === "embed" && !this.embedRes && !this.embedLoading;
+    const landing = this.mode === "embed";
 
     this.root.innerHTML = `
       <div class="container query-page${landing ? " query-landing" : ""}">
@@ -397,9 +421,9 @@ export class QueryView {
           ${this.selection.trigger("query-selection")}
         </header>
         ${this.activePlaylist ? `<p class="q-scope">当前歌单 · ${esc(this.activePlaylist.name)}　${this.activePlaylist.matched_count} 首</p>` : ""}
-        <div class="query-layout">
+        <div class="query-layout${landing && (this.embedImageUrl || this.embedLoading || this.embedRes || this.embedError) ? " has-query" : ""}">
           ${this.dismissed.size && list.length ? `<button id="q-restore" class="am-text-btn">恢复略过的 ${this.dismissed.size} 首</button>` : ""}
-          ${this.mode === "embed" ? this._renderEmbedMain(list, landing) : this._renderFacetsMain(list)}
+          ${this.mode === "embed" ? this._renderEmbedMain(list) : this._renderFacetsMain(list)}
         </div>
       </div>
     `;
@@ -473,6 +497,7 @@ export class QueryView {
       });
       this.root.querySelector("#embed-img-rm")?.addEventListener("click", () => {
         this.imageRequest++;
+        this.clearMatch();
         this.embedImageUrl = null;
         this.render();
       });
@@ -499,9 +524,8 @@ export class QueryView {
       this.root.querySelector("#embed-clear-btn")?.addEventListener("click", () => {
         this.embedText = "";
         this.imageRequest++;
+        this.clearMatch();
         this.embedImageUrl = null;
-        this.embedError = "";
-        this.embedRes = null;
         this.render();
       });
       this.root.querySelector("#embed-run-btn")?.addEventListener("click", () => {
@@ -509,7 +533,7 @@ export class QueryView {
         this.runEmbed();
       });
     } else {
-      this.sound.mount(this.root.querySelector("#query-sound"));
+      this.sound.mount(this.root.querySelector("#query-sound"), { browse: true });
       const input = this.root.querySelector("#query-facet-input");
       input.oninput = () => {
         this.text = input.value;

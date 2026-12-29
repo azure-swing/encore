@@ -99,7 +99,11 @@ class FacetIndex:
                 valid = scope & present[:, col]
                 if not valid.any():
                     continue
-                count = int((valid & (eng.noul_mat[:, col] >= 0.5)).sum()) if kind == "tag" else int(valid.sum())
+                # Count matches for a newly selected condition, including zero matches.
+                if kind == "tag":
+                    count = int((valid & (eng.noul_mat[:, col] >= 0.5)).sum())
+                else:
+                    count = int((valid & (eng.score_mat[:, col] >= 3.0)).sum())
                 result.append({"type": kind, "id": q["id"], "label": q["name"], "en": q["en"],
                                "category": q["category_zh"], "count": count})
         for q in eng.choice_qs:

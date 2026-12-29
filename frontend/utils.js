@@ -39,7 +39,9 @@ export async function api(url, opts = {}) {
   if (!res.ok) {
     const payload = await res.json().catch(() => null);
     const detail = payload?.detail;
-    const message = typeof detail === "string" ? detail :
+    const missingFacet = res.status === 404 && detail === "Not Found" && url.startsWith("/api/facets/");
+    const message = missingFacet ? "当前服务缺少筛选接口，请关闭 Encore 启动窗口，重新启动后刷新页面。" :
+      typeof detail === "string" ? detail :
       Array.isArray(detail) ? "请检查输入内容和参数范围" :
       res.status === 404 ? "找不到对应的内容，请刷新曲库" : "服务暂时不可用，请稍后重试";
     const error = new Error(message);

@@ -33,7 +33,7 @@ function condition(raw, rows) {
     // Deep links from features and track profiles carry their original probability cut.
     c.cutoff = raw.cutoff ?? (raw.negate ? .35 : raw.mode === "strong" ? .65 : raw.mode === "loose" ? .48 : .5);
   } else if (c.type === "score" || c.type === "bpm") {
-    c.min = raw.min ?? 0;
+    c.min = raw.min ?? (c.type === "score" && raw.max == null ? 3 : 0);
     c.max = raw.max ?? (c.type === "bpm" ? 999 : 5);
   }
   return c;
@@ -47,6 +47,7 @@ function shortLabel(c) {
 }
 
 function valueLabel(c, row) {
+  if (c.type === "tag") return `符合度 ${percent(c.negate ? 1 - row[1] : row[1])}`;
   if (c.type === "score") return `${row[1].toFixed(2)} / 5`;
   if (c.type === "bpm") return `${Math.round(row[1])} BPM`;
   if (isVector(c)) return decimal(row[1]);
@@ -119,7 +120,9 @@ function editor(c, i, tracks) {
     ${tag ? `<div class="sf-polarity"><button type="button" data-invert aria-pressed="${!!c.negate}" title="切换包含或排除">${c.negate ? "排除" : "包含"} ⇄</button>
       ${c.cutoff !== .5 ? `<small>成立概率 ${c.negate ? "&lt;" : "≥"} ${Math.round(c.cutoff * 100)}%</small>` : ""}</div>` : ""}
     ${range ? `<div class="sf-range">${input("min","下限")}<span>–</span>${input("max","上限")}<small>${score ? "分" : "BPM"}</small></div>` : ""}
-    ${vector || c.hasConfidence ? slider(c, tracks) : involvesDecision(c) ? '<span class="sf-no-conf">未留存置信度</span>' : ""}
+    ${vector ? slider(c, tracks) : c.hasConfidence ? `<details class="sf-advanced" ${c.confidence ? "open" : ""}>
+      <summary>高级筛选</summary>${slider(c, tracks)}
+    </details>` : ""}
     <button class="sf-remove" type="button" data-remove aria-label="移除${esc(c.label)}" title="移除条件">×</button>
   </div>`;
 }
@@ -130,19 +133,23 @@ export class SoundFilters {
     this.getMeta = getMeta;
     this.getPlaylist = getPlaylist;
     this.onChange = onChange;
-    this.entries = [];
     this.generation = 0;
+    this.reset();
   }
 
   get vector() { return this.entries.find(isVector); }
-  get decisions() { return this.entries.filter(involvesDecision); }
+  get ranked() { return this.entries.filter(c => c.type === "score" || c.type === "tag"); }
   get size() { return this.entries.length; }
   get canCompare() { return this.getTracks().some(t => t.has_embedding); }
 
   reset() {
     this.generation++;
     this.entries = [];
+    this.tagScroll = 0;
     this.catalog = null;
+    this.category = "";
+    this.tagQuery = "";
+    this.collapsed = false;
     this.dialog?.close();
   }
 
@@ -200,12 +207,15 @@ export class SoundFilters {
     if (!this.size) return tracks;
     const matches = tracks.filter(t => this.entries.every(c => accepts(c, t.id)));
     const vector = this.vector;
-    const decisions = this.decisions;
+    const ranked = this.ranked;
     if (vector && sort === "default") {
       matches.sort((a, b) => metric(vector, b.id)[1] - metric(vector, a.id)[1]);
-    } else if (decisions.length && (sort === "default" || sort === "confidence")) {
-      // Rank by the least certain required decision. This is not a joint probability.
-      const scores = new Map(matches.map(t => [t.id, Math.min(...decisions.map(c => metric(c, t.id)[2] ?? -1))]));
+    } else if (ranked.length && (sort === "default" || sort === "match")) {
+      // Equal weights on a common 0–1 scale. Confidence only filters candidates.
+      const scores = new Map(matches.map(t => [t.id, ranked.reduce((sum, c) => {
+        const value = metric(c, t.id)[1];
+        return sum + (c.type === "score" ? value / 5 : c.negate ? 1 - value : value);
+      }, 0) / ranked.length]));
       matches.sort((a, b) => scores.get(b.id) - scores.get(a.id));
     }
     return matches;
@@ -217,20 +227,107 @@ export class SoundFilters {
       if (!row) return "";
       const name = isVector(c) ? "相似度" : (c.negate ? "排除 " : "") + c.label;
       const value = valueLabel(c, row);
-      return `<span title="${esc(evidenceText(c, row))}">${esc(name)} ${esc(value)}${involvesDecision(c) ? ` 置信度 ${percent(row[2])}` : ""}</span>`;
+      return `<span title="${esc(evidenceText(c, row))}">${esc(name)} ${esc(value)}${c.confidence ? ` 置信度 ${percent(row[2])}` : ""}</span>`;
     }).join("");
   }
 
-  mount(root) {
+  async catalogue() {
+    if (!this.catalog) {
+      const id = this.getPlaylist()?.id;
+      const pending = api("/api/facets/catalog" + (id ? "?playlist_id=" + id : "")).then(data => {
+        if (data.revision !== this.getMeta().revision) throw new Error("曲库已更新，请刷新后再筛选");
+        return data.items.sort((a,b) => a.category.localeCompare(b.category, "zh-CN") || b.count - a.count);
+      });
+      this.catalog = pending;
+      pending.catch(() => { if (this.catalog === pending) this.catalog = null; });
+    }
+    return this.catalog;
+  }
+
+  async browseTags(root) {
+    const status = root.querySelector("[role=status]");
+    try {
+      const options = await this.catalogue();
+      if (!root.isConnected) return;
+      const categories = [...new Set(options.map(t => t.category))];
+      root.innerHTML = `<div class="tag-nav">
+        <select class="lib-select" aria-label="标签分类"><option value="">全部分类</option>
+          ${categories.map(name => `<option>${esc(name)}</option>`).join("")}</select>
+        <input type="search" aria-label="查找标签" placeholder="查找标签或分类" value="${esc(this.tagQuery)}">
+        <small role="status"></small>
+      </div><div class="tag-groups"></div>`;
+      const select = root.querySelector("select"), input = root.querySelector("input");
+      const groups = root.querySelector(".tag-groups"), info = root.querySelector("small");
+      select.value = this.category || "";
+      const draw = () => {
+        this.category = select.value;
+        this.tagQuery = input.value;
+        const sections = new Map();
+        let count = 0;
+        options.forEach((t,i) => {
+          if (this.category && this.category !== t.category) return;
+          if (!matchesText(`${t.label} ${t.category} ${t.en || ""} ${t.id}`, this.tagQuery)) return;
+          if (!sections.has(t.category)) sections.set(t.category, []);
+          const active = this.entries.some(c => c.type === t.type && c.id === t.id);
+          sections.get(t.category).push(`<button type="button" data-tag="${i}" aria-pressed="${active}" title="${esc(t.en || t.label)}">${esc(t.label)} <span>${t.count}</span></button>`);
+          count++;
+        });
+        info.textContent = `${count} 项 · 数字为默认匹配曲目数`;
+        groups.innerHTML = [...sections].map(([name,buttons]) =>
+          `<section><h3>${esc(name)}</h3><div>${buttons.join("")}</div></section>`).join("") ||
+          (options.length ? "没有符合的标签，试试全部分类或清空关键词。" : "当前范围还没有可用的标签或速度数据。");
+        groups.scrollTop = 0;
+      };
+      input.oninput = select.onchange = draw;
+      groups.onscroll = () => { if (groups.isConnected) this.tagScroll = groups.scrollTop; };
+      groups.onclick = async event => {
+        const button = event.target.closest("[data-tag]");
+        if (!button || groups.inert) return;
+        const t = options[button.dataset.tag];
+        if (button.getAttribute("aria-pressed") === "true") {
+          this.entries = this.entries.filter(c => c.type !== t.type || c.id !== t.id);
+          this.onChange();
+          return;
+        }
+        groups.inert = true;
+        info.textContent = "正在读取本地数据…";
+        try { await this.add(t); }
+        catch (err) { info.textContent = err.message; }
+        finally { groups.inert = false; }
+      };
+      draw();
+      groups.scrollTop = this.tagScroll || 0;
+    } catch (err) {
+      status.textContent = err.message;
+      root.querySelector("button").hidden = false;
+      root.querySelector("button").onclick = () => this.browseTags(root);
+    }
+  }
+
+  mount(root, { browse = false } = {}) {
     const tracks = this.getTracks();
     root.innerHTML = `<div class="sf-tools">
       <button type="button" class="btn sm" data-reference ${this.canCompare ? "" : "disabled"}>${this.vector ? "更换参考曲" : "以歌找歌"} · Embedding</button>
-      <button type="button" class="btn sm" data-condition>＋ 添加条件 · Decision</button>
+      <button type="button" class="btn sm" data-condition>${browse ? (this.collapsed ? "展开标签" : "收起标签") : "＋ 添加条件 · Decision"}</button>
       ${this.size ? '<button type="button" class="btn ghost sm" data-reset>重置听感</button>' : ""}
       <small role="status"></small>
     </div>${this.entries.map((c,i) => editor(c,i,tracks)).join("")}`;
     root.querySelector("[data-reference]").onclick = () => this.pick(true);
-    root.querySelector("[data-condition]").onclick = () => this.pick(false);
+    const toggle = root.querySelector("[data-condition]");
+    if (browse) {
+      const panel = document.createElement("div");
+      panel.className = "tag-browser";
+      panel.innerHTML = '<small role="status">正在读取标签…</small> <button class="btn sm" hidden>重试</button>';
+      root.append(panel);
+      const sync = () => {
+        panel.hidden = !!this.collapsed;
+        toggle.setAttribute("aria-expanded", String(!panel.hidden));
+        toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
+      };
+      toggle.onclick = () => { this.collapsed = !this.collapsed; sync(); };
+      sync();
+      this.browseTags(panel);
+    } else toggle.onclick = () => this.pick(false);
     root.querySelector("[data-reset]")?.addEventListener("click", () => { this.reset(); this.onChange(); });
     root.querySelectorAll("[data-rule]").forEach((el,i) => {
       const c = this.entries[i];
@@ -282,9 +379,7 @@ export class SoundFilters {
         options = this.getTracks().filter(t => t.has_embedding);
         options.sort((a,b) => Number(b.id === player.current?.id) - Number(a.id === player.current?.id));
       } else {
-        const id = this.getPlaylist()?.id;
-        const data = await api("/api/facets/catalog" + (id ? "?playlist_id=" + id : ""));
-        options = data.items.sort((a,b) => a.category.localeCompare(b.category, "zh-CN") || b.count - a.count);
+        options = await this.catalogue();
       }
     } catch (err) {
       list.textContent = err.message;

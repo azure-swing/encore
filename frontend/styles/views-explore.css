@@ -1169,3 +1169,7 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
 .embed-inputs.local-only .embed-img-slot { display: none; }
 .query-privacy, .query-local-note { margin: 10px 0; color: var(--ink-2); font-size: var(--fs-xs); line-height: 1.65; }
 .query-local-note { color: var(--accent); }
+
+.query-landing .has-query .find-fan button { animation: none; }
+.query-landing .query-privacy { max-width: 840px; margin: 12px auto 24px; }
+.query-landing .query-results { padding-bottom: 30px; }
