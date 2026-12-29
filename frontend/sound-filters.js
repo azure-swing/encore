@@ -10,6 +10,53 @@ const matchesText = (value, query) => {
   return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
 };
 
+const CATALOG_TYPES = new Set(["tag", "score", "choice", "bpm"]);
+const CHOICE_ORDER = ["演唱语言", "年代听感", "声场形态", "节拍律动", "主导调性", "速度"];
+const SCORE_ORDER = ["情绪轴", "基础声学", "场景"];
+const TAG_ORDER = ["主要流派", "氛围", "唱法质感", "乐器音色", "制作结构", "流行摇滚", "电子", "爵士放克", "古典实验", "民谣乡村", "金属硬核", "世界律动"];
+const ORDER_BY_SECTION = { choice: CHOICE_ORDER, score: SCORE_ORDER, tag: TAG_ORDER };
+const sectionOf = item => (item.type === "choice" || item.type === "bpm") ? "choice" : item.type;
+const slotKeyOf = item => item.type === "bpm" ? "bpm" : item.type === "choice" ? `choice:${item.choice_id}` : `${item.type}:${item.id}`;
+const groupKeyOf = item => `${sectionOf(item)}::${item.category}`;
+const ruleHintOf = type => ({
+  choice: "单选",
+  bpm: "应用后调区间",
+  score: "3–5 分",
+  tag: "≥ 50%",
+}[type] || "");
+const sortCategories = (sectionKey, a, b) => {
+  const order = ORDER_BY_SECTION[sectionKey] || [];
+  const ia = order.indexOf(a), ib = order.indexOf(b);
+  if (ia !== -1 && ib !== -1) return ia - ib;
+  if (ia !== -1) return -1;
+  if (ib !== -1) return 1;
+  return a.localeCompare(b, "zh-CN");
+};
+const groupCatalogue = items => {
+  const map = new Map();
+  for (const item of items) {
+    const sec = sectionOf(item);
+    const key = groupKeyOf(item);
+    if (!map.has(key)) map.set(key, { key, section: sec, category: item.category, type: item.type, items: [] });
+    map.get(key).items.push(item);
+  }
+  const groups = [...map.values()];
+  groups.forEach(g => g.items.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "zh-CN")));
+  const secRank = k => (k === "choice" ? 0 : k === "score" ? 1 : 2);
+  groups.sort((a, b) => secRank(a.section) - secRank(b.section) || sortCategories(a.section, a.category, b.category));
+  return groups;
+};
+const entryCustomSummary = entry => {
+  if (!entry) return "";
+  const parts = [];
+  if (entry.type === "tag" && entry.negate) parts.push("排除");
+  if (entry.type === "tag" && entry.cutoff !== .5) parts.push(`${entry.negate ? "<" : "≥"} ${Math.round(entry.cutoff * 100)}%`);
+  if (entry.type === "score" && (entry.min !== 3 || entry.max !== 5)) parts.push(`${entry.min}–${entry.max} 分`);
+  if (entry.type === "bpm" && (entry.min !== 0 || entry.max !== 999)) parts.push(`${entry.min}–${entry.max} BPM`);
+  if (entry.confidence > 0) parts.push(`置信度 ≥ ${entry.confidence}%`);
+  return parts.join(" · ");
+};
+
 function metric(c, id) {
   return c.data.get(id);
 }
@@ -150,6 +197,7 @@ export class SoundFilters {
     this.category = "";
     this.tagQuery = "";
     this.collapsed = false;
+    this.pickerHideZero = this.pickerHideZero ?? true;
     this.dialog?.close();
   }
 
@@ -307,12 +355,10 @@ export class SoundFilters {
   mount(root, { browse = false } = {}) {
     const tracks = this.getTracks();
     root.innerHTML = `<div class="sf-tools">
-      <button type="button" class="btn sm" data-reference ${this.canCompare ? "" : "disabled"}>${this.vector ? "更换参考曲" : "以歌找歌"} · Embedding</button>
       <button type="button" class="btn sm" data-condition>${browse ? (this.collapsed ? "展开标签" : "收起标签") : "＋ 添加条件 · Decision"}</button>
       ${this.size ? '<button type="button" class="btn ghost sm" data-reset>重置听感</button>' : ""}
       <small role="status"></small>
     </div>${this.entries.map((c,i) => editor(c,i,tracks)).join("")}`;
-    root.querySelector("[data-reference]").onclick = () => this.pick(true);
     const toggle = root.querySelector("[data-condition]");
     if (browse) {
       const panel = document.createElement("div");
@@ -360,12 +406,13 @@ export class SoundFilters {
   }
 
   async pick(reference) {
+    if (!reference) return this.pickConditions();
     const dialog = this.dialog = document.createElement("dialog");
     dialog.className = "sf-dialog";
-    const label = reference ? "选择参考曲目" : "添加筛选条件";
+    const label = "选择参考曲目";
     dialog.setAttribute("aria-label", label);
     dialog.innerHTML = `<header><strong>${label}</strong><button type="button" class="sf-remove" aria-label="关闭">×</button></header>
-      <input type="search" autocomplete="off" aria-label="搜索" autofocus placeholder="${reference ? "输入歌名、艺人或专辑" : "搜索标签、量表、语言或速度"}">
+      <input type="search" autocomplete="off" aria-label="搜索" autofocus placeholder="输入歌名、艺人或专辑">
       <div class="sf-list">正在读取曲库…</div><small role="status"></small>`;
     document.body.appendChild(dialog);
     dialog.onclose = () => dialog.remove();
@@ -375,23 +422,18 @@ export class SoundFilters {
     const status = dialog.querySelector("[role=status]");
     let options;
     try {
-      if (reference) {
-        options = this.getTracks().filter(t => t.has_embedding);
-        options.sort((a,b) => Number(b.id === player.current?.id) - Number(a.id === player.current?.id));
-      } else {
-        options = await this.catalogue();
-      }
+      options = this.getTracks().filter(t => t.has_embedding);
+      options.sort((a,b) => Number(b.id === player.current?.id) - Number(a.id === player.current?.id));
     } catch (err) {
       list.textContent = err.message;
       return;
     }
     const draw = () => {
-      const filtered = options.filter(t => matchesText(reference ? `${t.title} ${t.artist} ${t.album}` :
-        `${t.label} ${t.category} ${t.en || ""} ${t.id}`, input.value));
+      const filtered = options.filter(t => matchesText(`${t.title} ${t.artist} ${t.album}`, input.value));
       list.innerHTML = filtered.map((t,i) => `<button type="button" data-idx="${i}">
-        ${reference ? `<img src="${esc(t.cover_url)}" loading="lazy" width="32" height="32" alt="">` : ""}
-        <span>${esc(reference ? t.title : t.label)}<small>${esc(reference ? t.artist : t.category + (t.en ? " · " + t.en : ""))}</small></span>
-        <small>${reference ? fmtTime(t.duration_sec) : t.count + " 首"}</small></button>`).join("") ||
+        <img src="${esc(t.cover_url)}" loading="lazy" width="32" height="32" alt="">
+        <span>${esc(t.title)}<small>${esc(t.artist)}</small></span>
+        <small>${fmtTime(t.duration_sec)}</small></button>`).join("") ||
         (options.length ? "没有匹配项" : "当前范围没有可用的分析数据");
       list.scrollTop = 0;
       list.onclick = async event => {
@@ -401,7 +443,7 @@ export class SoundFilters {
         const t = filtered[Number(button.dataset.idx)];
         status.textContent = "正在读取本地数据…";
         try {
-          await (reference ? this.reference(t) : this.add(t));
+          await this.reference(t);
           dialog.close();
         } catch (err) { input.disabled = false; status.textContent = err.message; }
       };
@@ -419,5 +461,507 @@ export class SoundFilters {
       }
     };
     draw();
+  }
+
+  async pickConditions() {
+    this.dialog?.close();
+    const dialog = this.dialog = document.createElement("dialog");
+    dialog.className = "sf-dialog sf-picker";
+    dialog.setAttribute("aria-label", "添加筛选条件");
+
+    const keptOthers = this.entries.filter(e => !CATALOG_TYPES.has(e.type));
+    const initialList = this.entries.filter(e => CATALOG_TYPES.has(e.type));
+    const makeInitialDraft = () => new Map(initialList.map(e => [slotKeyOf(e), { kind: "existing", entry: e }]));
+    let draft = makeInitialDraft();
+
+    let activeScope = "featured"; // featured | choice | score | `tag::${category}`
+    let searchQuery = "";
+    let showZero = !(this.pickerHideZero ?? true);
+    let options = [];
+    let allGroups = [];
+    let maxScoreCount = 1;
+    let busy = false;
+    let optionByKey = new Map();
+
+    dialog.innerHTML = `
+      <header class="sfp-head">
+        <div class="sfp-title-row">
+          <div class="sfp-title">
+            <strong>添加筛选条件</strong>
+            <small class="sfp-meta" data-meta>读取中…</small>
+          </div>
+          <button type="button" class="sf-remove" data-close aria-label="关闭">×</button>
+        </div>
+        <div class="sfp-search-wrap">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.5 13.5 3.5 3.5"/></svg>
+          <input type="search" autocomplete="off" data-search aria-label="搜索条件" placeholder="搜索标签、评分、属性或英文名">
+          <button type="button" class="sfp-search-clear" data-search-clear hidden aria-label="清空搜索">×</button>
+        </div>
+      </header>
+      <div class="sfp-body" data-body>
+        <nav class="sfp-rail" data-rail aria-label="条件分类"></nav>
+        <div class="sfp-main" data-main>
+          <p class="sfp-state" role="status">正在读取可用条件…</p>
+        </div>
+      </div>
+      <div class="sfp-dock">
+        <div class="sfp-picked" data-picked hidden aria-label="已选条件"></div>
+        <footer class="sfp-foot">
+          <div class="sfp-foot-left">
+            <span class="sfp-status" data-status role="status"></span>
+            <button type="button" class="sfp-link" data-revert hidden>还原</button>
+            <button type="button" class="sfp-link" data-clear hidden>清空</button>
+          </div>
+          <div class="sfp-foot-right">
+            <button type="button" class="btn ghost sm" data-cancel>取消</button>
+            <button type="button" class="btn sm sfp-apply" data-apply>应用</button>
+          </div>
+        </footer>
+      </div>
+    `;
+
+    document.body.appendChild(dialog);
+    let pointerDownOnBackdrop = false;
+    dialog.addEventListener("cancel", e => { if (busy) e.preventDefault(); });
+    dialog.addEventListener("pointerdown", e => { pointerDownOnBackdrop = e.target === dialog; });
+    dialog.addEventListener("click", e => {
+      if (pointerDownOnBackdrop && e.target === dialog && !busy) dialog.close();
+      pointerDownOnBackdrop = false;
+    });
+    dialog.onclose = () => {
+      if (this.dialog === dialog) this.dialog = null;
+      dialog.remove();
+    };
+    dialog.showModal();
+
+    const metaEl = dialog.querySelector("[data-meta]");
+    const searchInput = dialog.querySelector("[data-search]");
+    const searchClearBtn = dialog.querySelector("[data-search-clear]");
+    const bodyEl = dialog.querySelector("[data-body]");
+    const pickedBar = dialog.querySelector("[data-picked]");
+    const rail = dialog.querySelector("[data-rail]");
+    const main = dialog.querySelector("[data-main]");
+    const statusEl = dialog.querySelector("[data-status]");
+    const revertBtn = dialog.querySelector("[data-revert]");
+    const clearBtn = dialog.querySelector("[data-clear]");
+    const applyBtn = dialog.querySelector("[data-apply]");
+    const cancelBtn = dialog.querySelector("[data-cancel]");
+    const closeBtn = dialog.querySelector("[data-close]");
+
+    const itemIdOfDraft = slot => {
+      const val = draft.get(slot);
+      if (!val) return null;
+      return val.kind === "existing" ? val.entry.id : val.raw.id;
+    };
+    const isSelectedItem = item => itemIdOfDraft(slotKeyOf(item)) === item.id;
+
+    const getDiff = () => {
+      let added = 0, removed = 0;
+      const initMap = new Map(initialList.map(e => [slotKeyOf(e), e.id]));
+      for (const [slot, val] of draft) {
+        const curId = val.kind === "existing" ? val.entry.id : val.raw.id;
+        if (initMap.get(slot) !== curId) added++;
+      }
+      for (const [slot, oldId] of initMap) {
+        if (itemIdOfDraft(slot) !== oldId) removed++;
+      }
+      return { added, removed, changed: added > 0 || removed > 0 };
+    };
+
+    const selectedCountForScope = scope => {
+      let n = 0;
+      for (const val of draft.values()) {
+        const item = val.kind === "existing"
+          ? (optionByKey.get(`${val.entry.type}:${val.entry.id}`) || val.entry)
+          : val.raw;
+        const sec = sectionOf(item);
+        if (scope === "choice" && sec === "choice") n++;
+        else if (scope === "score" && sec === "score") n++;
+        else if (scope === groupKeyOf(item)) n++;
+      }
+      return n;
+    };
+
+    const renderPickedBar = () => {
+      if (!draft.size) {
+        pickedBar.hidden = true;
+        pickedBar.innerHTML = "";
+        return;
+      }
+      pickedBar.hidden = false;
+      pickedBar.innerHTML = `<span class="sfp-picked-label">已选</span>` + [...draft.entries()].map(([slot, val]) => {
+        const item = val.kind === "existing"
+          ? (optionByKey.get(`${val.entry.type}:${val.entry.id}`) || {
+            type: val.entry.type, id: val.entry.id, label: val.entry.label, category: val.entry.category || "",
+          })
+          : val.raw;
+        const customNote = val.kind === "existing" ? entryCustomSummary(val.entry) : "";
+        const prefix = val.kind === "existing" && val.entry.type === "tag" && val.entry.negate ? "排除 " : "";
+        const tip = [item.category, customNote ? `保留：${customNote}` : ruleHintOf(item.type)].filter(Boolean).join(" · ");
+        return `<button type="button" class="sfp-chip${prefix ? " is-neg" : ""}" data-unselect="${esc(slot)}" title="${esc(tip)}" aria-label="移除 ${esc(item.label)}">
+          <span>${esc(prefix + item.label)}</span>${customNote && !prefix ? `<em class="sfp-chip-note">${esc(customNote)}</em>` : ""}<i aria-hidden="true">×</i>
+        </button>`;
+      }).join("");
+    };
+
+    const updateFooter = () => {
+      const { added, removed, changed } = getDiff();
+      const count = draft.size;
+      const parts = [count ? `已选 ${count} 项` : "点选条件后应用"];
+      if (changed) {
+        const diffBits = [];
+        if (added) diffBits.push(`+${added}`);
+        if (removed) diffBits.push(`-${removed}`);
+        parts.push(diffBits.join(" / "));
+      }
+      statusEl.textContent = parts.join(" · ");
+      revertBtn.hidden = !changed || busy;
+      clearBtn.hidden = count === 0 || busy;
+      applyBtn.textContent = count > 0 ? `应用 (${count})` : "应用";
+      applyBtn.disabled = busy;
+      cancelBtn.disabled = busy;
+      closeBtn.disabled = busy;
+      searchInput.disabled = busy;
+    };
+
+    const renderOptionItem = item => {
+      const selected = isSelectedItem(item);
+      const slot = slotKeyOf(item);
+      const draftVal = draft.get(slot);
+      const customNote = selected && draftVal?.kind === "existing" ? entryCustomSummary(draftVal.entry) : "";
+      const zeroClass = item.count === 0 && !selected ? " is-zero" : "";
+      const tipParts = [item.en || "", ruleHintOf(item.type)].filter(Boolean);
+      if (customNote) tipParts.push(`当前设置：${customNote}`);
+      if (item.type === "score" || item.type === "bpm") {
+        const sub = item.type === "bpm" ? "可在筛选条调区间" : (customNote || item.en || "");
+        const barPct = item.type === "score" && maxScoreCount > 0 ? Math.round((item.count / maxScoreCount) * 100) : 0;
+        return `<button type="button" class="sfp-row${item.type === "bpm" ? " is-wide" : ""}${zeroClass}" style="--bar:${barPct}%" data-opt="${esc(item.id)}" data-type="${item.type}" aria-pressed="${selected}" title="${esc(tipParts.join(" · "))}">
+          <span class="sfp-row-name">${selected ? '<i class="sfp-check" aria-hidden="true">✓</i>' : ""}<strong>${esc(item.label)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span>
+          <span class="sfp-count mono">${item.count}</span>
+        </button>`;
+      }
+      return `<button type="button" class="sfp-pill${zeroClass}" data-opt="${esc(item.id)}" data-type="${item.type}" aria-pressed="${selected}" title="${esc(tipParts.join(" · "))}">
+        ${selected ? '<i class="sfp-check" aria-hidden="true">✓</i>' : ""}<span>${esc(item.label)}</span><small class="mono">${item.count}</small>
+      </button>`;
+    };
+
+    const buildFeaturedSections = () => {
+      const sections = [];
+      const nonZero = list => list.filter(i => i.count > 0 || isSelectedItem(i));
+      const choiceGroups = allGroups.filter(g => g.section === "choice" && g.type === "choice");
+      const langGroup = choiceGroups.find(g => g.category === "演唱语言") || choiceGroups[0];
+      if (langGroup) {
+        const items = nonZero(langGroup.items).slice(0, 8);
+        if (items.length) sections.push({ title: langGroup.category, hint: "单选", type: "choice", items });
+      }
+      const eraGroup = choiceGroups.find(g => g.category === "年代听感");
+      if (eraGroup) {
+        const items = nonZero(eraGroup.items).slice(0, 8);
+        if (items.length) sections.push({ title: eraGroup.category, hint: "单选", type: "choice", items });
+      }
+      const scoreItems = nonZero(allGroups.filter(g => g.section === "score").flatMap(g => g.items))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
+      if (scoreItems.length) sections.push({ title: "常用评分", hint: "3–5 分", type: "score", items: scoreItems });
+
+      const tagItems = nonZero(allGroups.filter(g => g.section === "tag").flatMap(g => g.items))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 14);
+      if (tagItems.length) sections.push({ title: "高频标签", hint: "≥ 50%", type: "tag", items: tagItems });
+
+      const bpmItem = options.find(i => i.type === "bpm" && (i.count > 0 || isSelectedItem(i)));
+      if (bpmItem) sections.push({ title: "速度", hint: "应用后调区间", type: "bpm", items: [bpmItem] });
+      return sections;
+    };
+
+    const renderRail = () => {
+      const hasChoice = allGroups.some(g => g.section === "choice");
+      const hasScore = allGroups.some(g => g.section === "score");
+      const tagGroups = allGroups.filter(g => g.section === "tag");
+      const badge = scope => {
+        const n = selectedCountForScope(scope);
+        return n > 0 ? `<em class="sfp-rail-badge mono">${n}</em>` : "";
+      };
+
+      rail.innerHTML = `
+        <div class="sfp-rail-sec">
+          <button type="button" class="sfp-rail-btn" data-scope="featured" aria-pressed="${activeScope === "featured"}">
+            <span>常用</span>
+          </button>
+          ${hasChoice ? `<button type="button" class="sfp-rail-btn" data-scope="choice" aria-pressed="${activeScope === "choice"}">
+            <span>基础属性</span>${badge("choice")}
+          </button>` : ""}
+          ${hasScore ? `<button type="button" class="sfp-rail-btn" data-scope="score" aria-pressed="${activeScope === "score"}">
+            <span>评分量表</span>${badge("score")}
+          </button>` : ""}
+        </div>
+        ${tagGroups.length ? `<div class="sfp-rail-sec">
+          <div class="sfp-rail-title">听感标签</div>
+          ${tagGroups.map(g => {
+            const active = activeScope === g.key;
+            const hasActiveTracks = g.items.some(i => i.count > 0 || isSelectedItem(i));
+            return `<button type="button" class="sfp-rail-btn${hasActiveTracks ? "" : " is-dim"}" data-scope="${esc(g.key)}" aria-pressed="${active}">
+              <span>${esc(g.category)}</span>${badge(g.key)}
+            </button>`;
+          }).join("")}
+        </div>` : ""}
+      `;
+    };
+
+    const renderSectionsHtml = (sections, hiddenZeroCount, forceZeroNote = false) => {
+      const html = sections.map(sec => {
+        const isRow = sec.type === "score" || sec.type === "bpm";
+        return `<section class="sfp-group">
+          <div class="sfp-group-head">
+            <h3>${esc(sec.title)}</h3>
+            ${sec.hint ? `<span>${esc(sec.hint)}</span>` : ""}
+          </div>
+          <div class="${isRow ? "sfp-rows" : "sfp-pills"}">
+            ${sec.items.map(item => renderOptionItem(item)).join("")}
+          </div>
+        </section>`;
+      }).join("");
+      let footNote = "";
+      if (forceZeroNote) {
+        footNote = `<p class="sfp-zero-bar">以下匹配项在当前曲库为 0 首</p>`;
+        return footNote + html;
+      }
+      if (hiddenZeroCount > 0) {
+        footNote = `<div class="sfp-zero-bar">已隐藏 ${hiddenZeroCount} 项 0 首条件 · <button type="button" data-toggle-zero>显示全部</button></div>`;
+      } else if (showZero && activeScope !== "featured") {
+        const hasAnyZero = sections.some(s => s.items.some(i => i.count === 0));
+        if (hasAnyZero) {
+          footNote = `<div class="sfp-zero-bar">已包含 0 首条件 · <button type="button" data-toggle-zero>隐藏 0 首</button></div>`;
+        }
+      }
+      return html + footNote;
+    };
+
+    const renderContent = (resetScroll = false) => {
+      const q = searchQuery.trim();
+      const searching = q.length > 0;
+      searchClearBtn.hidden = !searching;
+      bodyEl.classList.toggle("is-searching", searching);
+
+      if (!options.length) {
+        metaEl.textContent = "无可用数据";
+        rail.innerHTML = "";
+        main.innerHTML = `<div class="sfp-empty"><strong>没有可用的筛选条件</strong><p>当前范围还没有标签、评分或速度数据。</p></div>`;
+        renderPickedBar();
+        updateFooter();
+        return;
+      }
+
+      if (searching) {
+        const matched = allGroups
+          .map(g => ({
+            ...g,
+            items: g.items.filter(i => matchesText(`${i.label} ${i.category} ${i.en || ""} ${i.id}`, q)),
+          }))
+          .filter(g => g.items.length > 0);
+        const nonZeroSections = [];
+        let hiddenZero = 0;
+        for (const g of matched) {
+          const kept = showZero ? g.items : g.items.filter(i => i.count > 0 || isSelectedItem(i));
+          hiddenZero += g.items.length - kept.length;
+          if (kept.length) nonZeroSections.push({ title: g.category, hint: ruleHintOf(g.type), type: g.type, items: kept });
+        }
+        const totalShown = nonZeroSections.reduce((s, g) => s + g.items.length, 0);
+        if (totalShown > 0) {
+          metaEl.textContent = `找到 ${totalShown} 项`;
+          main.innerHTML = renderSectionsHtml(nonZeroSections, hiddenZero);
+        } else if (matched.length > 0) {
+          const zeroSections = matched.map(g => ({ title: g.category, hint: ruleHintOf(g.type), type: g.type, items: g.items }));
+          const totalZero = zeroSections.reduce((s, g) => s + g.items.length, 0);
+          metaEl.textContent = `找到 ${totalZero} 项（0 首）`;
+          main.innerHTML = renderSectionsHtml(zeroSections, 0, true);
+        } else {
+          metaEl.textContent = "0 项匹配";
+          main.innerHTML = `<div class="sfp-empty"><strong>没有匹配「${esc(q)}」的条件</strong><p>试试换个中文名、英文名或分类关键词。</p>
+            <button type="button" class="btn sm" data-search-clear>清空搜索</button></div>`;
+        }
+      } else {
+        const activeCount = options.filter(i => i.count > 0).length;
+        metaEl.textContent = `当前曲库 ${activeCount} 项有数据`;
+        renderRail();
+
+        if (activeScope === "featured") {
+          const featured = buildFeaturedSections();
+          main.innerHTML = featured.length
+            ? renderSectionsHtml(featured, 0)
+            : `<div class="sfp-empty"><strong>当前曲库暂无常用条件</strong><p>可从左侧切换分类查看全部条件。</p></div>`;
+        } else {
+          const targetGroups = activeScope === "choice" || activeScope === "score"
+            ? allGroups.filter(g => g.section === activeScope)
+            : allGroups.filter(g => g.key === activeScope);
+          let hiddenZero = 0;
+          const sections = [];
+          for (const g of targetGroups) {
+            const kept = showZero ? g.items : g.items.filter(i => i.count > 0 || isSelectedItem(i));
+            hiddenZero += g.items.length - kept.length;
+            if (kept.length) sections.push({ title: g.category, hint: ruleHintOf(g.type), type: g.type, items: kept });
+          }
+          if (sections.length) {
+            main.innerHTML = renderSectionsHtml(sections, hiddenZero);
+          } else {
+            main.innerHTML = `<div class="sfp-empty"><strong>当前分类下没有有数据的条件</strong><p>当前曲库中有 ${hiddenZero} 项匹配为 0 首。</p>
+              ${hiddenZero ? `<button type="button" class="btn sm" data-toggle-zero>显示全部 ${hiddenZero} 项</button>` : ""}
+            </div>`;
+          }
+        }
+      }
+
+      if (resetScroll) main.scrollTop = 0;
+      renderPickedBar();
+      updateFooter();
+    };
+
+    const toggleItem = item => {
+      if (busy || !item) return;
+      const slot = slotKeyOf(item);
+      if (itemIdOfDraft(slot) === item.id) {
+        draft.delete(slot);
+      } else {
+        const orig = initialList.find(e => slotKeyOf(e) === slot && e.id === item.id);
+        draft.set(slot, orig ? { kind: "existing", entry: orig } : { kind: "new", raw: item });
+      }
+      renderContent(false);
+    };
+
+    const loadCatalog = async () => {
+      main.innerHTML = `<p class="sfp-state" role="status">正在读取可用条件…</p>`;
+      try {
+        options = await this.catalogue();
+        if (!dialog.isConnected) return;
+        optionByKey = new Map(options.map(item => [`${item.type}:${item.id}`, item]));
+        allGroups = groupCatalogue(options);
+        maxScoreCount = Math.max(1, ...options.filter(i => i.type === "score").map(i => i.count));
+        renderContent(true);
+        searchInput.focus();
+      } catch (err) {
+        if (!dialog.isConnected) return;
+        metaEl.textContent = "读取失败";
+        main.innerHTML = `<div class="sfp-empty"><strong>读取条件失败</strong><p>${esc(err.message)}</p>
+          <button type="button" class="btn sm" data-retry>重试</button></div>`;
+        main.querySelector("[data-retry]")?.addEventListener("click", loadCatalog);
+      }
+    };
+
+    const applyDraft = async () => {
+      if (busy) return;
+      const { changed } = getDiff();
+      if (!changed) { dialog.close(); return; }
+      busy = true;
+      updateFooter();
+      statusEl.textContent = "正在应用…";
+      const request = ++this.generation;
+      try {
+        const kept = [];
+        const pending = [];
+        for (const val of draft.values()) {
+          if (val.kind === "existing") kept.push(val.entry);
+          else pending.push(val.raw);
+        }
+        const resolved = await Promise.all(pending.map(raw => this._resolve(raw)));
+        if (request !== this.generation || !dialog.isConnected) return;
+        this.entries = [...keptOthers, ...kept, ...resolved];
+        this.onChange();
+        dialog.close();
+      } catch (err) {
+        busy = false;
+        statusEl.textContent = `应用失败：${err.message}`;
+        updateFooter();
+      }
+    };
+
+    const clearSearch = () => {
+      searchQuery = "";
+      searchInput.value = "";
+      renderContent(true);
+      searchInput.focus();
+    };
+
+    closeBtn.onclick = cancelBtn.onclick = () => { if (!busy) dialog.close(); };
+    applyBtn.onclick = applyDraft;
+    revertBtn.onclick = () => { draft = makeInitialDraft(); renderContent(false); };
+    clearBtn.onclick = () => { draft.clear(); renderContent(false); };
+    searchClearBtn.onclick = clearSearch;
+
+    pickedBar.onclick = e => {
+      if (busy) return;
+      const btn = e.target.closest("[data-unselect]");
+      if (!btn) return;
+      draft.delete(btn.dataset.unselect);
+      renderContent(false);
+    };
+
+    searchInput.oninput = () => {
+      searchQuery = searchInput.value;
+      renderContent(true);
+    };
+
+    rail.onclick = e => {
+      const btn = e.target.closest("[data-scope]");
+      if (!btn || busy) return;
+      activeScope = btn.dataset.scope;
+      renderContent(true);
+    };
+
+    main.onclick = e => {
+      if (busy) return;
+      if (e.target.closest("[data-toggle-zero]")) {
+        showZero = !showZero;
+        this.pickerHideZero = !showZero;
+        renderContent(false);
+        return;
+      }
+      if (e.target.closest("[data-search-clear]")) {
+        clearSearch();
+        return;
+      }
+      const optBtn = e.target.closest("[data-opt]");
+      if (optBtn) {
+        const item = optionByKey.get(`${optBtn.dataset.type}:${optBtn.dataset.opt}`);
+        toggleItem(item);
+        const nextBtn = [...main.querySelectorAll("[data-opt]")].find(b => b.dataset.type === optBtn.dataset.type && b.dataset.opt === optBtn.dataset.opt);
+        nextBtn?.focus({ preventScroll: true });
+      }
+    };
+
+    dialog.addEventListener("keydown", e => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        applyDraft();
+        return;
+      }
+      if (e.key === "/" && document.activeElement !== searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+        return;
+      }
+      if (e.key === "ArrowDown" && document.activeElement === searchInput) {
+        const first = main.querySelector("[data-opt], [data-unselect]");
+        if (first) { e.preventDefault(); first.focus(); }
+      }
+    });
+
+    main.addEventListener("keydown", e => {
+      if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(e.key)) return;
+      const btns = [...main.querySelectorAll("[data-opt], [data-unselect]")];
+      const idx = btns.indexOf(document.activeElement);
+      if (idx === -1) return;
+      e.preventDefault();
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        btns[Math.min(btns.length - 1, idx + 1)]?.focus();
+      } else {
+        if (idx === 0) searchInput.focus();
+        else btns[idx - 1]?.focus();
+      }
+    });
+
+    updateFooter();
+    loadCatalog();
   }
 }
