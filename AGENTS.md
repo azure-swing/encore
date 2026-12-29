@@ -6,8 +6,6 @@
 
 用户文档从 [快速开始](README.md) 进入。日常操作、备份恢复见 [使用手册](docs/README.md)，参数和限流见 [命令行参考](docs/cli.md)。
 
-曲库波浪背景、找歌与筛选的实现入口和验收记录见 [开发交接说明](docs/handoff-library-search.md)。
-
 ## 1. 核心约束
 
 1. **主库只读隔离**：查看器（`backend/viewer/engine.py`、`backend/viewer/control.py`）必须以 `?mode=ro` 只读打开 `database/music_tags.db`；用户收藏、备注、反馈、漫游记录与导入歌单写入独立的 `database/viewer_user.db`。
