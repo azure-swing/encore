@@ -10,16 +10,17 @@ const matchesText = (value, query) => {
   return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
 };
 
-const CATALOG_TYPES = new Set(["tag", "score", "choice", "bpm"]);
-const CHOICE_ORDER = ["演唱语言", "年代听感", "声场形态", "节拍律动", "主导调性", "速度"];
+const CATALOG_TYPES = new Set(["tag", "score", "choice", "bpm", "cluster"]);
+const CHOICE_ORDER = ["声音家族", "演唱语言", "年代听感", "声场形态", "节拍律动", "主导调性", "速度"];
 const SCORE_ORDER = ["情绪轴", "基础声学", "场景"];
 const TAG_ORDER = ["主要流派", "氛围", "唱法质感", "乐器音色", "制作结构", "流行摇滚", "电子", "爵士放克", "古典实验", "民谣乡村", "金属硬核", "世界律动"];
 const ORDER_BY_SECTION = { choice: CHOICE_ORDER, score: SCORE_ORDER, tag: TAG_ORDER };
-const sectionOf = item => (item.type === "choice" || item.type === "bpm") ? "choice" : item.type;
-const slotKeyOf = item => item.type === "bpm" ? "bpm" : item.type === "choice" ? `choice:${item.choice_id}` : `${item.type}:${item.id}`;
+const sectionOf = item => (item.type === "choice" || item.type === "bpm" || item.type === "cluster") ? "choice" : item.type;
+const slotKeyOf = item => item.type === "bpm" ? "bpm" : item.type === "cluster" ? "cluster" : item.type === "choice" ? `choice:${item.choice_id}` : `${item.type}:${item.id}`;
 const groupKeyOf = item => `${sectionOf(item)}::${item.category}`;
 const ruleHintOf = type => ({
   choice: "单选",
+  cluster: "单选",
   bpm: "应用后调区间",
   score: "3–5 分",
   tag: "≥ 50%",
@@ -68,6 +69,7 @@ function accepts(c, id) {
   if (c.confidence > 0 && (confidence == null || confidence < c.confidence / 100)) return false;
   if (c.type === "tag") return c.negate ? value < c.cutoff : value >= c.cutoff;
   if (c.type === "choice") return value === c.value;
+  if (c.type === "cluster" || c.type === "favorite") return Boolean(value);
   if (isVector(c)) return c.threshold == null || value >= c.threshold;
   return value >= c.min && value <= c.max;
 }
@@ -231,7 +233,7 @@ export class SoundFilters {
     if (request !== this.generation) return;
     this.entries = this.entries.filter(x => !(
       (isVector(c) && isVector(x)) || (x.type === c.type &&
-        (x.id === c.id || c.type === "bpm" || (c.choice_id && c.choice_id === x.choice_id)))
+        (x.id === c.id || c.type === "bpm" || c.type === "cluster" || (c.choice_id && c.choice_id === x.choice_id)))
     ));
     if (isVector(c)) this.entries.unshift(c);
     else this.entries.push(c);
@@ -374,9 +376,9 @@ export class SoundFilters {
     }
   }
 
-  mount(root, { browse = false, toolsHost = null } = {}) {
+  mount(root, { browse = false, toolsHost = null, rulesOnly = false } = {}) {
     const tracks = this.getTracks();
-    const toolsHtml = `<div class="sf-tools">
+    const toolsHtml = rulesOnly ? "" : `<div class="sf-tools">
       <button type="button" class="btn sm" data-condition>${browse ? (this.collapsed ? "展开标签" : "收起标签") : "＋ 添加条件 · Decision"}</button>
       ${this.size ? '<button type="button" class="btn ghost sm" data-reset>重置听感</button>' : ""}
       <small role="status"></small>
@@ -389,20 +391,22 @@ export class SoundFilters {
     }
     const toolRoot = toolsHost || root;
     const toggle = toolRoot.querySelector("[data-condition]");
-    if (browse) {
-      const panel = document.createElement("div");
-      panel.className = "tag-browser";
-      panel.innerHTML = '<small role="status">正在读取标签…</small> <button class="btn sm" hidden>重试</button>';
-      root.append(panel);
-      const sync = () => {
-        panel.hidden = !!this.collapsed;
-        toggle.setAttribute("aria-expanded", String(!panel.hidden));
-        toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
-      };
-      toggle.onclick = () => { this.collapsed = !this.collapsed; sync(); };
-      sync();
-      this.browseTags(panel);
-    } else toggle.onclick = () => this.pick(false);
+    if (toggle) {
+      if (browse) {
+        const panel = document.createElement("div");
+        panel.className = "tag-browser";
+        panel.innerHTML = '<small role="status">正在读取标签…</small> <button class="btn sm" hidden>重试</button>';
+        root.append(panel);
+        const sync = () => {
+          panel.hidden = !!this.collapsed;
+          toggle.setAttribute("aria-expanded", String(!panel.hidden));
+          toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
+        };
+        toggle.onclick = () => { this.collapsed = !this.collapsed; sync(); };
+        sync();
+        this.browseTags(panel);
+      } else toggle.onclick = () => this.pick(false);
+    }
     toolRoot.querySelector("[data-reset]")?.addEventListener("click", () => { this.reset(); this.onChange(); });
     root.querySelectorAll("[data-rule]").forEach((el,i) => {
       const c = this.entries[i];
@@ -670,7 +674,7 @@ export class SoundFilters {
         </button>`;
       }
       return `<button type="button" class="sfp-pill${zeroClass}" data-opt="${esc(item.id)}" data-type="${item.type}" aria-pressed="${selected}" title="${esc(tipParts.join(" · "))}">
-        ${selected ? '<i class="sfp-check" aria-hidden="true">✓</i>' : ""}<span>${esc(item.label)}</span><small class="mono">${item.count}</small>
+        ${selected ? '<i class="sfp-check" aria-hidden="true">✓</i>' : item.color ? `<i class="sfp-dot" style="background:${esc(item.color)}" aria-hidden="true"></i>` : ""}<span>${esc(item.label)}</span><small class="mono">${item.count}</small>
       </button>`;
     };
 
@@ -860,8 +864,24 @@ export class SoundFilters {
     const loadCatalog = async () => {
       main.innerHTML = `<p class="sfp-state" role="status">正在读取可用条件…</p>`;
       try {
-        options = await this.catalogue();
+        const fetched = await this.catalogue();
         if (!dialog.isConnected) return;
+        const clusters = this.getMeta()?.clusters || [];
+        const scopeTracks = this.getTracks();
+        const clusterCounts = new Map();
+        for (const t of scopeTracks) {
+          if (t.c != null) clusterCounts.set(t.c, (clusterCounts.get(t.c) || 0) + 1);
+        }
+        const clusterItems = clusters.map(c => ({
+          type: "cluster",
+          id: `cluster:${c.id}`,
+          cluster_id: c.id,
+          label: c.name,
+          category: "声音家族",
+          color: c.color,
+          count: clusterCounts.get(c.id) || 0,
+        }));
+        options = [...fetched, ...clusterItems];
         optionByKey = new Map(options.map(item => [`${item.type}:${item.id}`, item]));
         allGroups = groupCatalogue(options);
         maxScoreCount = Math.max(1, ...options.filter(i => i.type === "score").map(i => i.count));
@@ -893,8 +913,9 @@ export class SoundFilters {
         }
         const resolved = await Promise.all(pending.map(raw => this._resolve(raw)));
         if (request !== this.generation || !dialog.isConnected) return;
+        const addedBpm = pending.some(raw => raw.type === "bpm");
         this.entries = [...keptOthers, ...kept, ...resolved];
-        this.onChange();
+        this.onChange(false, { addedBpm });
         dialog.close();
       } catch (err) {
         busy = false;

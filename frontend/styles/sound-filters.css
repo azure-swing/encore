@@ -297,6 +297,12 @@
   color: var(--accent);
   flex: none;
 }
+.sfp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
 
 .sfp-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .sfp-pill {

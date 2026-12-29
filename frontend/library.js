@@ -125,7 +125,7 @@ export class LibraryView {
     this.sort = "default";
     this.coverMode = false;
     this.compact = false;
-    this.filtersOpen = false;
+    this.rulesOpen = false;
     this.sound = new SoundFilters({
       getMeta: () => this.meta, getPlaylist: () => this._activePlaylist(),
       getTracks: () => {
@@ -134,7 +134,9 @@ export class LibraryView {
         const ids = new Set(pl.track_ids);
         return this.rows.filter(t => ids.has(t.id));
       },
-      onChange: live => {
+      onChange: (live, info) => {
+        if (info?.addedBpm) this.rulesOpen = true;
+        if (!this.sound.size) this.rulesOpen = false;
         if (live) this._refreshTableOnly();
         else { this.sort = "default"; this.render(0); }
       },
@@ -192,16 +194,15 @@ export class LibraryView {
     this._compassResize = new ResizeObserver(() => this._drawCompass());
     this._onWindowScroll = () => { this._hidePopover(); this._hideJumpTip(); };
     this._onDocPointerDown = (ev) => {
-      if (!this.filtersOpen || !this.root.classList.contains("active")) return;
+      if (!this.rulesOpen || !this.root.classList.contains("active")) return;
       if (document.querySelector("dialog[open]")) return;
       if (ev.target.closest(".lib-filter-dock")) return;
-      this._setFiltersOpen(false);
+      this._setRulesOpen(false);
     };
     this._onDocKeyDown = (ev) => {
-      if (ev.key !== "Escape" || !this.filtersOpen || !this.root.classList.contains("active")) return;
+      if (ev.key !== "Escape" || !this.rulesOpen || !this.root.classList.contains("active")) return;
       if (document.querySelector("dialog[open]")) return;
-      this._setFiltersOpen(false);
-      this.root.querySelector("#lib-filter-toggle")?.focus({ preventScroll: true });
+      this._setRulesOpen(false);
     };
 
     this._prepareRows();
@@ -745,7 +746,8 @@ export class LibraryView {
       const qColor = QUAD_COLOR[t.quad] || "#7c7c86";
       const secText = t.sec.length ? t.sec.map(s => esc(s.w)).join(" · ") : "均衡";
       const detail = t.quad || t.spectrumUrl ? `data-mood-id="${t.id}" tabindex="0"` : "";
-      const isActiveCluster = this.filterMode === `cluster:${t.c}`;
+      const activeSoundCluster = this.sound.entries.find(e => e.type === "cluster")?.cluster_id;
+      const isActiveCluster = this.filterMode === `cluster:${t.c}` || activeSoundCluster === t.c;
       return `<div class="lib-row ${state}" data-track-id="${t.id}" data-preview-id="${t.id}" style="--q:${qColor}">
         ${this._pitchLine(t)}
         <div class="col-idx mono tnum" data-play-id="${t.id}" title="播放或暂停">
@@ -805,12 +807,12 @@ export class LibraryView {
       <div class="col-actions"></div>`;
   }
 
-  _setFiltersOpen(open) {
-    this.filtersOpen = Boolean(open);
-    const toggle = this.root.querySelector("#lib-filter-toggle");
-    const panel = this.root.querySelector("#lib-more-filters");
-    if (toggle) toggle.setAttribute("aria-expanded", String(this.filtersOpen));
-    if (panel) panel.hidden = !this.filtersOpen;
+  _setRulesOpen(open) {
+    this.rulesOpen = Boolean(open && this.sound.size);
+    const toggle = this.root.querySelector("#lib-rules-toggle");
+    const panel = this.root.querySelector("#lib-rule-panel");
+    if (toggle) toggle.setAttribute("aria-expanded", String(this.rulesOpen));
+    if (panel) panel.hidden = !this.rulesOpen;
   }
 
   _renderActiveFiltersBar(activePl) {
@@ -842,15 +844,22 @@ export class LibraryView {
     if (activePl) {
       chips.push(`<span class="lib-filter-chip"><span>歌单：${esc(activePl.name)}</span><button type="button" data-clear-chip="playlist" aria-label="移除歌单筛选">×</button></span>`);
     }
+    const tunable = this.sound.entries.some(c => ["tag", "score", "bpm", "reference", "embedding"].includes(c.type));
     this.sound.entries.forEach((c, idx) => {
-      const prefix = c.type === "reference" ? "参考：" : c.negate ? "排除 " : "";
+      const isTunable = ["tag", "score", "bpm", "reference", "embedding"].includes(c.type);
+      const prefix = c.type === "reference" ? "参考：" : c.type === "cluster" ? "家族：" : c.negate ? "排除 " : "";
       const range = c.type === "score" ? ` ${c.min}–${c.max}分` : c.type === "bpm" ? ` ${c.min}–${c.max} BPM` : "";
       const conf = c.confidence ? ` · ≥${c.confidence}%` : "";
-      chips.push(`<span class="lib-filter-chip"><span>${esc(prefix + c.label + range + conf)}</span><button type="button" data-clear-chip="sound:${idx}" aria-label="移除${esc(c.label)}">×</button></span>`);
+      const dot = c.color ? `<i class="lib-chip-dot" style="background:${esc(c.color)}"></i>` : "";
+      const labelHtml = isTunable
+        ? `<button type="button" class="lib-chip-edit" data-tune-chip title="点击调整此条件的参数">${dot}<span>${esc(prefix + c.label + range + conf)}</span></button>`
+        : `${dot}<span>${esc(prefix + c.label + range + conf)}</span>`;
+      chips.push(`<span class="lib-filter-chip">${labelHtml}<button type="button" class="lib-chip-rm" data-clear-chip="sound:${idx}" aria-label="移除${esc(c.label)}">×</button></span>`);
     });
     if (!chips.length) return "";
     return `<div class="lib-active-bar" role="region" aria-label="当前生效筛选">
       ${chips.join("")}
+      ${tunable ? `<button type="button" class="lib-tune-btn" id="lib-rules-toggle" aria-expanded="${this.rulesOpen}">${this.rulesOpen ? "收起参数" : "调整参数"}</button>` : ""}
       ${chips.length > 1 ? `<button type="button" class="lib-clear-all-btn" id="lib-clear-all-filters">清除全部</button>` : ""}
     </div>`;
   }
@@ -927,18 +936,30 @@ export class LibraryView {
       };
     });
     const toggle = this.root.querySelector("#lib-filter-toggle");
-    toggle.onclick = () => this._setFiltersOpen(!this.filtersOpen);
-    this.root.querySelector("#lib-filter-close")?.addEventListener("click", () => this._setFiltersOpen(false));
-    this.root.querySelector("#lib-filter-clear")?.addEventListener("click", () => {
-      this.sound.reset();
-      if (this.sort === "match") this.sort = "default";
-      if (this.filterMode.startsWith("cluster:")) this.filterMode = "all";
-      this.langFilter = "";
-      if (this.playlistFilter) {
-        this.playlistFilter = "";
-        this.onPlaylistFilterChange?.("");
-      }
-      this.render(0);
+    toggle.onclick = () => {
+      this._setRulesOpen(false);
+      this.sound.pickConditions();
+    };
+    this.root.querySelector("#lib-rules-toggle")?.addEventListener("click", () => {
+      this._setRulesOpen(!this.rulesOpen);
+      const btn = this.root.querySelector("#lib-rules-toggle");
+      if (btn) btn.textContent = this.rulesOpen ? "收起参数" : "调整参数";
+    });
+    this.root.querySelectorAll("[data-tune-chip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._setRulesOpen(!this.rulesOpen);
+        const tb = this.root.querySelector("#lib-rules-toggle");
+        if (tb) tb.textContent = this.rulesOpen ? "收起参数" : "调整参数";
+      });
+    });
+    this.root.querySelector("#lib-rules-close")?.addEventListener("click", () => {
+      this._setRulesOpen(false);
+      const tb = this.root.querySelector("#lib-rules-toggle");
+      if (tb) tb.textContent = "调整参数";
+    });
+    this.root.querySelector("#lib-rules-edit")?.addEventListener("click", () => {
+      this._setRulesOpen(false);
+      this.sound.pickConditions();
     });
     const slider = this.root.querySelector("#lib-cover-size");
     slider?.addEventListener("input", () => {
@@ -1019,7 +1040,7 @@ export class LibraryView {
                 : ""
             }
 
-            <button type="button" class="btn sm lib-filter-toggle" id="lib-filter-toggle" aria-controls="lib-more-filters" aria-expanded="${this.filtersOpen}">
+            <button type="button" class="btn sm lib-filter-toggle" id="lib-filter-toggle" aria-haspopup="dialog" title="打开条件筛选弹窗">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
               筛选${filterCount ? `<span class="lib-compass-badge tnum">${filterCount}</span>` : ""}
             </button>
@@ -1050,46 +1071,20 @@ export class LibraryView {
             </div>
           </div>
           ${this._renderActiveFiltersBar(activePl)}
-          <div id="lib-more-filters" class="lib-filter-popover" ${this.filtersOpen ? "" : "hidden"}>
-            <div class="lib-filter-pop-head">
-              <strong>高级筛选</strong>
-              <div class="lib-filter-pop-acts">
-                <button type="button" class="btn ghost sm" id="lib-filter-clear" ${filterCount ? "" : "disabled"}>清除筛选</button>
-                <button type="button" class="btn sm" id="lib-filter-close">收起</button>
-              </div>
-            </div>
-            <div class="sf-controls" id="lib-sound"></div>
-            <div class="lib-filter-selects">
-              <select class="lib-select" id="lib-cluster-select" aria-label="按声音家族筛选">
-                <option value="">所有声音家族</option>
-                ${this.meta.clusters
-                  .map(
-                    (c) => `<option value="cluster:${c.id}" ${this.filterMode === `cluster:${c.id}` ? "selected" : ""}>${esc(c.name)} (${c.count})</option>`
-                  )
-                  .join("")}
-              </select>
-
-              ${
-                this.playlists.length > 0
-                  ? `<select class="lib-select" id="lib-playlist-select" aria-label="按歌单筛选">
-                      <option value="">全部歌单</option>
-                      ${this.playlists
-                        .map(
-                          (p) => `<option value="${p.id}" ${String(this.playlistFilter) === String(p.id) ? "selected" : ""}>${esc(p.name)} (${p.matched_count})</option>`
-                        )
-                        .join("")}
-                    </select>`
-                  : ""
-              }
-
-              <select class="lib-select" id="lib-lang-select" aria-label="按语言筛选">
-                <option value="">全部语言</option>
-                ${this.langs
-                  .map((l) => `<option value="${esc(l)}" ${this.langFilter === l ? "selected" : ""}>${esc(l)}</option>`)
-                  .join("")}
-              </select>
-            </div>
-          </div>
+          ${
+            this.sound.size
+              ? `<div id="lib-rule-panel" class="lib-filter-popover" ${this.rulesOpen ? "" : "hidden"}>
+                  <div class="lib-filter-pop-head">
+                    <strong>调整已选条件参数</strong>
+                    <div class="lib-filter-pop-acts">
+                      <button type="button" class="btn ghost sm" id="lib-rules-edit">增删条件…</button>
+                      <button type="button" class="btn sm" id="lib-rules-close">完成</button>
+                    </div>
+                  </div>
+                  <div class="sf-controls" id="lib-sound"></div>
+                </div>`
+              : ""
+          }
         </div>
 
         ${
@@ -1149,7 +1144,8 @@ export class LibraryView {
     this._compassResize.disconnect();
     this._canvasBox = this.root.querySelector("#lib-compass");
     this._canvas = this.root.querySelector("#lib-compass-cv");
-    this.sound.mount(this.root.querySelector("#lib-sound"));
+    const soundHost = this.root.querySelector("#lib-sound");
+    if (soundHost) this.sound.mount(soundHost, { rulesOnly: true });
     this._bindEvents(filtered);
     this._mountTracks(restore);
     if (this._canvas && this._canvasBox) {
@@ -1472,7 +1468,10 @@ export class LibraryView {
           const idx = Number(key.slice(6));
           if (Number.isInteger(idx) && idx >= 0 && idx < this.sound.entries.length) {
             this.sound.entries.splice(idx, 1);
-            if (!this.sound.size && this.sort === "match") this.sort = "default";
+            if (!this.sound.size) {
+              this.rulesOpen = false;
+              if (this.sort === "match") this.sort = "default";
+            }
           }
         }
         this.render(0);
@@ -1533,22 +1532,6 @@ export class LibraryView {
         this.filterMode = btn.dataset.fmode;
         this.render(0);
       });
-    });
-
-    this.root.querySelector("#lib-cluster-select")?.addEventListener("change", (ev) => {
-      this.filterMode = ev.target.value || "all";
-      this.render(0);
-    });
-
-    this.root.querySelector("#lib-playlist-select")?.addEventListener("change", (ev) => {
-      this.playlistFilter = ev.target.value || "";
-      this.onPlaylistFilterChange?.(this.playlistFilter);
-      this.render(0);
-    });
-
-    this.root.querySelector("#lib-lang-select")?.addEventListener("change", (ev) => {
-      this.langFilter = ev.target.value || "";
-      this.render(0);
     });
 
     this.root.querySelector(".lib-table-head").addEventListener("click", event => {
@@ -1693,9 +1676,30 @@ export class LibraryView {
     container.querySelectorAll("[data-cluster-id]").forEach((el) => {
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        const target = `cluster:${el.dataset.clusterId}`;
-        this.filterMode = this.filterMode === target ? "all" : target;
-        this.render(0);
+        const cid = Number(el.dataset.clusterId);
+        const cluster = this.clusterMap.get(cid);
+        if (this.filterMode === `cluster:${cid}`) {
+          this.filterMode = "all";
+          this.render(0);
+          return;
+        }
+        const existingIdx = this.sound.entries.findIndex(e => e.type === "cluster" && e.cluster_id === cid);
+        if (existingIdx >= 0) {
+          this.sound.entries.splice(existingIdx, 1);
+          if (!this.sound.size) this.rulesOpen = false;
+          this.render(0);
+          return;
+        }
+        if (cluster) {
+          this.sound.add({
+            type: "cluster",
+            id: `cluster:${cid}`,
+            cluster_id: cid,
+            label: cluster.name,
+            category: "声音家族",
+            color: cluster.color,
+          });
+        }
       });
     });
 
