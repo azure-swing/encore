@@ -198,6 +198,7 @@ export class SoundFilters {
     this.tagQuery = "";
     this.collapsed = false;
     this.pickerHideZero = this.pickerHideZero ?? true;
+    this.browseHideZero = this.browseHideZero ?? true;
     this.dialog?.close();
   }
 
@@ -301,32 +302,53 @@ export class SoundFilters {
       root.innerHTML = `<div class="tag-nav">
         <select class="lib-select" aria-label="标签分类"><option value="">全部分类</option>
           ${categories.map(name => `<option>${esc(name)}</option>`).join("")}</select>
-        <input type="search" aria-label="查找标签" placeholder="查找标签或分类" value="${esc(this.tagQuery)}">
-        <small role="status"></small>
+        <input type="search" aria-label="过滤标签" placeholder="过滤下方标签或分类…" value="${esc(this.tagQuery)}">
+        <div class="tag-nav-meta">
+          <small role="status"></small>
+          <button type="button" class="tag-zero-toggle" data-toggle-zero hidden></button>
+        </div>
       </div><div class="tag-groups"></div>`;
       const select = root.querySelector("select"), input = root.querySelector("input");
       const groups = root.querySelector(".tag-groups"), info = root.querySelector("small");
+      const zeroBtn = root.querySelector("[data-toggle-zero]");
       select.value = this.category || "";
       const draw = () => {
         this.category = select.value;
         this.tagQuery = input.value;
-        const sections = new Map();
-        let count = 0;
-        options.forEach((t,i) => {
+        const matched = [];
+        options.forEach((t, i) => {
           if (this.category && this.category !== t.category) return;
           if (!matchesText(`${t.label} ${t.category} ${t.en || ""} ${t.id}`, this.tagQuery)) return;
-          if (!sections.has(t.category)) sections.set(t.category, []);
           const active = this.entries.some(c => c.type === t.type && c.id === t.id);
-          sections.get(t.category).push(`<button type="button" data-tag="${i}" aria-pressed="${active}" title="${esc(t.en || t.label)}">${esc(t.label)} <span>${t.count}</span></button>`);
-          count++;
+          matched.push({ t, i, active });
         });
-        info.textContent = `${count} 项 · 数字为默认匹配曲目数`;
+        const nonZero = matched.filter(x => x.t.count > 0 || x.active);
+        const zeroCount = matched.length - nonZero.length;
+        const fallbackZero = this.browseHideZero && nonZero.length === 0 && zeroCount > 0;
+        const visible = (!this.browseHideZero || fallbackZero) ? matched : nonZero;
+
+        const sections = new Map();
+        for (const { t, i, active } of visible) {
+          if (!sections.has(t.category)) sections.set(t.category, []);
+          const zeroCls = t.count === 0 && !active ? ' class="is-zero"' : "";
+          sections.get(t.category).push(`<button type="button"${zeroCls} data-tag="${i}" aria-pressed="${active}" title="${esc(t.en || t.label)}">${esc(t.label)} <span>${t.count}</span></button>`);
+        }
+        info.textContent = fallbackZero
+          ? `${visible.length} 项（当前曲库为 0 首）`
+          : `${visible.length} 项 · 数字为默认匹配曲目数`;
+        if (zeroCount > 0 && !fallbackZero) {
+          zeroBtn.hidden = false;
+          zeroBtn.textContent = this.browseHideZero ? `显示 0 首项 (+${zeroCount})` : "隐藏 0 首项";
+        } else {
+          zeroBtn.hidden = true;
+        }
         groups.innerHTML = [...sections].map(([name,buttons]) =>
           `<section><h3>${esc(name)}</h3><div>${buttons.join("")}</div></section>`).join("") ||
           (options.length ? "没有符合的标签，试试全部分类或清空关键词。" : "当前范围还没有可用的标签或速度数据。");
         groups.scrollTop = 0;
       };
       input.oninput = select.onchange = draw;
+      zeroBtn.onclick = () => { this.browseHideZero = !this.browseHideZero; draw(); };
       groups.onscroll = () => { if (groups.isConnected) this.tagScroll = groups.scrollTop; };
       groups.onclick = async event => {
         const button = event.target.closest("[data-tag]");
@@ -352,14 +374,21 @@ export class SoundFilters {
     }
   }
 
-  mount(root, { browse = false } = {}) {
+  mount(root, { browse = false, toolsHost = null } = {}) {
     const tracks = this.getTracks();
-    root.innerHTML = `<div class="sf-tools">
+    const toolsHtml = `<div class="sf-tools">
       <button type="button" class="btn sm" data-condition>${browse ? (this.collapsed ? "展开标签" : "收起标签") : "＋ 添加条件 · Decision"}</button>
       ${this.size ? '<button type="button" class="btn ghost sm" data-reset>重置听感</button>' : ""}
       <small role="status"></small>
-    </div>${this.entries.map((c,i) => editor(c,i,tracks)).join("")}`;
-    const toggle = root.querySelector("[data-condition]");
+    </div>`;
+    if (toolsHost) {
+      toolsHost.innerHTML = toolsHtml;
+      root.innerHTML = this.entries.map((c,i) => editor(c,i,tracks)).join("");
+    } else {
+      root.innerHTML = `${toolsHtml}${this.entries.map((c,i) => editor(c,i,tracks)).join("")}`;
+    }
+    const toolRoot = toolsHost || root;
+    const toggle = toolRoot.querySelector("[data-condition]");
     if (browse) {
       const panel = document.createElement("div");
       panel.className = "tag-browser";
@@ -374,7 +403,7 @@ export class SoundFilters {
       sync();
       this.browseTags(panel);
     } else toggle.onclick = () => this.pick(false);
-    root.querySelector("[data-reset]")?.addEventListener("click", () => { this.reset(); this.onChange(); });
+    toolRoot.querySelector("[data-reset]")?.addEventListener("click", () => { this.reset(); this.onChange(); });
     root.querySelectorAll("[data-rule]").forEach((el,i) => {
       const c = this.entries[i];
       el.querySelector("[data-remove]").onclick = () => { this.entries.splice(i,1); this.onChange(); };

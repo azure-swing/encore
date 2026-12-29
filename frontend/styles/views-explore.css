@@ -256,11 +256,11 @@ button.nb-node {
 .journey-actions { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; padding-left: 10px; }
 
 .roam-inspector {
-  --ink: #fff6e6; --ink-2: #e8dfd2; --ink-3: #bbae9e; --ink-inv: #1b1815;
-  --bg: #1b1815; --bg-elev: #28231f; --surface: #332d28; --surface-hover: #ffffff0e; --surface-border: #ffffff29;
-  --tonal-control: #fff3df12; --tonal-control-hover: #fff3df21; --control-bg: #3a332d; --control-border: #ffffff25;
-  --accent: #ff8857; --accent-soft: #ff885720; --accent-border: #ff88574a;
-  --rule: #fff3df26; --rule-strong: #fff3df3d;
+  --ink: #1e1915; --ink-2: #574e45; --ink-3: #7c7166; --ink-inv: #fffaf0;
+  --bg: #f9f4ea; --bg-elev: #f1e9db; --surface: #ece3d2; --surface-hover: #2e20120c; --surface-border: #2e20121a;
+  --tonal-control: #2e20120d; --tonal-control-hover: #2e201218; --control-bg: #fffcf5; --control-border: #2e20121f;
+  --accent: #cc4118; --accent-soft: #cc411818; --accent-border: #cc411840;
+  --rule: #2e201216; --rule-strong: #2e20122a;
   color: var(--ink); background: var(--bg);
   border-left: 1px solid var(--rule);
   overflow-y: auto;
@@ -268,6 +268,13 @@ button.nb-node {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+:root[data-theme="dark"] .roam-inspector {
+  --ink: #fff6e6; --ink-2: #e8dfd2; --ink-3: #bbae9e; --ink-inv: #1b1815;
+  --bg: #1b1815; --bg-elev: #28231f; --surface: #332d28; --surface-hover: #ffffff0e; --surface-border: #ffffff29;
+  --tonal-control: #fff3df12; --tonal-control-hover: #fff3df21; --control-bg: #3a332d; --control-border: #ffffff25;
+  --accent: #ff8857; --accent-soft: #ff885720; --accent-border: #ff88574a;
+  --rule: #fff3df26; --rule-strong: #fff3df3d;
 }
 .inspector-tabs {
   display: grid;
@@ -326,8 +333,10 @@ button.nb-node {
 .roam-cord path { stroke: var(--accent); stroke-width: 1.6; fill: none; vector-effect: non-scaling-stroke; }
 .roam-cord path + path { opacity: .38; }
 .roam-next { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 22px 0; }
-.roam-next #insp-walk-btn { background: #ff7443; color: #211813; border-radius: 40px; padding: 9px 16px; }
-.roam-next #insp-walk-btn:hover { background: #ff9762; }
+.roam-next #insp-walk-btn { background: var(--accent); color: #ffffff; border-radius: 40px; padding: 9px 16px; }
+.roam-next #insp-walk-btn:hover { filter: brightness(1.08); }
+:root[data-theme="dark"] .roam-next #insp-walk-btn { background: #ff7443; color: #211813; }
+:root[data-theme="dark"] .roam-next #insp-walk-btn:hover { background: #ff9762; filter: none; }
 .roam-next > div { min-width: 0; width: 100%; }
 #insp-nb-play { text-align: left; padding: 0; border: 0; background: none; color: var(--ink); font-weight: 650; font-size: clamp(19px, 2.15cqi, 30px); line-height: 1.2; letter-spacing: -.03em; overflow-wrap: anywhere; }
 #insp-nb-play:hover { color: var(--accent); }
@@ -364,8 +373,8 @@ button.nb-node {
 }
 
 /* ================= BRIDGE VIEW ================= */
-body:has(#view-bridge.active) :is(.sidebar, .app-main, .player-bar),
-body:has(#view-map.active) :is(.sidebar, .app-main, .player-bar) {
+body:has(#view-bridge.active) .app-main,
+body:has(#view-map.active) .app-main {
   --ink: #fff9ed;
   --ink-2: #d4d0e4;
   --ink-3: #9b9aad;
@@ -388,9 +397,9 @@ body:has(#view-map.active) :is(.sidebar, .app-main, .player-bar) {
   color: var(--ink);
   background: var(--bg);
 }
-body:has(:is(#view-bridge,#view-map).active) .sidebar { background: #0c0d16; }
-body:has(:is(#view-bridge,#view-map).active) .sidebar-search { background: #ffffff0b; border: 1px solid var(--rule); }
-body:has(:is(#view-bridge,#view-map).active) .side-tab.active { background: var(--accent-soft); color: var(--accent); }
+:root[data-theme="dark"] body:has(:is(#view-bridge,#view-map).active) .sidebar { background: #0c0d16; }
+:root[data-theme="dark"] body:has(:is(#view-bridge,#view-map).active) .sidebar-search { background: #ffffff0b; border: 1px solid #ffffff1b; }
+:root[data-theme="dark"] body:has(:is(#view-bridge,#view-map).active) .side-tab.active { background: #ffad781a; color: #ffad78; }
 body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rule); }
 #view-bridge { background: #10111d; }
 :root[data-theme="dark"] #view-bridge { background: #070813; }
@@ -445,7 +454,7 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
 .bridge-graph { position: relative; display: flex; flex-direction: column; flex: 1 0 auto; }
 .route-scroll { position: relative; flex: 1; min-height: 263px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .route-plane {
-  position: absolute; inset: 0; width: 100%; min-width: calc(var(--points) * 92px);
+  position: absolute; inset: 0; width: 100%; min-width: calc((var(--points) + 0.5) * 96px);
   container: route / size; isolation: isolate;
 }
 .bridge-field, .bridge-spine { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -458,7 +467,7 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
 @keyframes route-flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -1; } }
 .route-node {
   position: absolute; transform: translate(-50%,-50%); outline-offset: 10px;
-  width: min(calc(78% / var(--points)), 32cqh, 174px); aspect-ratio: 1; min-height: 0;
+  width: min(calc(72% / var(--points)), 32cqh, 168px); aspect-ratio: 1; min-height: 0;
   animation: sleeve-rise .54s var(--ease) var(--delay) backwards;
 }
 @keyframes sleeve-rise { from { opacity: 0; transform: translate(-50%,-22%) rotate(-12deg) scale(.78); } to { opacity: 1; transform: translate(-50%,-50%); } }

@@ -186,10 +186,23 @@ export class LibraryView {
     this._canvasBox = null;
     this._canvas = null;
     this._popEl = this._ensurePopEl();
+    this._jumpTipEl = this._ensureJumpTipEl();
     this._activeHoverId = null;
     this._onWindowMouseUp = () => this._finishDrag();
     this._compassResize = new ResizeObserver(() => this._drawCompass());
-    this._onWindowScroll = () => this._hidePopover();
+    this._onWindowScroll = () => { this._hidePopover(); this._hideJumpTip(); };
+    this._onDocPointerDown = (ev) => {
+      if (!this.filtersOpen || !this.root.classList.contains("active")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (ev.target.closest(".lib-filter-dock")) return;
+      this._setFiltersOpen(false);
+    };
+    this._onDocKeyDown = (ev) => {
+      if (ev.key !== "Escape" || !this.filtersOpen || !this.root.classList.contains("active")) return;
+      if (document.querySelector("dialog[open]")) return;
+      this._setFiltersOpen(false);
+      this.root.querySelector("#lib-filter-toggle")?.focus({ preventScroll: true });
+    };
 
     this._prepareRows();
     this._syncFavListener();
@@ -206,6 +219,8 @@ export class LibraryView {
     });
     window.addEventListener("mouseup", this._onWindowMouseUp);
     window.addEventListener("scroll", this._onWindowScroll, { passive: true, capture: true });
+    document.addEventListener("pointerdown", this._onDocPointerDown);
+    document.addEventListener("keydown", this._onDocKeyDown);
   }
 
   _prepareRows() {
@@ -289,6 +304,42 @@ export class LibraryView {
       document.body.appendChild(el);
     }
     return el;
+  }
+
+  _ensureJumpTipEl() {
+    let el = document.getElementById("lib-jump-tip");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "lib-jump-tip";
+      el.className = "lib-jump-tip";
+      el.setAttribute("aria-hidden", "true");
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  _showJumpTip(btn) {
+    if (!btn?.dataset.jumpIndex || !this.root.classList.contains("active")) return this._hideJumpTip();
+    const rail = this.root.querySelector("#lib-jump-rail");
+    if (!rail || getComputedStyle(rail).flexDirection === "row") return this._hideJumpTip();
+    const idx = Number(btn.dataset.jumpIndex);
+    const track = this._filtered?.[idx];
+    if (!track) return this._hideJumpTip();
+    const tip = this._jumpTipEl = this._ensureJumpTipEl();
+    const badge = btn.textContent?.trim() || "";
+    tip.innerHTML = `<span class="lib-jump-tip-key mono">${esc(badge)}</span><span class="lib-jump-tip-meta"><strong>${esc(track.title)}</strong><small>${esc(track.artist)}</small></span>`;
+    tip.classList.add("show");
+    const railRect = rail.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const h = tip.offsetHeight || 42;
+    const top = Math.max(10, Math.min(btnRect.top + btnRect.height / 2 - h / 2, window.innerHeight - h - 10));
+    const right = Math.max(12, window.innerWidth - railRect.left + 10);
+    tip.style.top = `${top}px`;
+    tip.style.right = `${right}px`;
+  }
+
+  _hideJumpTip() {
+    this._jumpTipEl?.classList.remove("show");
   }
 
   markInspected(id) {
@@ -543,10 +594,8 @@ export class LibraryView {
     return `<div class="lib-stack" style="--intervals:${this.sleeves.length - 1}">${slots}</div>
       <div class="lib-caption">
         <button type="button" data-shelf-step="-1" aria-label="上一张封面"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m12 5-5 5 5 5"/></svg></button>
-        <button type="button" class="lib-shelf-link" title="跳到这首歌">
-          <span class="mono lib-shelf-number"></span>
-          <strong></strong><span class="lib-shelf-artist"></span>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 3 9 9M4 12h8V4"/></svg>
+        <button type="button" class="lib-shelf-link" title="跳到列表中这首歌的位置">
+          <strong class="lib-shelf-title"></strong><span class="lib-shelf-sep" aria-hidden="true">·</span><span class="lib-shelf-artist"></span>
         </button>
         <button type="button" data-shelf-step="1" aria-label="下一张封面"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m8 5 5 5-5 5"/></svg></button>
       </div>`;
@@ -586,10 +635,9 @@ export class LibraryView {
     prev.disabled = !index;
     next.disabled = index === this.sleeves.length - 1;
     const link = shelf.querySelector(".lib-shelf-link");
-    link.querySelector(".lib-shelf-number").textContent = "#" + String(row + 1).padStart(2, "0");
-    link.querySelector("strong").textContent = track.title;
+    link.querySelector(".lib-shelf-title").textContent = track.title;
     link.querySelector(".lib-shelf-artist").textContent = track.artist;
-    link.setAttribute("aria-label", `跳到第 ${row + 1} 首，${track.title} · ${track.artist}`);
+    link.setAttribute("aria-label", `跳到《${track.title}》 · ${track.artist}`);
     clearTimeout(this.tintTimer);
     const tint = async () => {
       const color = await extractSoftGalleryTint(track.cover_url, track.cluster_color);
@@ -678,14 +726,26 @@ export class LibraryView {
       const name = `<button type="button" class="inline-link lib-song-title" title="${title}" aria-label="查看《${title}》的档案">${title}</button>`;
       const by = `<button type="button" class="inline-link" data-artist-link="${artist}" title="${artist}">${artist}</button>`;
       if (this.coverMode) {
+        const qColor = QUAD_COLOR[t.quad] || "#7c7c86";
+        const tileMeta = this.sound.size
+          ? `<div class="sf-evidence">${this.sound.summary(t)}</div>`
+          : t.has_tags === false
+            ? `<span class="lib-tile-tag dim">${t.has_embedding ? "已有向量" : "未打标"}</span>`
+            : `<span class="lib-tile-tag" title="${esc(t.quad)}${t.cluster_name ? ` · ${esc(t.cluster_name)}` : ""}">
+                <span class="lib-fam-dot" style="background:${esc(t.cluster_color)}"></span>
+                <span class="lib-tile-q" style="color:${qColor}">${esc(t.quad)}</span>
+                ${t.cluster_name ? `<span class="lib-tile-fam">${esc(t.cluster_name)}</span>` : ""}
+              </span>`;
         return `<article class="lib-tile ${state}" data-track-id="${t.id}" data-preview-id="${t.id}">
           ${art}${fav}${this.selection.button(t)}
           ${name}<div class="lib-song-artist">${by}<span class="mono">${time}</span></div>
+          <div class="lib-tile-meta">${tileMeta}</div>
         </article>`;
       }
       const qColor = QUAD_COLOR[t.quad] || "#7c7c86";
       const secText = t.sec.length ? t.sec.map(s => esc(s.w)).join(" · ") : "均衡";
       const detail = t.quad || t.spectrumUrl ? `data-mood-id="${t.id}" tabindex="0"` : "";
+      const isActiveCluster = this.filterMode === `cluster:${t.c}`;
       return `<div class="lib-row ${state}" data-track-id="${t.id}" data-preview-id="${t.id}" style="--q:${qColor}">
         ${this._pitchLine(t)}
         <div class="col-idx mono tnum" data-play-id="${t.id}" title="播放或暂停">
@@ -712,10 +772,10 @@ export class LibraryView {
           </div>
         </div>
         <div class="col-family">
-          ${this.sound.size ? `<div class="sf-evidence">${this.sound.summary(t)}</div>` : `<span class="lib-family-tag" title="${esc(t.cluster_name)}">
+          ${this.sound.size ? `<div class="sf-evidence">${this.sound.summary(t)}</div>` : `<button type="button" class="lib-family-tag ${isActiveCluster ? "is-active" : ""}" data-cluster-id="${t.c}" data-no-preview title="${isActiveCluster ? `取消筛选「${esc(t.cluster_name)}」` : `筛选声音家族「${esc(t.cluster_name)}」`}">
             <span class="lib-fam-dot" style="background:${esc(t.cluster_color)}"></span>
             <span class="lib-fam-name">${esc(t.cluster_name)}</span>
-          </span>`}
+          </button>`}
         </div>
         <div class="col-time mono tnum">${time}</div>
         <div class="col-actions" data-no-preview>
@@ -734,7 +794,7 @@ export class LibraryView {
       const desc = sorted && this.sort.endsWith("_desc");
       const next = numeric ? key + (desc ? "_asc" : "_desc") : sorted ? "default" : key;
       const hint = next === "default" ? "恢复默认排序" : `按${label}${numeric ? desc ? "升序" : "降序" : " A–Z 排序"}`;
-      return `<button type="button" data-lib-sort="${next}" aria-pressed="${sorted}" title="${hint}">${label}${sorted ? `<span>${desc ? "↓" : "↑"}</span>` : ""}</button>`;
+      return `<button type="button" data-lib-sort="${next}" aria-pressed="${sorted}" title="${hint}">${label}<span class="lib-sort-ind${sorted ? " is-sorted" : ""}" aria-hidden="true">${sorted ? (desc ? "↓" : "↑") : "⇅"}</span></button>`;
     };
     return `<div class="col-idx mono">#</div>
       <div class="col-song">${sorter("title", "歌曲")}<span>/</span>${sorter("artist", "艺人")}</div>
@@ -743,6 +803,56 @@ export class LibraryView {
       <div class="col-family">${this.sound.size ? "匹配依据" : "声音家族"}</div>
       <div class="col-time">${sorter("duration", "时长", true)}</div>
       <div class="col-actions"></div>`;
+  }
+
+  _setFiltersOpen(open) {
+    this.filtersOpen = Boolean(open);
+    const toggle = this.root.querySelector("#lib-filter-toggle");
+    const panel = this.root.querySelector("#lib-more-filters");
+    if (toggle) toggle.setAttribute("aria-expanded", String(this.filtersOpen));
+    if (panel) panel.hidden = !this.filtersOpen;
+  }
+
+  _renderActiveFiltersBar(activePl) {
+    const chips = [];
+    if (this.quadFilter) {
+      const qCol = QUAD_COLOR[this.quadFilter] || "var(--accent)";
+      chips.push(`<span class="lib-filter-chip"><i class="lib-chip-dot" style="background:${qCol}"></i><span>情绪：${esc(this.quadFilter)}</span><button type="button" data-clear-chip="quad" aria-label="移除情绪筛选">×</button></span>`);
+    }
+    if (this.brushRect) {
+      chips.push(`<span class="lib-filter-chip"><span>情绪框选区域</span><button type="button" data-clear-chip="brush" aria-label="移除框选区域">×</button></span>`);
+    }
+    for (const k of this.spiceFilter) {
+      const [dStr, sStr] = k.split(":");
+      const dim = MOOD_DIMS[Number(dStr)];
+      const label = Number(sStr) > 0 ? dim.r : dim.l;
+      const col = Number(sStr) > 0 ? dim.rc : dim.lc;
+      chips.push(`<span class="lib-filter-chip"><i class="lib-chip-dot" style="background:${col}"></i><span>气质：${esc(label)}</span><button type="button" data-clear-chip="spice:${esc(k)}" aria-label="移除气质筛选">×</button></span>`);
+    }
+    if (this.filterMode.startsWith("cluster:")) {
+      const cid = Number(this.filterMode.split(":")[1]);
+      const cluster = this.clusterMap.get(cid);
+      if (cluster) {
+        chips.push(`<span class="lib-filter-chip"><i class="lib-chip-dot" style="background:${esc(cluster.color)}"></i><span>家族：${esc(cluster.name)}</span><button type="button" data-clear-chip="cluster" aria-label="移除声音家族筛选">×</button></span>`);
+      }
+    }
+    if (this.langFilter) {
+      chips.push(`<span class="lib-filter-chip"><span>语言：${esc(this.langFilter)}</span><button type="button" data-clear-chip="lang" aria-label="移除语言筛选">×</button></span>`);
+    }
+    if (activePl) {
+      chips.push(`<span class="lib-filter-chip"><span>歌单：${esc(activePl.name)}</span><button type="button" data-clear-chip="playlist" aria-label="移除歌单筛选">×</button></span>`);
+    }
+    this.sound.entries.forEach((c, idx) => {
+      const prefix = c.type === "reference" ? "参考：" : c.negate ? "排除 " : "";
+      const range = c.type === "score" ? ` ${c.min}–${c.max}分` : c.type === "bpm" ? ` ${c.min}–${c.max} BPM` : "";
+      const conf = c.confidence ? ` · ≥${c.confidence}%` : "";
+      chips.push(`<span class="lib-filter-chip"><span>${esc(prefix + c.label + range + conf)}</span><button type="button" data-clear-chip="sound:${idx}" aria-label="移除${esc(c.label)}">×</button></span>`);
+    });
+    if (!chips.length) return "";
+    return `<div class="lib-active-bar" role="region" aria-label="当前生效筛选">
+      ${chips.join("")}
+      ${chips.length > 1 ? `<button type="button" class="lib-clear-all-btn" id="lib-clear-all-filters">清除全部</button>` : ""}
+    </div>`;
   }
 
   _mountTracks(restore) {
@@ -768,12 +878,26 @@ export class LibraryView {
     const jump = btn => {
       if (!btn?.dataset.jumpIndex) return;
       this.viewport.jump(Number(btn.dataset.jumpIndex));
+      this._showJumpTip(btn);
     };
     rail.addEventListener("click", ev => jump(ev.target.closest("button")));
+    rail.addEventListener("pointerover", ev => {
+      const btn = ev.target.closest(".lib-jump-btn");
+      if (btn) this._showJumpTip(btn);
+    });
+    rail.addEventListener("focusin", ev => {
+      const btn = ev.target.closest(".lib-jump-btn");
+      if (btn) this._showJumpTip(btn);
+    });
+    rail.addEventListener("pointerleave", () => { if (!dragging) this._hideJumpTip(); });
+    rail.addEventListener("focusout", ev => {
+      if (!rail.contains(ev.relatedTarget)) this._hideJumpTip();
+    });
     let dragging = false;
     rail.addEventListener("pointerdown", ev => {
       if (ev.button !== 0 || !ev.target.closest("button") || getComputedStyle(rail).flexDirection === "row") return;
       dragging = true;
+      rail.classList.add("is-dragging");
       rail.setPointerCapture(ev.pointerId);
       jump(ev.target.closest("button"));
     });
@@ -783,7 +907,11 @@ export class LibraryView {
       const y = Math.max(rect.top + 8, Math.min(rect.bottom - 8, ev.clientY));
       jump(document.elementFromPoint(rect.left + rect.width / 2, y)?.closest(".lib-jump-btn"));
     });
-    rail.addEventListener("lostpointercapture", () => { dragging = false; });
+    rail.addEventListener("lostpointercapture", () => {
+      dragging = false;
+      rail.classList.remove("is-dragging");
+      this._hideJumpTip();
+    });
     this.root.querySelectorAll("[data-lib-view]").forEach(btn => {
       btn.onclick = () => {
         if (btn.getAttribute("aria-pressed") === "true") return;
@@ -798,13 +926,9 @@ export class LibraryView {
         this.root.querySelector('[data-lib-view="' + mode + '"]').focus({ preventScroll: true });
       };
     });
-    const filters = this.root.querySelector("#lib-more-filters");
     const toggle = this.root.querySelector("#lib-filter-toggle");
-    toggle.onclick = () => {
-      this.filtersOpen = !this.filtersOpen;
-      toggle.setAttribute("aria-expanded", this.filtersOpen);
-      filters.hidden = !this.filtersOpen;
-    };
+    toggle.onclick = () => this._setFiltersOpen(!this.filtersOpen);
+    this.root.querySelector("#lib-filter-close")?.addEventListener("click", () => this._setFiltersOpen(false));
     this.root.querySelector("#lib-filter-clear")?.addEventListener("click", () => {
       this.sound.reset();
       if (this.sort === "match") this.sort = "default";
@@ -833,6 +957,7 @@ export class LibraryView {
 
   render(restore = null) {
     this._hidePopover();
+    this._hideJumpTip();
     const filtered = this._filtered = this._filteredRows();
     const pillParts = this._moodPillParts();
     const activePl = this._activePlaylist();
@@ -924,47 +1049,48 @@ export class LibraryView {
               ${this.coverMode ? `<input type="range" min="100" max="240" step="10" value="${this.coverSize}" id="lib-cover-size" aria-label="封面大小" title="封面大小">` : ""}
             </div>
           </div>
-          <div id="lib-more-filters" ${this.filtersOpen ? "" : "hidden"}>
+          ${this._renderActiveFiltersBar(activePl)}
+          <div id="lib-more-filters" class="lib-filter-popover" ${this.filtersOpen ? "" : "hidden"}>
+            <div class="lib-filter-pop-head">
+              <strong>高级筛选</strong>
+              <div class="lib-filter-pop-acts">
+                <button type="button" class="btn ghost sm" id="lib-filter-clear" ${filterCount ? "" : "disabled"}>清除筛选</button>
+                <button type="button" class="btn sm" id="lib-filter-close">收起</button>
+              </div>
+            </div>
             <div class="sf-controls" id="lib-sound"></div>
-            <select class="lib-select" id="lib-cluster-select" aria-label="按声音家族筛选">
-              <option value="">所有声音家族</option>
-              ${this.meta.clusters
-                .map(
-                  (c) => `<option value="cluster:${c.id}" ${this.filterMode === `cluster:${c.id}` ? "selected" : ""}>${esc(c.name)} (${c.count})</option>`
-                )
-                .join("")}
-            </select>
+            <div class="lib-filter-selects">
+              <select class="lib-select" id="lib-cluster-select" aria-label="按声音家族筛选">
+                <option value="">所有声音家族</option>
+                ${this.meta.clusters
+                  .map(
+                    (c) => `<option value="cluster:${c.id}" ${this.filterMode === `cluster:${c.id}` ? "selected" : ""}>${esc(c.name)} (${c.count})</option>`
+                  )
+                  .join("")}
+              </select>
 
-            ${
-              this.playlists.length > 0
-                ? `<select class="lib-select" id="lib-playlist-select" aria-label="按歌单筛选">
-                    <option value="">全部歌单</option>
-                    ${this.playlists
-                      .map(
-                        (p) => `<option value="${p.id}" ${String(this.playlistFilter) === String(p.id) ? "selected" : ""}>${esc(p.name)} (${p.matched_count})</option>`
-                      )
-                      .join("")}
-                  </select>`
-                : ""
-            }
+              ${
+                this.playlists.length > 0
+                  ? `<select class="lib-select" id="lib-playlist-select" aria-label="按歌单筛选">
+                      <option value="">全部歌单</option>
+                      ${this.playlists
+                        .map(
+                          (p) => `<option value="${p.id}" ${String(this.playlistFilter) === String(p.id) ? "selected" : ""}>${esc(p.name)} (${p.matched_count})</option>`
+                        )
+                        .join("")}
+                    </select>`
+                  : ""
+              }
 
-            <select class="lib-select" id="lib-lang-select" aria-label="按语言筛选">
-              <option value="">全部语言</option>
-              ${this.langs
-                .map((l) => `<option value="${esc(l)}" ${this.langFilter === l ? "selected" : ""}>${esc(l)}</option>`)
-                .join("")}
-            </select>
-            <button type="button" class="btn ghost sm" id="lib-filter-clear" ${filterCount ? "" : "disabled"}>清除筛选</button>
+              <select class="lib-select" id="lib-lang-select" aria-label="按语言筛选">
+                <option value="">全部语言</option>
+                ${this.langs
+                  .map((l) => `<option value="${esc(l)}" ${this.langFilter === l ? "selected" : ""}>${esc(l)}</option>`)
+                  .join("")}
+              </select>
+            </div>
           </div>
         </div>
-
-        ${
-          pillParts.length
-            ? `<div class="lib-active-bar">
-                <span class="lib-mood-pill"><span>情绪筛选：${esc(pillParts.join(" + "))}</span><button id="lib-clear-mood" type="button" title="清除情绪筛选">×</button></span>
-              </div>`
-            : ""
-        }
 
         ${
           this._hasMoodAxes && !this.heroCollapsed
@@ -1331,11 +1457,41 @@ export class LibraryView {
       });
     });
 
-    this.root.querySelector("#lib-clear-mood")?.addEventListener("click", () => {
+    this.root.querySelectorAll("[data-clear-chip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.clearChip;
+        if (key === "quad") this.quadFilter = null;
+        else if (key === "brush") this.brushRect = null;
+        else if (key.startsWith("spice:")) this.spiceFilter.delete(key.slice(6));
+        else if (key === "cluster") this.filterMode = "all";
+        else if (key === "lang") this.langFilter = "";
+        else if (key === "playlist") {
+          this.playlistFilter = "";
+          this.onPlaylistFilterChange?.("");
+        } else if (key.startsWith("sound:")) {
+          const idx = Number(key.slice(6));
+          if (Number.isInteger(idx) && idx >= 0 && idx < this.sound.entries.length) {
+            this.sound.entries.splice(idx, 1);
+            if (!this.sound.size && this.sort === "match") this.sort = "default";
+          }
+        }
+        this.render(0);
+      });
+    });
+
+    this.root.querySelector("#lib-clear-all-filters")?.addEventListener("click", () => {
       this.quadFilter = null;
       this.brushRect = null;
       this.spiceFilter.clear();
-      this.render();
+      this.sound.reset();
+      if (this.sort === "match") this.sort = "default";
+      if (this.filterMode.startsWith("cluster:")) this.filterMode = "all";
+      this.langFilter = "";
+      if (this.playlistFilter) {
+        this.playlistFilter = "";
+        this.onPlaylistFilterChange?.("");
+      }
+      this.render(0);
     });
 
     const searchInput = this.root.querySelector("#lib-search-input");
@@ -1531,6 +1687,15 @@ export class LibraryView {
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         this.onRoam?.(Number(el.dataset.roamId));
+      });
+    });
+
+    container.querySelectorAll("[data-cluster-id]").forEach((el) => {
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const target = `cluster:${el.dataset.clusterId}`;
+        this.filterMode = this.filterMode === target ? "all" : target;
+        this.render(0);
       });
     });
 

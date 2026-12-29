@@ -61,7 +61,7 @@ export class LibraryViewport {
     const gap = 18;
     this.columns = this.size ? Math.max(1, Math.floor((width + gap) / (this.size + gap))) : 1;
     const artSize = (width + gap) / this.columns - gap;
-    this.pitch = this.size ? Math.ceil(artSize) + 78 : this.listPitch;
+    this.pitch = this.size ? Math.ceil(artSize) + 98 : this.listPitch;
     this.body.style.setProperty("--cols", this.columns);
     this.body.style.setProperty("--row-pitch", this.pitch + "px");
     this.body.style.setProperty("--wall-gap", gap + "px");

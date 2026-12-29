@@ -27,8 +27,45 @@ export function localShelf(tracks, playlist) {
   const start = Math.floor(Math.random() * pool.length);
   return {
     empty: !pool.length, scope: { count: pool.length }, offline: true,
-    shelf: pool.slice(start).concat(pool.slice(0, start)).slice(0, 10),
+    shelf: pool.slice(start).concat(pool.slice(0, start)).slice(0, 12),
   };
+}
+
+function shortClusterName(name) {
+  const text = String(name || "").trim();
+  if (!text) return "";
+  const parts = text.split("·").map(s => s.trim()).filter(Boolean);
+  return parts[parts.length - 1] || text;
+}
+
+function comparisonCue(lead, track) {
+  if (!lead || !track) return "";
+  const bits = [];
+  if (Number.isFinite(track.energy) && Number.isFinite(lead.energy)) {
+    const de = track.energy - lead.energy;
+    if (de >= 0.55) bits.push("更有冲劲");
+    else if (de <= -0.55) bits.push("更舒缓");
+  }
+  if (!bits.length && Number.isFinite(track.valence) && Number.isFinite(lead.valence)) {
+    const dv = track.valence - lead.valence;
+    if (dv >= 0.55) bits.push("更明朗");
+    else if (dv <= -0.55) bits.push("更深沉");
+  }
+  if (Number.isFinite(track.bpm) && track.bpm > 0 && Number.isFinite(lead.bpm) && lead.bpm > 0 && Math.abs(track.bpm - lead.bpm) >= 14) {
+    bits.push(`${Math.round(track.bpm)} BPM`);
+  }
+  const fam = shortClusterName(track.cluster_name);
+  const leadFam = shortClusterName(lead.cluster_name);
+  if (fam && fam !== leadFam && bits.length < 2) {
+    bits.push(fam);
+  } else if (track.language_zh && track.language_zh !== lead.language_zh && bits.length < 2) {
+    bits.push(track.language_zh);
+  } else if (track.top_moods?.[0]?.name && bits.length < 2) {
+    bits.push(track.top_moods[0].name);
+  } else if (fam && !bits.length) {
+    bits.push(fam);
+  }
+  return bits.slice(0, 2).join(" · ");
 }
 
 export class DiscoveryView {
@@ -41,6 +78,7 @@ export class DiscoveryView {
     this.featureIdx = 0;
     this.insightIdx = 0;
     this.miniMapHits = [];
+    this.miniMapHitById = new Map();
     this.miniMapHover = null;
     this.miniMapCanvas = null;
     this.miniMapTooltip = null;
@@ -238,8 +276,9 @@ export class DiscoveryView {
                    <div class="disc-comps-label">换着对比听</div>
                    <div class="disc-feat-comps" style="--comp-cols:${Math.min(3, companions.length)}">
                      ${companions
-                       .map(
-                         (t, idx) => `
+                       .map((t, idx) => {
+                         const cue = comparisonCue(lead, t);
+                         return `
                        <article class="disc-comp-item">
                          <button
                            class="disc-sleeve disc-comp-sleeve ${trackStateClass(t.id)}"
@@ -253,12 +292,13 @@ export class DiscoveryView {
                            ${playBadgeHtml(t.id)}
                          </button>
                          <div class="disc-sleeve-cap">
+                           ${cue ? `<span class="disc-comp-cue" title="${esc(cue)}">${esc(cue)}</span>` : ""}
                            <button class="disc-track-title ${trackStateClass(t.id)}" type="button" data-inspect-id="${t.id}" data-track-title-id="${t.id}" title="${esc(t.title)}">${esc(t.title)}</button>
                            <button class="disc-track-artist" type="button" data-artist-name="${esc(t.artist)}" title="${esc(t.artist)}">${esc(t.artist)}</button>
                          </div>
                        </article>
-                     `
-                       )
+                     `;
+                       })
                        .join("")}
                    </div>
                  </div>`
@@ -393,7 +433,7 @@ export class DiscoveryView {
                        (pair, idx) => `
                      <div class="disc-ins-pair">
                        <div class="disc-ins-pair-row">
-                         <div class="disc-ins-mini">
+                         <div class="disc-ins-mini" data-ins-track-id="${pair.track_a.id}">
                            <button class="disc-mini-cover ${trackStateClass(pair.track_a.id)}" type="button" data-pair-play="${idx}:a" data-track-id="${pair.track_a.id}" data-preview-id="${pair.track_a.id}" aria-label="播放《${esc(pair.track_a.title)}》">
                              <img src="${esc(pair.track_a.cover_url)}" alt="" loading="lazy" />
                              ${playBadgeHtml(pair.track_a.id)}
@@ -404,7 +444,7 @@ export class DiscoveryView {
                            </div>
                          </div>
                          <span class="disc-pair-sep" aria-hidden="true">×</span>
-                         <div class="disc-ins-mini">
+                         <div class="disc-ins-mini" data-ins-track-id="${pair.track_b.id}">
                            <button class="disc-mini-cover ${trackStateClass(pair.track_b.id)}" type="button" data-pair-play="${idx}:b" data-track-id="${pair.track_b.id}" data-preview-id="${pair.track_b.id}" aria-label="播放《${esc(pair.track_b.title)}》">
                              <img src="${esc(pair.track_b.cover_url)}" alt="" loading="lazy" />
                              ${playBadgeHtml(pair.track_b.id)}
@@ -425,7 +465,8 @@ export class DiscoveryView {
                    ${tracks
                      .map(
                        (t, idx) => `
-                     <div class="disc-ins-row">
+                     <div class="disc-ins-row" data-ins-track-id="${t.id}">
+                       <span class="disc-ins-idx mono" aria-hidden="true">${idx + 1}</span>
                        <button class="disc-mini-cover ${trackStateClass(t.id)}" type="button" data-ins-play="${idx}" data-track-id="${t.id}" data-preview-id="${t.id}" aria-label="播放《${esc(t.title)}》">
                          <img src="${esc(t.cover_url)}" alt="" loading="lazy" />
                          ${playBadgeHtml(t.id)}
@@ -507,10 +548,22 @@ export class DiscoveryView {
     band.querySelector("#disc-ins-showcase")?.addEventListener("click", () => this.cb.onOpenShowcase?.());
     this._bindCommonTrackLinks(band);
 
+    band.querySelectorAll("[data-ins-track-id]").forEach((row) => {
+      const tid = Number(row.dataset.insTrackId);
+      row.addEventListener("mouseenter", () => {
+        const hit = this.miniMapHitById.get(tid);
+        if (hit) this._highlight?.(hit, { fromRow: true });
+      });
+      row.addEventListener("mouseleave", () => {
+        if (this.miniMapHover?.p?.id === tid) this._highlight?.(null);
+      });
+    });
+
     this.miniMapCanvas = band.querySelector("#disc-mini-map");
     this.miniMapTooltip = band.querySelector("#disc-mini-tip");
     this.miniMapHover = null;
     this.miniMapHits = [];
+    this.miniMapHitById = new Map();
     this.miniMapSize = null;
     this._bindMiniMapInteractions();
 
@@ -528,13 +581,20 @@ export class DiscoveryView {
     const tip = this.miniMapTooltip;
     // Stars and hit positions stay fixed while the pointer moves. Only the
     // highlighted point and its label need to move, even on a large library.
-    this._highlight = (hit) => {
+    this._highlight = (hit, { fromRow = false } = {}) => {
       if (hit === this.miniMapHover) return;
       this.miniMapHover = hit;
       canvas.style.cursor = hit ? "pointer" : "";
       dot.classList.toggle("hidden", !hit);
       tip.classList.toggle("hidden", !hit);
-      if (!hit) return;
+      const band = this.root.querySelector("#disc-insight-band");
+      if (band) {
+        const hitId = hit?.p?.id;
+        band.querySelectorAll("[data-ins-track-id]").forEach((el) => {
+          el.classList.toggle("is-map-hover", !fromRow && Boolean(hitId) && Number(el.dataset.insTrackId) === hitId);
+        });
+      }
+      if (!hit || !this.miniMapSize) return;
       dot.style.left = tip.style.left = `${hit.x}px`;
       dot.style.top = `${hit.y}px`;
       dot.style.backgroundColor = hit.color || this.miniMapSize.accent;
@@ -562,8 +622,7 @@ export class DiscoveryView {
     canvas.addEventListener("mouseleave", () => this._highlight(null));
     canvas.addEventListener("click", () => {
       if (!this.miniMapHover) return;
-      const track = this.cb.getTrack?.(this.miniMapHover.p.id);
-      if (track) player.play(track, { queue: [track] });
+      this.cb.onInspect?.(this.miniMapHover.p.id);
     });
   }
 
@@ -628,7 +687,7 @@ export class DiscoveryView {
     const hits = [];
 
     // Pass 1: Quiet background stars (full collection silhouette)
-    ctx.fillStyle = ct.dark ? "rgba(255, 255, 255, 0.11)" : "rgba(25, 26, 28, 0.09)";
+    ctx.fillStyle = ct.dark ? "rgba(255, 255, 255, 0.16)" : "rgba(25, 26, 28, 0.15)";
     for (const p of pts) {
       const [sx, sy] = toScreen(p);
       posById.set(p.id, [sx, sy]);
@@ -636,7 +695,7 @@ export class DiscoveryView {
       const inScope = !scopeIds || scopeIds.has(p.id);
       ctx.globalAlpha = inScope ? 1 : 0.35;
       ctx.beginPath();
-      ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 1.9, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -696,7 +755,11 @@ export class DiscoveryView {
       ctx.restore();
     }
 
-    // Pass 5: Featured pinned tracks (prominent crisp ringed markers)
+    // Pass 5: Featured pinned tracks (prominent crisp ringed markers with index badges)
+    const listedIndex = new Map();
+    if (Array.isArray(ins.tracks) && !(Array.isArray(ins.pairs) && ins.pairs.length)) {
+      ins.tracks.forEach((t, idx) => listedIndex.set(t.id, idx + 1));
+    }
     for (const p of pts) {
       if (!pinSet.has(p.id)) continue;
       const [sx, sy] = posById.get(p.id);
@@ -708,17 +771,30 @@ export class DiscoveryView {
       } else if (mode === "outliers") {
         col = adaptPigment("#d44c47");
       }
+      const badgeNum = listedIndex.get(p.id);
+      const radius = badgeNum ? 7.5 : 5.4;
       ctx.beginPath();
-      ctx.arc(sx, sy, 5.4, 0, Math.PI * 2);
+      ctx.arc(sx, sy, radius, 0, Math.PI * 2);
       ctx.fillStyle = col;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = ct.bg;
       ctx.stroke();
+      if (badgeNum) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = '700 9.5px "Encore Mono", ui-monospace, monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(badgeNum), sx, sy + 0.5);
+      }
       hits.unshift({ x: sx, y: sy, p, color: col });
     }
 
     this.miniMapHits = hits;
+    this.miniMapHitById = new Map();
+    for (const item of hits) {
+      if (!this.miniMapHitById.has(item.p.id)) this.miniMapHitById.set(item.p.id, item);
+    }
   }
 
   /* ==================== SHARED HELPERS ==================== */

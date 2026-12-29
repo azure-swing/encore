@@ -326,7 +326,7 @@ class App {
 
   async _fetchHomePayload({ seed = null } = {}) {
     const effectiveSeed = seed || this._homeSeed;
-    const query = new URLSearchParams({ shelf_count: "10" });
+    const query = new URLSearchParams({ shelf_count: "12" });
     if (effectiveSeed) query.set("seed", String(effectiveSeed));
     if (this.activePlaylist) query.set("playlist_id", String(this.activePlaylist.id));
     try {
@@ -414,7 +414,7 @@ class App {
   async _loadData() {
     this._homeSeed = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     this._queryCoversCache.clear();
-    const homeQuery = new URLSearchParams({ shelf_count: "10", seed: this._homeSeed });
+    const homeQuery = new URLSearchParams({ shelf_count: "12", seed: this._homeSeed });
     if (this.activePlaylist) homeQuery.set("playlist_id", this.activePlaylist.id);
     const [meta, galaxy, homeRes] = await Promise.all([
       api("/api/meta"),

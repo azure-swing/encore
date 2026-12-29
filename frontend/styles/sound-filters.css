@@ -36,7 +36,6 @@
 .find-body .q-row { grid-template-columns:44px minmax(0,1.15fr) minmax(0,1fr) 74px auto; }
 .find-body .q-reasons { display:grid; overflow:visible; }
 .sf-count { padding:16px 0 12px; border-bottom:1px solid var(--rule); }
-#lib-more-filters { max-height:38vh; overflow:auto; }
 @container results (max-width:690px) {
  .find-body .q-row { grid-template-columns:40px minmax(0,1fr) auto; }
  .find-body .q-reasons { grid-area:2/2/3/-1; }
@@ -53,21 +52,75 @@
  .lib-row:has(.sf-evidence) .col-family,.lib-table-head:has(+ .lib-table-body .sf-evidence) .col-family { display:none; }
 }
 
-.tag-browser { margin: 12px 0; border-block: 1px solid var(--rule); padding: 12px 0; }
+.find-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 12px 10px;
+  flex-wrap: wrap;
+}
+.find-keywords-wrap {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule-strong);
+  color: var(--ink-3);
+  transition: border-color .14s, box-shadow .14s;
+}
+.find-keywords-wrap:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  color: var(--ink);
+}
+.find-keywords-wrap svg { flex: none; }
+.find-keywords-wrap .find-keywords {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 14px;
+  color: var(--ink);
+}
+.find-keywords-wrap .find-keywords:focus { outline: none; }
+.find-search-acts { flex: none; display: flex; align-items: center; }
+.find-search-acts .sf-tools { padding-block: 0; gap: 8px; }
+.find-search-acts .sf-tools small:empty { display: none; }
+
+.tag-browser { margin: 8px 0 14px; border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; background: var(--surface); }
 .tag-nav { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-.tag-nav input { flex: 1 1 160px; min-width: 0; max-width: 300px; padding: 8px 12px; border-radius: 20px; border: 1px solid var(--rule); color: var(--ink); background: var(--control-bg); }
-.tag-nav small { margin-left: auto; color: var(--ink-2); font-size: 12px; }
+.tag-nav input { flex: 1 1 160px; min-width: 0; max-width: 280px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink); background: var(--bg); font-size: 13px; }
+.tag-nav-meta { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tag-nav small { color: var(--ink-3); font-size: 12px; }
+.tag-zero-toggle {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.tag-zero-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
 .tag-groups { max-height: clamp(210px, 35vh, 420px); overflow: auto; scrollbar-width: thin; }
 .tag-groups section { display: grid; grid-template-columns: 108px 1fr; gap: 10px; padding: 9px 0; }
 .tag-groups h3 { margin: 0; font-size: 13px; line-height: 30px; color: var(--ink-2); }
 .tag-groups section div { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.tag-groups button { border: 1px solid var(--rule); background: transparent; color: var(--ink); border-radius: 18px; padding: 6px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.tag-groups button { border: 1px solid var(--rule); background: var(--bg); color: var(--ink); border-radius: 18px; padding: 6px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.tag-groups button.is-zero { opacity: .45; }
 .tag-groups button span { font-size: 11px; margin-left: 4px; opacity: .72; font-variant-numeric: tabular-nums; }
 .tag-groups button:hover { background: var(--accent-soft); border-color: var(--accent); }
-.tag-groups button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+.tag-groups button[aria-pressed=true] { background: var(--ink); color: var(--bg); opacity: 1; }
 @container results (max-width: 560px) {
   .tag-groups section { grid-template-columns: 1fr; gap: 4px; }
-  .tag-nav small { width: 100%; }
+  .tag-nav-meta { margin-left: 0; width: 100%; }
 }
 .sf-advanced { color: var(--ink-2); font-size: 12px; }
 .sf-advanced summary { cursor: pointer; padding-block: 6px; }

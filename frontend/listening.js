@@ -5,10 +5,15 @@ export function routePoints(steps) {
   const hi = tempos.length ? Math.max(...tempos) : 0;
   const lo = tempos.length ? Math.min(...tempos) : 0;
   const span = Math.max(40, hi - lo);
+  const n = steps.length;
+  const pad = n >= 2 ? 0.72 : 0.5;
+  const total = n + (pad - 0.5) * 2;
   return steps.map((track, index) => {
     const bpm = Number.isFinite(track.bpm) && track.bpm > 0 ? track.bpm : null;
+    const u = total > 0 ? (index + pad) / total : 0.5;
     return {
-      x: 50 + index * 100,
+      u,
+      x: u * 1000,
       y: bpm == null ? 50 : 50 + 44 * ((hi + lo) / 2 - bpm) / span,
       bpm,
     };
@@ -16,7 +21,8 @@ export function routePoints(steps) {
 }
 
 export function connection(a, b) {
-  return `M${a.x} ${a.y} C${a.x + 46} ${a.y} ${b.x - 46} ${b.y} ${b.x} ${b.y}`;
+  const dx = (b.x - a.x) * 0.46;
+  return `M${a.x} ${a.y} C${a.x + dx} ${a.y} ${b.x - dx} ${b.y} ${b.x} ${b.y}`;
 }
 
 const HEAR = {

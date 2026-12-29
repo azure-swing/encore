@@ -400,7 +400,13 @@ export class QueryView {
 
   _renderFacetsMain() {
     return `<div class="find-body">
-      <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="在当前范围内搜索歌名、艺人或专辑" aria-label="筛选关键词">
+      <div class="find-search-row">
+        <div class="find-keywords-wrap">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="在当前范围内搜索歌名、艺人或专辑" aria-label="筛选关键词">
+        </div>
+        <div class="find-search-acts" id="query-sound-tools"></div>
+      </div>
       <div class="sf-controls" id="query-sound"></div>
       <div id="find-results"></div>
     </div>`;
@@ -533,7 +539,10 @@ export class QueryView {
         this.runEmbed();
       });
     } else {
-      this.sound.mount(this.root.querySelector("#query-sound"), { browse: true });
+      this.sound.mount(this.root.querySelector("#query-sound"), {
+        browse: true,
+        toolsHost: this.root.querySelector("#query-sound-tools"),
+      });
       const input = this.root.querySelector("#query-facet-input");
       input.oninput = () => {
         this.text = input.value;

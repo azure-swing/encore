@@ -38,10 +38,15 @@ const TAU = Math.PI * 2;
 
 function tempoCurve(points, u) {
   if (!points.length) return .5;
-  const position = Math.max(0, Math.min(points.length - 1, u * points.length - .5));
-  const i = Math.floor(position);
+  if (points.length === 1) return points[0].y / 100;
+  const firstU = Number.isFinite(points[0].u) ? points[0].u : 0.5 / points.length;
+  const lastU = Number.isFinite(points[points.length - 1].u) ? points[points.length - 1].u : (points.length - 0.5) / points.length;
+  if (u <= firstU) return points[0].y / 100;
+  if (u >= lastU) return points[points.length - 1].y / 100;
+  const position = ((u - firstU) / Math.max(1e-4, lastU - firstU)) * (points.length - 1);
+  const i = Math.min(points.length - 2, Math.max(0, Math.floor(position)));
   const t = position - i;
-  const a = points[i].y, b = (points[i + 1] || points[i]).y;
+  const a = points[i].y, b = points[i + 1].y;
   return (a + (b - a) * t * t * (3 - 2 * t)) / 100;
 }
 

@@ -125,12 +125,12 @@ export class BridgeView {
       <div class="route-scroll">
         <div class="route-plane" style="--points:${n}">
           <canvas class="bridge-field" aria-hidden="true"></canvas>
-          <svg class="bridge-spine" viewBox="0 0 ${n * 100} 100" preserveAspectRatio="none" aria-hidden="true">
+          <svg class="bridge-spine" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
             ${r.hops.map((_, i) => `<path data-edge="${i}" pathLength="1" d="${connection(points[i], points[i + 1])}"/>`).join("")}
             <path class="route-current" pathLength="1"/>
           </svg>
           ${r.steps.map((t, i) => `<button class="route-node" type="button" data-point="${i}" ${points[i].bpm ? "data-beat" : ""}
-            style="left:${points[i].x / n}%;top:${points[i].y}%;--lean:${i % 2 ? 5 : -5}deg;--delay:${Math.min(i, 9) * 42}ms;--beat:${points[i].bpm ? Math.round(60000 / points[i].bpm) : 0}ms"
+            style="left:${points[i].u * 100}%;top:${points[i].y}%;--lean:${i % 2 ? 5 : -5}deg;--delay:${Math.min(i, 9) * 42}ms;--beat:${points[i].bpm ? Math.round(60000 / points[i].bpm) : 0}ms"
             title="${esc(t.title)} · ${esc(t.artist)}" aria-label="第 ${i+1} 首 ${esc(t.title)}，查看过渡">
             <span class="route-cover"><img src="${esc(t.cover_url)}" alt=""><i></i></span>
             <span class="route-tempo mono">${points[i].bpm ? Math.round(points[i].bpm) : "—"}</span>
