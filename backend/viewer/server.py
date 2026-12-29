@@ -478,6 +478,22 @@ def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
     return {"items": _get_engine().suggest_facets(q, limit=limit)}
 
 
+@app.get("/api/facets/catalog")
+def api_facet_catalog(playlist_id: int | None = None):
+    eng = _get_engine()
+    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
+
+
+@app.get("/api/facets/values")
+def api_facet_values(kind: str, key: str):
+    eng = _get_engine()
+    try:
+        return {"revision": eng.revision, "rows": eng.facets.values(kind, key)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 class QueryRequest(BaseModel):
     conditions: list[dict[str, Any]] = Field(default_factory=list)
     text: str = ""
@@ -535,6 +551,7 @@ def api_query_counts(req: QueryCountsRequest):
 class EmbedQueryRequest(BaseModel):
     calibrate_image: bool = True
     local_only: bool = False
+    compact: bool = False
     text: str = Field(default="", max_length=4000)
     image_data_url: str | None = None
     limit: int = Field(default=30, ge=1, le=100)
@@ -587,10 +604,13 @@ async def api_query_embed(req: EmbedQueryRequest):
     def local_result(reason: str) -> dict:
         if not text:
             raise HTTPException(400, f"{reason}。图片需要在线匹配，请添加文字或改用标签筛选。")
-        items = eng.search_local(text, req.limit, allowed)
-        notes = store.get_all_notes()
-        for item in items:
-            _attach_note(item, notes)
+        items = eng.search_local(text, eng.n if req.compact else req.limit, allowed)
+        if req.compact:
+            items = [{"id": item["id"], "hit_reasons": item.get("hit_reasons", [])} for item in items]
+        else:
+            notes = store.get_all_notes()
+            for item in items:
+                _attach_note(item, notes)
         return {
             "mode": "local", "model": None, "centered": False, "prompt_tokens": 0,
             "notice": reason + ("，此次仅使用文字" if image_bytes else ""),
@@ -635,12 +655,21 @@ async def api_query_embed(req: EmbedQueryRequest):
         ranking_mode = "raw"
     centered = eng.has_modality_centroid(ranking_mode, qvec)
     try:
-        items = eng.search_by_embedding(qvec, limit=req.limit, allowed_ids=allowed, mode=ranking_mode)
+        if req.compact:
+            # Only ids and scores leave the engine. Refining a search never resends
+            # the image/text and still includes matches beyond the initial page.
+            scores, _ = eng.embedding_scores(qvec, allowed_ids=allowed, mode=ranking_mode)
+            items = [{"id": eng.tracks[i]["id"], "similarity": float(score)}
+                     for i, score in enumerate(scores) if score >= -1]
+            items.sort(key=lambda item: -item["similarity"])
+        else:
+            items = eng.search_by_embedding(qvec, limit=req.limit, allowed_ids=allowed, mode=ranking_mode)
     except ValueError:
         return local_result("返回的向量与曲库不兼容")
-    notes = store.get_all_notes()
-    for item in items:
-        _attach_note(item, notes)
+    if not req.compact:
+        notes = store.get_all_notes()
+        for item in items:
+            _attach_note(item, notes)
     return {
         "mode": mode,
         "model": DEFAULT_EMBED_MODEL,

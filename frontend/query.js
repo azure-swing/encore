@@ -1,26 +1,6 @@
+import { SoundFilters } from "./sound-filters.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
-
-const TEMPO_FILTERS = [
-  { type: "bpm", id: "bpm_slow", label: "≤95 BPM", max: 95 },
-  { type: "bpm", id: "bpm_fast", label: "≥140 BPM", min: 140 },
-];
-
-const FACET_PRESETS = [
-  { lbl: "又快又忧郁", conds: [{ type: "score", id: "axis_valence", label: "偏低沉", min: 0.0, max: 2.0 }, { type: "bpm", id: "bpm_fast", label: "快速 (≥140 BPM)", min: 140, max: 999 }] },
-  { lbl: "适合深夜兜风", conds: [{ type: "score", id: "scene_night_drive", label: "深夜兜风", min: 3.2, max: 5 }] },
-  { lbl: "有弦乐的励志歌", conds: [{ type: "tag", id: "mood_empowering", label: "励志昂扬", mode: "loose" }, { type: "tag", id: "inst_strings_swell", label: "管弦弦乐", mode: "loose" }] },
-  { lbl: "复古 80/90s 质感", conds: [{ type: "score", id: "vintage_texture", label: "复古年代感", min: 2.2, max: 5 }] },
-  { lbl: "我收藏的歌", conds: [{ type: "favorite", id: "favorite", label: "我的收藏" }] },
-];
-
-const EMBED_PRESETS = [
-  "安静的木吉他与人声，像周末早晨阳光洒在桌面",
-  "像电影结尾字幕缓缓升起时的宏大管弦配乐",
-  "低沉微醺的合成器与贝斯，适合深夜独处",
-  "鼓点干净利落、充满推进感的高能量现场",
-  "轻柔摇摆的爵士律动，适合夜晚咖啡馆放松",
-];
 
 function fileToResizedDataUrl(file, maxEdge = 1280) {
   return new Promise((resolve, reject) => {
@@ -53,28 +33,24 @@ function fileToResizedDataUrl(file, maxEdge = 1280) {
   });
 }
 
-function formatScoreRange(c) {
-  if (c.type !== "score") return "";
-  const min = Number(c.min ?? 0);
-  const max = Number(c.max ?? 5);
-  if (min <= 0.01 && max < 4.99) return ` ≤ ${max}`;
-  if (min > 0.01 && max >= 4.99) return ` ≥ ${min}`;
-  if (min > 0.01 && max < 4.99) return ` ${min}–${max}`;
-  return "";
-}
-
 export class QueryView {
-  constructor(rootEl, { onRoam, onInspect, selection, getCovers }) {
+  constructor(rootEl, { onRoam, onInspect, selection, getCovers, getTracks, getMeta }) {
     this.root = rootEl;
     this.onRoam = onRoam;
     this.getCovers = getCovers;
-    this.mode = "embed"; // "embed" | "facets"
-
-    // Facet query state
-    this.conditions = [];
+    this.mode = "facets";
+    this.getTracks = getTracks;
+    this.sort = "default";
     this.text = "";
-    this.sort = "match";
-    this.res = { total: 0, items: [], rescues: [], split_hint: null };
+    this.limit = 50;
+    this.sound = new SoundFilters({
+      getMeta, getPlaylist: () => this.activePlaylist, getTracks: () => this.scope(),
+      onChange: live => {
+        this.cursor = 0;
+        if (live) this.updateResults();
+        else { this.dismissed.clear(); this.sort = "default"; this.render(); }
+      },
+    });
 
     // Multimodal embedding query state
     this.embedText = "";
@@ -91,8 +67,6 @@ export class QueryView {
     this.onInspect = onInspect;
     this.queryRequest = 0;
     this.embedRequest = 0;
-    this.countsRequest = 0;
-    this.presetCounts = null; // number[] matching [...FACET_PRESETS, ...TEMPO_FILTERS]
     this.dismissed = new Set();
     this.cursor = 0;
     this.imageRequest = 0;
@@ -105,119 +79,60 @@ export class QueryView {
     this.activePlaylist = pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0 ? pl : null;
     const nextId = this.activePlaylist?.id || null;
     if (prevId !== nextId) {
-      this.queryRequest++;
-      this.embedRequest++;
-      this.countsRequest++;
-      this.presetCounts = null;
-      this.embedLoading = false;
-      this.embedRes = null;
-      this.dismissed.clear();
-      this.res = { total: 0, items: [], rescues: [], split_hint: null };
+      this.resetIndex();
     }
   }
 
-  async openWithCondition(cond = null, replace = false) {
-    this.mode = "facets";
-    if (replace) {
-      this.conditions = [];
-      this.text = "";
-    }
-    if (cond) {
-      const exists = this.conditions.some((c) => c.type === cond.type && c.id === cond.id);
-      if (!exists) this.conditions.push(cond);
-    }
+  resetIndex() {
+    this.queryRequest++;
+    this.embedRequest++;
+    this.embedLoading = false;
+    this.embedRes = null;
+    this.sound.reset();
     this.dismissed.clear();
-    await this.run();
+    this.cursor = 0;
+    if (this.root.classList.contains("active")) this.render();
   }
 
-  async openWithQuery(queryObj = null) {
+  scope() {
+    if (!this.activePlaylist) return this.getTracks();
+    const ids = new Set(this.activePlaylist.track_ids);
+    return this.getTracks().filter(t => ids.has(t.id));
+  }
+
+  openWithCondition(cond, replace) {
+    return this.openWithQuery({ conditions: cond ? [cond] : [] });
+  }
+
+  async openWithQuery(query) {
     this.mode = "facets";
-    const conds = Array.isArray(queryObj?.conditions) ? queryObj.conditions : [];
-    this.conditions = conds.map((c) => ({ ...c }));
-    this.text = String(queryObj?.text || "");
-    this.sort = "match";
-    this.dismissed.clear();
-    await this.run();
-  }
-
-  async ensureLoaded() {
-    if (this.mode === "facets" && !this.res.items.length) {
-      await this.run();
-    } else {
-      this.render();
-    }
-  }
-
-  async _loadPresetCounts() {
-    const request = ++this.countsRequest;
-    const groups = [
-      ...FACET_PRESETS.map((p) => p.conds),
-      ...TEMPO_FILTERS.map((f) => [f]),
-    ];
+    this.resetIndex();
+    this.text = query?.text || "";
+    this.sort = "default";
+    this.root.innerHTML = '<p class="container" role="status">正在读取本地条件…</p>';
     try {
-      const data = await api("/api/query/counts", {
-        method: "POST",
-        body: JSON.stringify({
-          groups,
-          playlist_id: this.activePlaylist?.id ?? null,
-        }),
-      });
-      if (request !== this.countsRequest) return;
-      if (Array.isArray(data?.counts) && data.counts.length === groups.length) {
-        this.presetCounts = data.counts;
-        if (this.mode === "facets") this._applyPresetCounts();
-      }
-    } catch {
-      // Keep presets usable without counts if the endpoint fails
-    }
+      if (await this.sound.replace(query?.conditions || [])) this.render();
+    } catch (err) { this.render(); toast(err.message); }
   }
 
-  _applyPresetCounts() {
-    const counts = this.presetCounts;
-    if (!counts) return;
-    this.root.querySelectorAll("[data-preset]").forEach((btn) => {
-      const i = Number(btn.dataset.preset);
-      const n = counts[i];
-      if (typeof n !== "number") return;
-      btn.hidden = n === 0;
-      const badge = btn.querySelector(".dim");
-      if (badge) badge.textContent = String(n);
-    });
-    this.root.querySelectorAll("[data-tempo]").forEach((btn) => {
-      const i = Number(btn.dataset.tempo);
-      const n = counts[FACET_PRESETS.length + i];
-      if (typeof n !== "number") return;
-      const active = btn.getAttribute("aria-pressed") === "true";
-      btn.hidden = n === 0 && !active;
-      const badge = btn.querySelector(".dim");
-      if (badge) badge.textContent = String(n);
-    });
-  }
+  ensureLoaded() { this.render(); }
 
-  async run() {
-    const request = ++this.queryRequest;
-    this._loadPresetCounts();
-    if (this.mode === "facets" && !this.root.querySelector("#query-facet-input")) {
-      this.root.innerHTML = '<div class="container muted" role="status">正在筛选歌曲…</div>';
-    }
-    try {
-      const result = await api("/api/query", {
-        method: "POST",
-        body: JSON.stringify({
-          conditions: this.conditions, text: this.text, sort: this.sort,
-          limit: 80, playlist_id: this.activePlaylist?.id ?? null,
-        }),
-      });
-      if (request !== this.queryRequest) return;
-      this.res = result;
+  updateResults() {
+    const box = this.root.querySelector("#find-results");
+    if (!box) return;
+    const list = this._visibleItems();
+    box.innerHTML = `<div class="sf-count" role="status">${list.length.toLocaleString()} 首
+      ${this.sound.size ? " · " + (this.sound.vector && this.sort === "default" ? "按余弦相似度排序" : this.sound.decisions.length ? "按最低置信度排序" : "按曲库顺序") : ""}
+      ${this.sound.vector && this.sound.decisions.length ? '<button class="inline-link" id="switch-rank">切换排序</button>' : ""}
+    </div>${this._renderResultRows(list.slice(0,this.limit),false)}
+    ${list.length > this.limit ? '<button class="btn sm" id="more-hits">显示更多</button>' : ""}`;
+    box.querySelector("#more-hits")?.addEventListener("click", () => { this.limit += 50; this.updateResults(); });
+    box.querySelector("#switch-rank")?.addEventListener("click", () => {
+      this.sort = this.sort === "default" ? "confidence" : "default";
       this.cursor = 0;
-      if (this.mode === "facets") this.render();
-    } catch {
-      if (request !== this.queryRequest || this.mode !== "facets") return;
-      this.res = { total: 0, items: [], rescues: [], split_hint: null };
-      this.render();
-      this.root.querySelector(".q-empty").textContent = "找歌暂时不可用，请稍后重新筛选。";
-    }
+      this.updateResults();
+    });
+    this._bindRows(box,list);
   }
 
   async runEmbed() {
@@ -279,8 +194,11 @@ export class QueryView {
   }
 
   _visibleItems() {
-    const src = this.mode === "embed" ? (this.embedRes?.items || []) : (this.res?.items || []);
-    return src.filter((t) => !this.dismissed.has(t.id));
+    if (this.mode === "embed") return (this.embedRes?.items || []).filter(t => !this.dismissed.has(t.id));
+    const words = this.text.trim().toLowerCase().split(/\s+/);
+    const tracks = this.scope().filter(t => !this.dismissed.has(t.id) && words.every(w =>
+      [t.title,t.artist,t.album,t.lang,t.mood].join(" ").toLowerCase().includes(w)));
+    return this.sound.filter(tracks,this.sort);
   }
 
   _onKey(e) {
@@ -318,6 +236,7 @@ export class QueryView {
   }
 
   _updateCursor(focus = false) {
+    if (this.mode === "facets" && this.cursor >= this.limit) { this.limit += 50; this.updateResults(); }
     this.root.querySelectorAll(".q-row").forEach((el, idx) => {
       el.classList.toggle("cursor", idx === this.cursor);
       if (idx === this.cursor) {
@@ -333,7 +252,6 @@ export class QueryView {
       return `<p class="q-empty">没有匹配的歌曲，试试减少条件或切换歌单。</p>`;
     }
     return list.map((t, idx) => {
-      const reasons = t.hit_reasons?.length ? t.hit_reasons : (t.top_moods || []).map(m => m.name);
       const bpm = t.bpm ? `${Math.round(t.bpm)} BPM` : "";
       const value = isEmbed
         ? `<div class="q-sim" title="听感契合度"><div class="q-sim-track"><span class="q-sim-fill" style="width:${Math.round((t.rel_score || 0) * 100)}%"></span></div>${Number(t.similarity || 0).toFixed(3)}</div>`
@@ -345,7 +263,7 @@ export class QueryView {
         <button type="button" class="q-name" data-inspect="${t.id}" title="查看《${esc(t.title)}》的档案">
           <strong>${esc(t.title)}</strong><span>${esc(t.artist)}${isEmbed && bpm ? " · " + bpm : ""}</span>
         </button>
-        <div class="q-reasons">${reasons.slice(0, 2).map(lbl => `<span class="chip">${esc(lbl)}</span>`).join("")}</div>
+        <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t) : esc(t.album)}</div>
         ${value}
         <div class="q-actions">
           ${this.selection.button(t)}
@@ -375,9 +293,6 @@ export class QueryView {
   }
 
   _renderEmbedMain(list, landing) {
-    const presets = this.localOnly
-      ? [...new Set(this.getCovers().map(t => t.artist).filter(a => a && a !== "未知艺人"))].slice(0, 4)
-      : EMBED_PRESETS;
     const modeLabel = { local: "本地关键词", text: "文字", image: "图片", multimodal: "文字 + 图片" };
     return `
       ${landing ? this._renderCovers() : ""}
@@ -430,12 +345,6 @@ export class QueryView {
         </div>
       </div>
 
-      <div class="q-presets">
-        ${presets.map(
-          p => `<button class="chip clickable" data-embed-preset>${esc(p)}</button>`
-        ).join("")}
-      </div>
-
       <p class="query-privacy">${this.localOnly
         ? "仅检索歌名、艺人、专辑和已有标签，图片不会参与匹配。"
         : "在线匹配会将本次描述和所选图片发送给 Gemini。缺少密钥或向量时，文字自动改用本地检索。"}</p>
@@ -465,71 +374,12 @@ export class QueryView {
     `;
   }
 
-  _renderFacetsMain(list) {
-    const r = this.res;
-    return `
-      <div class="query-input-box">
-        ${this.conditions
-          .map(
-            (c, idx) => `
-          <span class="active-cond-chip">
-            <span>${esc(c.label)}${esc(formatScoreRange(c))}</span>
-            <button data-drop-cond="${idx}" title="移除条件">×</button>
-          </span>
-        `
-          )
-          .join("")}
-        ${this.text ? `<span class="active-cond-chip">${esc(this.text)}<button data-drop-text title="移除关键词">×</button></span>` : ""}
-        <input class="query-input" id="query-facet-input" role="combobox" aria-controls="query-suggest-tray" aria-expanded="false" aria-autocomplete="list" placeholder="搜歌名、艺人或添加标签…" aria-label="搜索曲库或添加标签" autocomplete="off" />
-        <div class="suggest-tray hidden" id="query-suggest-tray" role="listbox" aria-label="匹配的搜索条件"></div>
-      </div>
-
-      <div class="q-presets">
-        ${FACET_PRESETS.map((p, i) => {
-          const n = this.presetCounts?.[i];
-          const hidden = n === 0 ? "hidden" : "";
-          const badge = typeof n === "number" ? ` <span class="dim tnum">${n}</span>` : ' <span class="dim tnum"></span>';
-          return `<button class="chip clickable" data-preset="${i}" ${hidden}>${esc(p.lbl)}${badge}</button>`;
-        }).join("")}
-        ${TEMPO_FILTERS.map((f, i) => {
-          const pressed = this.conditions.some(c => c.id === f.id);
-          const n = this.presetCounts?.[FACET_PRESETS.length + i];
-          const hidden = n === 0 && !pressed ? "hidden" : "";
-          const badge = typeof n === "number" ? ` <span class="dim tnum">${n}</span>` : ' <span class="dim tnum"></span>';
-          return `<button class="chip clickable" data-tempo="${i}" aria-pressed="${pressed}" ${hidden}>${f.label}${badge}</button>`;
-        }).join("")}
-        ${this.conditions.length || this.text ? `<button class="chip clickable" id="query-clear-all" style="color:var(--coral)">清空条件</button>` : ""}
-      </div>
-
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:12px;">
-        <div class="muted tnum" style="font-size:13px;">命中 <strong style="color:var(--text)">${r.total}</strong> 首</div>
-        <select id="query-sort" class="lib-select" aria-label="结果排序">
-          <option value="match" ${this.sort === "match" ? "selected" : ""}>按契合度</option>
-          <option value="energy" ${this.sort === "energy" ? "selected" : ""}>按能量从高到低</option>
-          <option value="valence" ${this.sort === "valence" ? "selected" : ""}>按明朗度从高到低</option>
-          <option value="bpm_desc" ${this.sort === "bpm_desc" ? "selected" : ""}>按速度从快到慢</option>
-          <option value="bpm_asc" ${this.sort === "bpm_asc" ? "selected" : ""}>按速度从慢到快</option>
-        </select>
-      </div>
-
-      ${
-        r.total === 0 && r.rescues.length > 0
-          ? `<div class="query-hint-bar">
-              <span>没有同时满足这些条件的歌。试试放宽：</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${r.rescues.map((x) => `<button class="btn sm ghost" data-rescue="${x.drop_index}">去掉「${esc(x.label)}」可得 ${x.would_match} 首</button>`).join("")}
-              </div>
-            </div>`
-          : r.split_hint
-          ? `<div class="query-hint-bar">
-              <span>按「<strong>${esc(r.split_hint.label)}</strong>」缩小范围</span>
-              <button class="btn sm ghost" id="query-apply-split">只看 ≥ ${r.split_hint.median}</button>
-            </div>`
-          : ""
-      }
-
-      <div class="query-results">${this._renderResultRows(list, false)}</div>
-    `;
+  _renderFacetsMain() {
+    return `<div class="find-body">
+      <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="在当前范围内搜索歌名、艺人或专辑" aria-label="筛选关键词">
+      <div class="sf-controls" id="query-sound"></div>
+      <div id="find-results"></div>
+    </div>`;
   }
 
   render() {
@@ -541,8 +391,8 @@ export class QueryView {
         <header class="query-toolbar">
           <h1 class="section-title"><i lang="en">Find</i> 找歌</h1>
           <div class="lib-seg" role="group" aria-label="找歌方式">
-            <button class="lib-seg-btn ${this.mode === "embed" ? "active" : ""}" aria-pressed="${this.mode === "embed"}" data-qmode="embed">语义找歌</button>
-            <button class="lib-seg-btn ${this.mode === "facets" ? "active" : ""}" aria-pressed="${this.mode === "facets"}" data-qmode="facets">标签筛选</button>
+            <button class="lib-seg-btn ${this.mode === "embed" ? "active" : ""}" aria-pressed="${this.mode === "embed"}" data-qmode="embed">文字与图片</button>
+            <button class="lib-seg-btn ${this.mode === "facets" ? "active" : ""}" aria-pressed="${this.mode === "facets"}" data-qmode="facets">曲目与条件</button>
           </div>
           ${this.selection.trigger("query-selection")}
         </header>
@@ -565,11 +415,7 @@ export class QueryView {
         this.cursor = 0;
         this.dismissed.clear();
         this.root.closest("main").scrollTop = 0;
-        if (next === "facets" && !this.res.items.length) {
-          await this.run();
-        } else {
-          this.render();
-        }
+        this.render();
       });
     });
 
@@ -662,144 +508,23 @@ export class QueryView {
         if (ta) this.embedText = ta.value;
         this.runEmbed();
       });
-      this.root.querySelectorAll("[data-embed-preset]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          this.embedText = btn.textContent;
-          this.runEmbed();
-        });
-      });
     } else {
+      this.sound.mount(this.root.querySelector("#query-sound"));
       const input = this.root.querySelector("#query-facet-input");
-      const tray = this.root.querySelector("#query-suggest-tray");
-      let timer = null;
-
-      let option = -1;
-      let generation = 0;
-      const closeSuggestions = () => {
-        clearTimeout(timer);
-        generation++;
-        option = -1;
-        tray.classList.add("hidden");
-        input.setAttribute("aria-expanded", "false");
-        input.removeAttribute("aria-activedescendant");
+      input.oninput = () => {
+        this.text = input.value;
+        this.cursor = 0;
+        this.limit = 50;
+        this.updateResults();
       };
-      const searchText = () => {
-        closeSuggestions();
-        this.text = input.value.trim();
-        this.dismissed.clear();
-        this.run();
-      };
-      const addCondition = item => {
-        if (item.type === "bpm") this.conditions = this.conditions.filter(c => c.type !== "bpm");
-        if (!this.conditions.some(c => c.type === item.type && c.id === item.id && c.value === item.value)) {
-          this.conditions.push(item);
-        }
-        input.value = "";
-        closeSuggestions();
-        this.dismissed.clear();
-        this.run();
-      };
-      const loadSuggest = async val => {
-        const request = ++generation;
-        const response = await api(`/api/facets/suggest?q=${encodeURIComponent(val)}&limit=16`).catch(() => null);
-        if (generation !== request || document.activeElement !== input || input.value !== val) return;
-        const items = response?.items || [];
-        tray.innerHTML = val.trim() ? `<button class="suggest-item" tabindex="-1" role="option">搜索「${esc(val.trim())}」</button>` : "";
-        tray.innerHTML += items.map((s, idx) => `
-          <button class="suggest-item" role="option" tabindex="-1" data-sug-idx="${idx}">
-            <span>${esc(s.label)}</span>
-            <span class="dim">${esc(s.category || "")}${s.count ? ` · ${s.count}` : ""}</span>
-          </button>`).join("");
-        if (!tray.childElementCount) return closeSuggestions();
-        tray.querySelectorAll("button").forEach((btn, idx) => {
-          btn.id = `query-option-${idx}`;
-          btn.onmousedown = e => e.preventDefault();
-          btn.onclick = () => "sugIdx" in btn.dataset ? addCondition(items[Number(btn.dataset.sugIdx)]) : searchText();
-        });
-        tray.classList.remove("hidden");
-        input.setAttribute("aria-expanded", "true");
-      };
-      input.addEventListener("keydown", e => {
-        if (e.isComposing) return;
-        const options = tray.classList.contains("hidden") ? [] : tray.children;
-        if (e.key === "Enter") {
-          e.preventDefault();
-          if (options[option]) options[option].click();
-          else if (input.value.trim()) searchText();
-        } else if (e.key === "Escape") {
-          e.stopPropagation();
-          closeSuggestions();
-        } else if (["ArrowDown", "ArrowUp"].includes(e.key) && options.length) {
-          e.preventDefault();
-          options[option]?.setAttribute("aria-selected", "false");
-          const delta = e.key === "ArrowDown" ? 1 : -1;
-          option = option < 0 && delta < 0 ? options.length - 1 : (option + delta + options.length) % options.length;
-          options[option].setAttribute("aria-selected", "true");
-          input.setAttribute("aria-activedescendant", options[option].id);
-          options[option].scrollIntoView({ block: "nearest" });
-        }
-      });
-      this.root.querySelector("[data-drop-text]")?.addEventListener("click", () => {
-        this.text = "";
-        this.run();
-      });
-      input.addEventListener("focus", () => loadSuggest(input.value));
-      input.addEventListener("input", () => {
-        closeSuggestions();
-        timer = setTimeout(() => loadSuggest(input.value), 120);
-      });
-      input.addEventListener("blur", closeSuggestions);
-      this.root.querySelectorAll("[data-tempo]").forEach(btn => {
-        btn.onclick = () => {
-          if (btn.getAttribute("aria-pressed") === "true") {
-            this.conditions = this.conditions.filter(c => c.type !== "bpm");
-            this.run();
-          } else addCondition(TEMPO_FILTERS[Number(btn.dataset.tempo)]);
-        };
-      });
-
-      this.root.querySelectorAll("[data-drop-cond]").forEach((b) => {
-        b.addEventListener("click", () => {
-          this.conditions.splice(Number(b.dataset.dropCond), 1);
-          this.run();
-        });
-      });
-
-      this.root.querySelectorAll("[data-preset]").forEach((b) => {
-        b.addEventListener("click", () => {
-          this.text = "";
-          this.dismissed.clear();
-          this.conditions = [...FACET_PRESETS[Number(b.dataset.preset)].conds];
-          this.run();
-        });
-      });
-
-      this.root.querySelector("#query-clear-all")?.addEventListener("click", () => {
-        this.conditions = [];
-        this.text = "";
-        this.dismissed.clear();
-        this.run();
-      });
-      this.root.querySelector("#query-sort")?.addEventListener("change", (e) => {
-        this.sort = e.target.value;
-        this.run();
-      });
-      this.root.querySelectorAll("[data-rescue]").forEach((b) => {
-        b.addEventListener("click", () => {
-          this.conditions.splice(Number(b.dataset.rescue), 1);
-          this.run();
-        });
-      });
-      this.root.querySelector("#query-apply-split")?.addEventListener("click", () => {
-        const h = this.res.split_hint;
-        if (h) {
-          this.conditions.push({ type: "score", id: h.id, label: h.label, min: h.median, max: 5.0 });
-          this.run();
-        }
-      });
+      this.updateResults();
+      return;
     }
+    this._bindRows(this.root, list);
+  }
 
-    this.root.querySelectorAll("[data-play-idx]").forEach((el) => {
+  _bindRows(box,list) {
+    box.querySelectorAll("[data-play-idx]").forEach((el) => {
       el.addEventListener("click", () => {
         const i = Number(el.dataset.playIdx);
         this.cursor = i;
@@ -807,7 +532,7 @@ export class QueryView {
         player.play(list[i], { queue: list });
       });
     });
-    this.root.querySelectorAll(".q-row").forEach((row) => {
+    box.querySelectorAll(".q-row").forEach((row) => {
       row.addEventListener("dblclick", (e) => {
         if (e.target.closest("button:not(.q-name)")) return;
         const i = Number(row.dataset.rowIdx);
@@ -816,7 +541,7 @@ export class QueryView {
         player.play(list[i], { queue: list });
       });
     });
-    this.root.querySelectorAll("[data-inspect]").forEach(btn => {
+    box.querySelectorAll("[data-inspect]").forEach(btn => {
       btn.onclick = event => {
         if (event.detail > 1) return;
         const row = btn.closest(".q-row");
@@ -829,7 +554,7 @@ export class QueryView {
     });
     const restore = this.root.querySelector("#q-restore");
     if (restore) restore.onclick = () => { this.dismissed.clear(); this.render(); };
-    this.root.querySelectorAll("[data-roam-id]").forEach((el) => {
+    box.querySelectorAll("[data-roam-id]").forEach((el) => {
       el.addEventListener("click", () => this.onRoam(Number(el.dataset.roamId)));
     });
   }

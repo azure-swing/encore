@@ -173,6 +173,8 @@ class App {
       onOpenSettings: () => this.switchView("settings"),
     });
     this.queryView = new QueryView(document.getElementById("view-query"), {
+      getMeta: () => this.meta,
+      getTracks: () => [...this.trackById.values()],
       getCovers: () => {
         if (this.activePlaylist) {
           const pid = String(this.activePlaylist.id);
@@ -207,6 +209,8 @@ class App {
         this.libraryView.meta = this.meta;
         this.libraryView.galaxy = this.galaxy;
         this.libraryView.clusterMap = new Map(this.meta.clusters.map((c) => [c.id, c]));
+        this.libraryView.sound.reset();
+        this.queryView.resetIndex();
         this.libraryView._prepareRows();
         this.portraitView.data = null;
         this.portraitView.quiz = null;

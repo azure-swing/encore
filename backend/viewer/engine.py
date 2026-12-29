@@ -24,6 +24,7 @@ import numpy as np
 from config import DEFAULT_TAXONOMY_PATH, MIN_DURATION_SEC
 from viewer import projections
 from viewer.cache import save_cache
+from viewer.facets import FacetIndex
 from viewer.similarity import Similarity
 from threading import Lock
 from catalog import catalogue_rows, load_vectors, raw_cursor, snapshot, tables_in
@@ -488,6 +489,9 @@ class MusicEngine:
         # 4-6. Load decisions via zero-copy binary packs.
         self.score_mat = np.zeros((self.n, len(self.score_qs)), dtype=np.float32)
         self.noul_mat = np.zeros((self.n, len(self.noul_qs)), dtype=np.float32)
+        # A question missing from an older layout is different from an answer of zero.
+        self.score_present = np.zeros(self.score_mat.shape, dtype=bool)
+        self.noul_present = np.zeros(self.noul_mat.shape, dtype=bool)
         self.choices: list[dict[str, str]] = [{} for _ in range(self.n)]
         choice_df: dict[str, dict[str, int]] = {}
 
@@ -527,12 +531,14 @@ class MusicEngine:
                 s_len, s_src, s_dst, s_ident, n_len, n_src, n_dst, n_ident = lmap
                 if isinstance(scores_blob, (bytes, memoryview)) and len(scores_blob) == s_len * 4:
                     s_arr = np.frombuffer(scores_blob, dtype="<f4")
+                    self.score_present[idx, s_dst] = True
                     if s_ident:
                         self.score_mat[idx] = s_arr
                     elif s_src.size:
                         self.score_mat[idx, s_dst] = s_arr[s_src]
                 if isinstance(nouls_blob, (bytes, memoryview)) and len(nouls_blob) == n_len * 4:
                     n_arr = np.frombuffer(nouls_blob, dtype="<f4")
+                    self.noul_present[idx, n_dst] = True
                     if n_ident:
                         self.noul_mat[idx] = n_arr
                     elif n_src.size:
@@ -584,6 +590,7 @@ class MusicEngine:
                 q["explain_penalty"] = 1.0
 
         self.choice_df = choice_df
+        self.facets = FacetIndex(self, conn)
 
         # Attach quick choice labels to track objects
         for idx, t in enumerate(self.tracks):
@@ -2724,21 +2731,20 @@ class MusicEngine:
             return mu is not None
         return bool(np.linalg.norm(query / max(np.linalg.norm(query), 1e-8) - mu) > 1e-8)
 
-    def search_by_embedding(
+    def embedding_scores(
         self,
         query_vec: np.ndarray,
-        limit: int = 30,
         allowed_ids: set[int] | None = None,
         mode: str = "text",
-    ) -> list[dict[str, Any]]:
-        """Rank tracks by cosine similarity (double-centered when modality centroids exist)."""
+    ) -> tuple[np.ndarray, int]:
+        """Cosines for the entire scope so local filters can run before any top-k cut."""
         if self.n == 0 or self.embed_dim == 0 or self.emb_count == 0:
             raise ValueError("当前曲库尚未生成音频向量，请先在「曲库管理」点击「补全音频向量」")
         q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
         if q.shape[0] != self.embed_dim:
             raise ValueError(f"Query vector dim {q.shape[0]} != library dim {self.embed_dim}")
         norm = float(np.linalg.norm(q))
-        if norm <= 1e-8:
+        if not math.isfinite(norm) or norm <= 1e-8:
             raise ValueError("Query vector norm is zero")
         q = q / norm
 
@@ -2753,6 +2759,7 @@ class MusicEngine:
         else:
             sims = (self.emb_mat @ q).copy()
 
+        np.clip(sims, -1, 1, out=sims)
         if not np.all(self.has_emb_mask):
             sims[~self.has_emb_mask] = -999.0
 
@@ -2764,6 +2771,17 @@ class MusicEngine:
                 sims[j] = -999.0
             else:
                 pool_n += 1
+        return sims, pool_n
+
+    def search_by_embedding(
+        self,
+        query_vec: np.ndarray,
+        limit: int = 30,
+        allowed_ids: set[int] | None = None,
+        mode: str = "text",
+    ) -> list[dict[str, Any]]:
+        """Rank tracks by cosine similarity (double-centered when modality centroids exist)."""
+        sims, pool_n = self.embedding_scores(query_vec, allowed_ids, mode)
         if pool_n == 0:
             return []
         k = max(1, min(int(limit), pool_n))

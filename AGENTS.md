@@ -6,6 +6,8 @@
 
 用户文档从 [快速开始](README.md) 进入。日常操作、备份恢复见 [使用手册](docs/README.md)，参数和限流见 [命令行参考](docs/cli.md)。
 
+曲库波浪背景、找歌与筛选的实现入口和验收记录见 [开发交接说明](docs/handoff-library-search.md)。
+
 ## 1. 核心约束
 
 1. **主库只读隔离**：查看器（`backend/viewer/engine.py`、`backend/viewer/control.py`）必须以 `?mode=ro` 只读打开 `database/music_tags.db`；用户收藏、备注、反馈、漫游记录与导入歌单写入独立的 `database/viewer_user.db`。
@@ -150,7 +152,7 @@ def extract_cover(path: Path) -> bytes | None:
 - **无需改代码**：在已有 `category` 下增删普通 `score` / `noul` 题时，`viewer/engine.py` 动态读取并自动从 `"English / 中文"` 拆出中文名。
 - **需同步修改的硬编码位置**：
   - `backend/viewer/engine.py` 顶部：`HIDDEN_CHOICE_IDS` / `HIDDEN_NOUL_IDS`（隐藏字段控制）；`GENRE_CATEGORIES` / `TIMBRE_CATEGORIES` / `GENERIC_CATEGORIES` / `CATEGORY_LABELS_ZH`（新增 `category` 时登记，否则不参与流派/编曲透镜并回退英文名）；`CHOICE_LABELS_ZH` / `CHOICE_VALUE_ZH`（新增 `choice` 选项时补中文，否则直接显示英文 id）；高频平淡标签降权已改为按当前数据库 DF/IDF 动态计算。
-  - `frontend/query.js`：结构化筛选快捷预设引用了具体 `question_id`（回归时校验预设与分类体系一致）。
+  - `backend/viewer/facets.py` 和 `frontend/sound-filters.js`：曲库和找歌共用按当前数据生成的条件目录。修改题型后检查答案、置信度与缺失值的处理，并复测从声音特写进入找歌时的阈值。
   - `backend/main.py`：`--upgrade` 按 `tag_version` 筛选待重标曲目，大版本升级需确认比较逻辑。
 
 ### 5.3 推荐算法、星图与外部歌单扩展

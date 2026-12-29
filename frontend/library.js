@@ -1,3 +1,4 @@
+import { SoundFilters } from "./sound-filters.js";
 import { drawPitchLine } from "./pitch-line.js";
 import { extractSoftGalleryTint } from "./cover-tint.js";
 import { durationGroup, librarySleeves, listeningTime } from "./library-display.js";
@@ -125,6 +126,19 @@ export class LibraryView {
     this.coverMode = false;
     this.compact = false;
     this.filtersOpen = false;
+    this.sound = new SoundFilters({
+      getMeta: () => this.meta, getPlaylist: () => this._activePlaylist(),
+      getTracks: () => {
+        const pl = this._activePlaylist();
+        if (!pl) return [...this.rows];
+        const ids = new Set(pl.track_ids);
+        return this.rows.filter(t => ids.has(t.id));
+      },
+      onChange: live => {
+        if (live) this._refreshTableOnly();
+        else { this.sort = "default"; this.render(0); }
+      },
+    });
     this.coverSize = 160;
     this.loadId = 0;
     try {
@@ -388,6 +402,7 @@ export class LibraryView {
       });
     }
 
+    list = this.sound.filter(list, this.sort);
     if (this.sort === "title") {
       list = [...list].sort((a, b) => compareIndexedText(a.title, b.title));
     } else if (this.sort === "artist") {
@@ -612,11 +627,14 @@ export class LibraryView {
     this._initShelf();
   }
 
-  _pitchLine(track, small = false) {
+  _pitchLine(track, detail = false) {
     if (!track.spectrumUrl) return "";
     return `<svg class="lib-pitch" data-pitch="${track.spectrumUrl}" viewBox="0 0 100 30" preserveAspectRatio="none"
-      ${small ? `data-duration="${Number(track.duration_sec) || 0}" tabindex="0" role="img" aria-label="相对音高走势，悬停放大"` : 'aria-hidden="true"'}>
-      <path vector-effect="non-scaling-stroke" />
+      aria-hidden="true">
+      ${detail ? '<path data-layer="detail" vector-effect="non-scaling-stroke" />' : `
+        <path data-layer="swell" />
+        <path data-layer="wave" transform="translate(0 3) scale(1 .9)" />
+        <path data-layer="ripple" transform="translate(0 10.5) scale(1 .65)" />`}
     </svg>`;
   }
 
@@ -667,7 +685,9 @@ export class LibraryView {
       }
       const qColor = QUAD_COLOR[t.quad] || "#7c7c86";
       const secText = t.sec.length ? t.sec.map(s => esc(s.w)).join(" · ") : "均衡";
-      return `<div class="lib-row ${state}" data-track-id="${t.id}" data-preview-id="${t.id}">
+      const detail = t.quad || t.spectrumUrl ? `data-mood-id="${t.id}" tabindex="0"` : "";
+      return `<div class="lib-row ${state}" data-track-id="${t.id}" data-preview-id="${t.id}" style="--q:${qColor}">
+        ${this._pitchLine(t)}
         <div class="col-idx mono tnum" data-play-id="${t.id}" title="播放或暂停">
           <span class="lib-idx-num">${String(offset + idx + 1).padStart(2, "0")}</span>
           <span class="lib-idx-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
@@ -684,18 +704,18 @@ export class LibraryView {
           ${t.album ? `<button class="inline-link lib-album-link" title="${album}" data-album-name="${album}" data-album-artist="${artist}">${album}</button>` : "—"}
         </div>
         <div class="col-mood">
-          <div class="lib-mood-cell" ${t.has_tags === false ? "" : `data-mood-id="${t.id}"`} data-no-preview style="--q:${qColor}">
-            ${this._pitchLine(t, true)}
+          <div class="lib-mood-cell" ${detail} data-no-preview
+            ${t.spectrumUrl ? `data-duration="${Number(t.duration_sec) || 0}" aria-description="相对音高走势，左右移动指针查看时间"` : ""}>
             ${t.has_tags === false
               ? `<span class="lib-ms lib-unrated">${t.has_embedding ? "已有向量" : "未打标"}</span>`
               : `<span class="lib-mq">${t.quad}</span><span class="lib-ms">${secText}</span>`}
           </div>
         </div>
         <div class="col-family">
-          <span class="lib-family-tag" title="${esc(t.cluster_name)}">
+          ${this.sound.size ? `<div class="sf-evidence">${this.sound.summary(t)}</div>` : `<span class="lib-family-tag" title="${esc(t.cluster_name)}">
             <span class="lib-fam-dot" style="background:${esc(t.cluster_color)}"></span>
             <span class="lib-fam-name">${esc(t.cluster_name)}</span>
-          </span>
+          </span>`}
         </div>
         <div class="col-time mono tnum">${time}</div>
         <div class="col-actions" data-no-preview>
@@ -719,14 +739,13 @@ export class LibraryView {
     return `<div class="col-idx mono">#</div>
       <div class="col-song">${sorter("title", "歌曲")}<span>/</span>${sorter("artist", "艺人")}</div>
       <div class="col-album">${sorter("album", "专辑")}</div>
-      <div class="col-mood"><span>音高走势</span>情绪</div>
-      <div class="col-family">声音家族</div>
+      <div class="col-mood">情绪</div>
+      <div class="col-family">${this.sound.size ? "匹配依据" : "声音家族"}</div>
       <div class="col-time">${sorter("duration", "时长", true)}</div>
       <div class="col-actions"></div>`;
   }
 
   _mountTracks(restore) {
-    this.root.querySelector(".lib-table-wrap").classList.toggle("no-spectra", !this._filtered.some(track => track.spectrumUrl));
     this.viewport.mount(this._filtered.length, this.coverMode ? this.coverSize : 0, restore, this.compact);
   }
 
@@ -787,6 +806,8 @@ export class LibraryView {
       filters.hidden = !this.filtersOpen;
     };
     this.root.querySelector("#lib-filter-clear")?.addEventListener("click", () => {
+      this.sound.reset();
+      if (this.sort === "confidence") this.sort = "default";
       if (this.filterMode.startsWith("cluster:")) this.filterMode = "all";
       this.langFilter = "";
       if (this.playlistFilter) {
@@ -815,7 +836,7 @@ export class LibraryView {
     const filtered = this._filtered = this._filteredRows();
     const pillParts = this._moodPillParts();
     const activePl = this._activePlaylist();
-    const filterCount = [this.filterMode.startsWith("cluster:"), activePl, this.langFilter].filter(Boolean).length;
+    const filterCount = this.sound.size + [this.filterMode.startsWith("cluster:"), activePl, this.langFilter].filter(Boolean).length;
     const jumpHtml = this._renderJumpButtons(filtered);
 
     this.root.innerHTML = `
@@ -878,7 +899,8 @@ export class LibraryView {
               筛选${filterCount ? `<span class="lib-compass-badge tnum">${filterCount}</span>` : ""}
             </button>
             <select class="lib-select lib-sort" id="lib-sort-select" aria-label="排序方式">
-              <option value="default" ${this.sort === "default" ? "selected" : ""}>默认排序</option>
+              <option value="default" ${this.sort === "default" ? "selected" : ""}>${this.sound.vector ? "相似度由高到低" : this.sound.decisions.length ? "置信度由高到低" : "默认排序"}</option>
+              ${this.sound.vector && this.sound.decisions.length ? `<option value="confidence" ${this.sort === "confidence" ? "selected" : ""}>置信度由高到低</option>` : ""}
               <option value="title" ${this.sort === "title" ? "selected" : ""}>歌名 A–Z</option>
               <option value="artist" ${this.sort === "artist" ? "selected" : ""}>艺人 A–Z</option>
               <option value="album" ${this.sort === "album" ? "selected" : ""}>专辑 A–Z</option>
@@ -903,6 +925,7 @@ export class LibraryView {
             </div>
           </div>
           <div id="lib-more-filters" ${this.filtersOpen ? "" : "hidden"}>
+            <div class="sf-controls" id="lib-sound"></div>
             <select class="lib-select" id="lib-cluster-select" aria-label="按声音家族筛选">
               <option value="">所有声音家族</option>
               ${this.meta.clusters
@@ -1000,6 +1023,7 @@ export class LibraryView {
     this._compassResize.disconnect();
     this._canvasBox = this.root.querySelector("#lib-compass");
     this._canvas = this.root.querySelector("#lib-compass-cv");
+    this.sound.mount(this.root.querySelector("#lib-sound"));
     this._bindEvents(filtered);
     this._mountTracks(restore);
     if (this._canvas && this._canvasBox) {
@@ -1201,7 +1225,7 @@ export class LibraryView {
     const qColor = QUAD_COLOR[r.quad] || "#7c7c86";
     pop.style.setProperty("--q", qColor);
 
-    const barsHtml = MOOD_ORDER
+    const barsHtml = !r.quad ? "" : MOOD_ORDER
       .map((d) => {
         const dim = MOOD_DIMS[d];
         const val = Math.max(0, Math.min(5, r.v6[d]));
@@ -1236,18 +1260,18 @@ export class LibraryView {
       : "";
 
     pop.innerHTML = `
-      <div class="lmp-head"><span class="lib-mood-dot" style="--q:${qColor}"></span><strong>${r.quad}</strong><span>${QUAD_DESC[r.quad]}</span></div>
+      ${r.quad ? `<div class="lmp-head"><span class="lib-mood-dot"></span><strong>${r.quad}</strong><span>${QUAD_DESC[r.quad]}</span></div>` : ""}
       <div class="lmp-sub">${esc(r.title)} · ${esc(r.artist)}</div>
       ${r.spectrumUrl ? `<div class="lmp-spectrum">
         <div class="lmp-field">
-          ${this._pitchLine(r)}
+          ${this._pitchLine(r, true)}
           <span class="lmp-position"></span>
         </div>
         <div class="lmp-time mono"><span>0:00</span><span>相对音高走势</span><span>${r.duration_sec > 0 ? fmtTime(r.duration_sec) : ""}</span></div>
       </div>` : ""}
       ${barsHtml}
       ${tagsHtml}
-      <div class="lmp-foot">中线为参考锚点（明暗等 2.5 · 能量 2.75）</div>
+      ${r.quad ? '<div class="lmp-foot">中线为参考锚点（明暗等 2.5 · 能量 2.75）</div>' : ""}
     `;
 
     const line = pop.querySelector("[data-pitch]");
@@ -1464,21 +1488,18 @@ export class LibraryView {
     container.querySelectorAll("[data-mood-id]").forEach((el) => {
       el.addEventListener("mouseenter", () => this._showPopover(el));
       el.addEventListener("mouseleave", () => this._hidePopover());
-      const spec = el.querySelector(".lib-pitch");
-      if (!spec) return;
-      spec.addEventListener("focus", () => this._showPopover(el));
-      spec.addEventListener("blur", () => this._hidePopover());
-      spec.addEventListener("pointermove", event => {
+      el.addEventListener("focus", () => this._showPopover(el));
+      el.addEventListener("blur", () => this._hidePopover());
+      if (!Number(el.dataset.duration)) return;
+      el.addEventListener("pointermove", event => {
+        if (this._activeHoverId !== Number(el.dataset.moodId)) return;
         const position = this._popEl.querySelector(".lmp-position");
-        if (!position || !Number(spec.dataset.duration)) return;
-        const rect = spec.getBoundingClientRect();
+        if (!position) return;
+        const rect = el.getBoundingClientRect();
         const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
         position.style.setProperty("--cursor", fraction * 100 + "%");
         position.style.setProperty("--stamp-offset", fraction < .08 ? "0%" : fraction > .92 ? "-100%" : "-50%");
-        position.dataset.time = fmtTime(fraction * Number(spec.dataset.duration));
-      });
-      spec.addEventListener("pointerleave", () => {
-        this._popEl.querySelector(".lmp-position")?.removeAttribute("data-time");
+        position.dataset.time = fmtTime(fraction * Number(el.dataset.duration));
       });
     });
 

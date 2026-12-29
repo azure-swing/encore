@@ -25,7 +25,7 @@ function pitchTrend(pixels, width, height) {
 
 // Pool neighbouring time slices before drawing. A horizontal tangent at every
 // turn keeps the line smooth without introducing peaks between measured values.
-function pitchPath(trace, count) {
+function pitchPath(trace, count, fill = false) {
   if (!trace.length) return "";
   const step = trace.length / count;
   const values = Array.from({ length: count }, (_, i) => {
@@ -44,15 +44,22 @@ function pitchPath(trace, count) {
   const mid = sorted[Math.floor(sorted.length / 2)];
   const range = Math.max(.1, sorted[Math.floor(sorted.length * .95)] - sorted[Math.floor(sorted.length * .05)]);
   const dx = 100 / (count - 1);
-  let path = "", prev = null;
+  let path = "", prev = null, start = "";
+  // Close each audible phrase separately, leaving gaps where there is no signal.
+  const close = end => {
+    if (fill && prev != null) path += `L${(end * dx).toFixed(2)} 30H${start}Z`;
+    prev = null;
+  };
   for (let i = 0; i < count; i++) {
-    if (values[i] == null) { prev = null; continue; }
+    if (values[i] == null) { close(i - 1); continue; }
     const y = (15 - 13 * Math.tanh((values[i] - mid) * 2 / range)).toFixed(2);
     const x = (i * dx).toFixed(2);
     const cx = ((i - .5) * dx).toFixed(2);
+    if (prev == null) start = x;
     path += prev == null ? `M${x} ${y}` : `C${cx} ${prev} ${cx} ${y} ${x} ${y}`;
     prev = y;
   }
+  close(count - 1);
   return path;
 }
 
@@ -66,7 +73,12 @@ async function loadLine(url) {
   const ctx = canvas.getContext("2d");
   ctx.drawImage(image, 0, 0);
   const trace = pitchTrend(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
-  return { small: pitchPath(trace, 37), large: pitchPath(trace, 97) };
+  return {
+    swell: pitchPath(trace, 19, true),
+    wave: pitchPath(trace, 43, true),
+    ripple: pitchPath(trace, 79, true),
+    detail: pitchPath(trace, 97),
+  };
 }
 
 export function drawPitchLine(svg, cache) {
@@ -77,6 +89,6 @@ export function drawPitchLine(svg, cache) {
   }));
   cache.get(url).then(line => {
     if (!svg.isConnected || !line) return;
-    svg.firstElementChild.setAttribute("d", svg.closest(".lmp-field") ? line.large : line.small);
+    for (const path of svg.children) path.setAttribute("d", line[path.dataset.layer]);
   });
 }
