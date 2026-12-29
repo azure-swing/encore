@@ -33,7 +33,7 @@ export async function showImport(root, { onOpenManage, onOpenSettings, getMeta }
         <div class="first-record"></div>
         <div class="first-sleeve">
           <b>Encore</b><i>01</i><div></div>
-          <small>SONORA ATLAS &nbsp; / &nbsp; STEREO</small>
+          <small>LOCAL LIBRARY &nbsp; / &nbsp; STEREO</small>
         </div>
       </div>
     </section>`;

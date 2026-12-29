@@ -86,7 +86,7 @@ def _load_plugin_module(plugin_path: Path) -> ModuleType:
     cached = _loaded_modules.get(resolved)
     if cached is not None:
         return cached
-    mod_name = f"_sonora_decryptor_{resolved.stem}"
+    mod_name = f"_encore_decryptor_{resolved.stem}"
     spec = importlib.util.spec_from_file_location(mod_name, resolved)
     if spec is None or spec.loader is None:
         raise ImportError(f"Cannot load decryptor spec from {resolved}")

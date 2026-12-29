@@ -1,6 +1,6 @@
 {
   "schema_version": "1.6.0",
-  "description": "Sonora MIR Taxonomy v1.6.0 — 将情绪体系重构为 5 条原生双向连续轴（score 0-5, 2.5=中性）与 12 个稀疏复合氛围二元判断（noul，按 prob_true 排序），彻底消除旧版 22 维单向打分灌水与量尺混用。",
+  "description": "Encore MIR Taxonomy v1.6.0 — 将情绪体系重构为 5 条原生双向连续轴（score 0-5, 2.5=中性）与 12 个稀疏复合氛围二元判断（noul，按 prob_true 排序），彻底消除旧版 22 维单向打分灌水与量尺混用。",
   "decisions_api_mapping_notes": {
     "choice": "直接将 options 映射为 criteria: Record<option.id, option.desc>，instruction 包含组 name 与 desc。",
     "score": "直接将 criteria 数组（从低到高 0-5 六档）传入 score.criteria，instruction 包含 name 与 desc。",

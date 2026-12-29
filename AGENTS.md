@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件面向在本仓库进行二次开发的 AI 编程助手与开发者，说明 **Encore · Sonora Atlas** 的代码架构、修改约束及高频扩展入口。
+本文件面向在本仓库进行二次开发的 AI 编程助手与开发者，说明 **Encore** 的代码架构、修改约束及高频扩展入口。
 
 ---
 
@@ -12,7 +12,7 @@
 2. **写库互斥锁**：所有写入 `music_tags.db` 的任务（扫描、打标、向量化、副歌补扫）必须持有 `backend/db.py` 的 `acquire_db_lock(db_path)` 跨进程文件锁。
 3. **提交安全**：请不要在会 git 上传的目录中写入任何私有密钥。
 4. **前端零构建与跨平台**：`frontend/` 为原生 ES Modules，无需打包（`server.py` 已对 `/` 和 `/static/*` 禁缓存）；核心 Python 后端支持 Windows / macOS / Linux（非 Windows 下通过环境变量 `GEMINI_API_KEY` 提供密钥，直接运行 `python backend/...` 替代 `.bat`）。
-5. **改后验证**　在隔离工作副本验证。不要将旧版程序、数据库、密钥或缓存复制到验证副本。用临时 `SONORA_CONFIG_DIR`、示例音频、模拟远端响应和独立的 `--db` 验证首次启动、脱机、异常和混合覆盖。真实曲库和已配置的在线额度不得用于常规回归。
+5. **改后验证**　在隔离工作副本验证。不要将旧版程序、数据库、密钥或缓存复制到验证副本。用临时 `ENCORE_CONFIG_DIR`、示例音频、模拟远端响应和独立的 `--db` 验证首次启动、脱机、异常和混合覆盖。真实曲库和已配置的在线额度不得用于常规回归。
 
 ---
 
@@ -24,7 +24,7 @@
 | --- | --- |
 | `start.py` / `start_viewer.bat` | 跨平台自检、可选的项目内虚拟环境、Windows 便携运行环境和浏览器启动 |
 | `run_tagging.bat` / `run_embeddings.bat` | 调用命令行批处理。与网页分别读取参数，打标脚本会提交待处理音频 |
-| `docs/skills/sonora-taxonomy-designer/SKILL.md` | 自定义 `gemini-decision-2` MIR 打标题目的设计规范与校准方法 |
+| `docs/skills/encore-taxonomy-designer/SKILL.md` | 自定义 `gemini-decision-2` MIR 打标题目的设计规范与校准方法 |
 | `docs/skills/encore-sound-feature/SKILL.md` | 声音特写（Sound Feature）编排规范与本地候选提取脚本（`scripts/topics.py`） |
 
 ### `backend/` — 离线扫描、DSP、MIR 打标与向量化
@@ -34,12 +34,12 @@
 | `backend/config.py` | 默认路径、MIR 模型（`gemini-decision-2`）、MIR 默认限流/并发、代理自动探测、转码参数、可执行文件与 API Key 解析、`PipelineConfig` |
 | `backend/catalog.py` / `backend/metadata.py` | 只读快照、可用曲目范围、向量分组与文件名元数据 |
 | `backend/local_analysis.py` | 可中断的离线音高图补扫和有界调度 |
-| `backend/task_control.py` | 网页任务通过标准输入管道感知停止和服务退出，独立命令行可使用 `SONORA_STOP_FILE` |
+| `backend/task_control.py` | 网页任务通过标准输入管道感知停止和服务退出，独立命令行可使用 `ENCORE_STOP_FILE` |
 | `backend/db.py` | `music_tags.db` SQLite WAL 表结构与自动迁移、跨进程文件锁 `acquire_db_lock`、单曲二进制打包表（`track_decision_packs` + `decision_layouts`）、无损压缩归档表（`track_decisions_archive`）、精简高相关 `decision_nouls` 与 `rebuild_packs_from_archive` |
 | `backend/scanner.py` | 增量扫描（按 `file_size + file_mtime` 复用）、缺失文件标记、跨格式去重（`EXT_PRIORITY`）、跳过 `<60s` 短曲并触发副歌补扫 |
 | `backend/audio_decrypt.py` | 私有音频格式解密插件加载器：自动发现 `backend/decryptors/*.py`，统一暴露 `prepare_audio_input` / `decrypt_audio` / `read_proprietary_metadata` / `extract_proprietary_cover` |
 | `backend/audio_prep.py` | 调用 `prepare_audio_input`（私有格式内存解密）并用 FFmpeg 转码为临时全曲 MP3（默认 `64k/24kHz/立体声`，超过 `18MB` 自动降为 `32k/16kHz/单声道`） |
-| `backend/tempo.py` | 三级自动回退本地 BPM 估计（有 GPU 时 `md_beat_this` → `deeprhythm` → 纯 `FFmpeg + NumPy + SciPy` 多子带局部自相关 DSP；纯 CPU 时 `deeprhythm` → `md_beat_this` → DSP），支持独立离线 CLI（`scan` / `status` / `analyze`）与 `SONORA_BPM_BACKEND` 覆盖 |
+| `backend/tempo.py` | 三级自动回退本地 BPM 估计（有 GPU 时 `md_beat_this` → `deeprhythm` → 纯 `FFmpeg + NumPy + SciPy` 多子带局部自相关 DSP；纯 CPU 时 `deeprhythm` → `md_beat_this` → DSP），支持独立离线 CLI（`scan` / `status` / `analyze`）与 `ENCORE_BPM_BACKEND` 覆盖 |
 | `backend/chorus.py` | 纯 `FFmpeg + NumPy + SciPy` 本地离线副歌检测（结果写回 `tracks.chorus_start_sec`） |
 | `backend/music_mir_taxonomy_v1.6.json` | v1.6 MIR 分类体系定义（`choice` / `score` / `noul`） |
 | `backend/taxonomy_adapter.py` | 将分类体系 JSON 编译为 Decisions API 请求体（`compiled_questions.json`，已 gitignore）及 `taxonomy_questions` 表元数据 |
@@ -60,7 +60,7 @@
 | `backend/viewer/folder_dialog.py` | 用户主动选择目录时在独立进程中打开本机文件夹选择器 |
 | `backend/viewer/guide.py` | 离线渲染 `docs/README.md` 为 `/guide` 使用手册页面 |
 | `backend/viewer/spectrum.py` | 整曲相对音高走势缩略图生成与 `/api/spectrum/{track_id}` 只读校验 |
-| `backend/viewer/control.py` | `/api/control/*` 管理接口：读写 `%LOCALAPPDATA%\Sonora\preferences.json`、Windows DPAPI 密钥存储、曲库统计、子进程启停 `main.py` / `embeddings.py` 及日志解析 |
+| `backend/viewer/control.py` | `/api/control/*` 管理接口：读写 `%LOCALAPPDATA%\Encore\preferences.json`、Windows DPAPI 密钥存储、曲库统计、子进程启停 `main.py` / `embeddings.py` 及日志解析 |
 | `backend/viewer/media.py` | 私有格式内存解密 LRU 缓存（默认 8 首）、封面提取（插件 / `mutagen` / 同目录图 / SVG 兜底）与缩略图缓存 |
 | `backend/viewer/user_store.py` | `database/viewer_user.db` 存储层（收藏、备注、关联好差评、漫游历史、导入歌单） |
 | `backend/viewer/playlists.py` | 多平台公开歌单解析器（网易云 / QQ 音乐 / 酷狗 / Spotify / Apple Music）与本地曲库三级匹配器（专有头部 `musicId` → 标题+歌手+时长 → 标题+时长） |
@@ -145,7 +145,7 @@ def extract_cover(path: Path) -> bytes | None:
 
 ### 5.2 自定义 MIR 分类体系（动态 vs 硬编码边界）
 
-编辑 `backend/music_mir_taxonomy_v1.6.json` 前先读 `docs/skills/sonora-taxonomy-designer/SKILL.md`，改后跑 `python backend/main.py --music-dir <样本目录> --db <隔离数据库> tag-one --path <音频路径>` 验证（经用户授权后才可发送样本音频，会自动重编译 `compiled_questions.json` 并同步 `taxonomy_questions`）。
+编辑 `backend/music_mir_taxonomy_v1.6.json` 前先读 `docs/skills/encore-taxonomy-designer/SKILL.md`，改后跑 `python backend/main.py --music-dir <样本目录> --db <隔离数据库> tag-one --path <音频路径>` 验证（经用户授权后才可发送样本音频，会自动重编译 `compiled_questions.json` 并同步 `taxonomy_questions`）。
 
 - **无需改代码**：在已有 `category` 下增删普通 `score` / `noul` 题时，`viewer/engine.py` 动态读取并自动从 `"English / 中文"` 拆出中文名。
 - **需同步修改的硬编码位置**：

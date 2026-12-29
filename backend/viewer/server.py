@@ -1,4 +1,4 @@
-"""FastAPI server for Sonora Atlas — Local Music Constellation & Discovery Viewer."""
+"""FastAPI server for Encore — Local Music Constellation & Discovery Viewer."""
 
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ async def lifespan(app: FastAPI):
         user_store.close()
 
 
-app = FastAPI(title="Encore · Sonora Atlas", lifespan=lifespan)
+app = FastAPI(title="Encore", lifespan=lifespan)
 app.include_router(control_router)
 app.add_api_route("/guide", render_guide, methods=["GET"], include_in_schema=False)
 
@@ -505,6 +505,33 @@ def api_query(req: QueryRequest):
     return res
 
 
+class QueryCountsRequest(BaseModel):
+    groups: list[list[dict[str, Any]]] = Field(default_factory=list, max_length=24)
+    playlist_id: int | None = None
+
+
+@app.post("/api/query/counts")
+def api_query_counts(req: QueryCountsRequest):
+    eng = _get_engine()
+    store = _get_store()
+    notes = store.get_all_notes()
+    allowed = _resolve_playlist_ids(store, req.playlist_id)
+    fav_ids: list[int] | None = None
+    counts: list[int] = []
+    for raw_conds in req.groups:
+        conds = []
+        for c in raw_conds:
+            if c.get("type") == "favorite":
+                if fav_ids is None:
+                    fav_ids = [tid for tid, n in notes.items() if n.get("favorite")]
+                conds.append({**c, "track_ids": fav_ids})
+            else:
+                conds.append(c)
+        res = eng.query_tracks(conds, limit=1, allowed_ids=allowed)
+        counts.append(int(res["total"]))
+    return {"counts": counts}
+
+
 class EmbedQueryRequest(BaseModel):
     calibrate_image: bool = True
     local_only: bool = False
@@ -806,7 +833,7 @@ def api_clear_feedback():
 # ------------------------------------------------------------------
 class ExportRequest(BaseModel):
     track_ids: list[int]
-    name: str = "sonora_playlist"
+    name: str = "encore_playlist"
 
 
 def _content_disposition(name: str, fallback: str, ext: str) -> str:
@@ -1045,7 +1072,7 @@ def api_instance():
     return {"encore": app.state.library_id}
 
 
-def _is_sonora_running(host: str, port: int, db_path: Path, timeout: float = 0.5) -> bool:
+def _is_encore_running(host: str, port: int, db_path: Path, timeout: float = 0.5) -> bool:
     probe = _probe_host(host)
     url_host = f"[{probe}]" if ":" in probe else probe
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1075,7 +1102,7 @@ def _resolve_port(host: str, preferred_port: int, auto_port: bool, max_tries: in
         if _can_bind(host, port):
             if free_port is None:
                 free_port = port
-        elif _is_sonora_running(host, port, db_path):
+        elif _is_encore_running(host, port, db_path):
             return port, True
     return free_port, False
 
@@ -1083,7 +1110,7 @@ def _resolve_port(host: str, preferred_port: int, auto_port: bool, max_tries: in
 def main() -> None:
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="Sonora Atlas — Local Music Constellation Viewer")
+    parser = argparse.ArgumentParser(description="Encore — Local Music Constellation Viewer")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--auto-port", action="store_true", help="Fallback to a nearby free port if busy")
@@ -1097,13 +1124,13 @@ def main() -> None:
     port, already_running = _resolve_port(args.host, args.port, auto_port=args.auto_port, db_path=args.db)
     if already_running and port is not None:
         url = f"http://{_probe_host(args.host)}:{port}/"
-        print(f"[Sonora Atlas] Already running at {url}")
+        print(f"[Encore] Already running at {url}")
         if args.open:
             webbrowser.open(url)
         return
     if port is None:
         print(
-            f"[Sonora Atlas] ERROR: Port {args.port} on {args.host} is unavailable "
+            f"[Encore] ERROR: Port {args.port} on {args.host} is unavailable "
             "(occupied by another process or reserved by Windows). "
             "Try passing --port <other> or --auto-port."
         )
@@ -1113,9 +1140,9 @@ def main() -> None:
     app.state.allowed_host = args.host
     url = f"http://{_probe_host(args.host)}:{port}/"
     if port != args.port:
-        print(f"[Sonora Atlas] Port {args.port} is unavailable; using {url} instead.")
+        print(f"[Encore] Port {args.port} is unavailable; using {url} instead.")
     app.state.open_url = url if args.open else ""
-    print(f"[Sonora Atlas] Starting at {url}")
+    print(f"[Encore] Starting at {url}")
     uvicorn.run(app, host=args.host, port=port, log_level="warning")
 
 

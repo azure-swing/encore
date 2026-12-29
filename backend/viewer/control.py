@@ -41,7 +41,7 @@ try:
 except ImportError:
     win32crypt = None
 
-HOME = Path(os.getenv("SONORA_CONFIG_DIR") or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Sonora")
+HOME = Path(os.getenv("ENCORE_CONFIG_DIR") or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Encore")
 KEY_FILE = HOME / "key.dpapi"
 SETTINGS_FILE = HOME / "preferences.json"
 
@@ -259,7 +259,7 @@ async def update_key(request: Request):
                 raise HTTPException(400, "无法保存密钥，请检查密钥格式和 pywin32 环境")
             HOME.mkdir(parents=True, exist_ok=True)
             tmp = KEY_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
-            tmp.write_bytes(win32crypt.CryptProtectData(value.strip().encode("utf-8"), "Sonora", None, None, None, 1))
+            tmp.write_bytes(win32crypt.CryptProtectData(value.strip().encode("utf-8"), "Encore", None, None, None, 1))
             tmp.replace(KEY_FILE)
         return {"ok": True}
 
@@ -369,7 +369,7 @@ def start_task(task: TaskRequest, request: Request):
                 if not task.retry:
                     cmd.append("--no-retry-errors")
 
-        env["SONORA_CONTROLLER_PIPE"] = "1"
+        env["ENCORE_CONTROLLER_PIPE"] = "1"
 
         _process = subprocess.Popen(
             cmd,

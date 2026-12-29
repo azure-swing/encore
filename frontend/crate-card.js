@@ -320,7 +320,7 @@ async function renderArchiveCardCanvas({
 
   ctx.fillStyle = theme.dim;
   ctx.font = `400 14px ${FONT_SANS}`;
-  ctx.fillText("Encore · Sonora Atlas 本地音乐档案", pad, footY);
+  ctx.fillText("Encore 本地音乐档案", pad, footY);
   ctx.textAlign = "right";
   ctx.fillText("33⅓ RPM · 私人珍藏", W - pad, footY);
   ctx.textAlign = "left";
@@ -387,9 +387,9 @@ export function openArchiveCardModal(payload) {
   });
   backdrop.querySelector("#crate-card-download").addEventListener("click", () => {
     if (!currentCanvas) return;
-    const safe = String(payload.title || "sonora_crate")
+    const safe = String(payload.title || "encore_crate")
       .replace(/[^\w\u4e00-\u9fff-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "sonora_crate";
+      .replace(/^_+|_+$/g, "") || "encore_crate";
     const link = document.createElement("a");
     link.href = currentCanvas.toDataURL("image/png");
     link.download = `${safe}_${themeKey}.png`;

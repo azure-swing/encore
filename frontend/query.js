@@ -6,12 +6,20 @@ const TEMPO_FILTERS = [
   { type: "bpm", id: "bpm_fast", label: "≥140 BPM", min: 140 },
 ];
 
+const FACET_PRESETS = [
+  { lbl: "又快又忧郁", conds: [{ type: "score", id: "axis_valence", label: "偏低沉", min: 0.0, max: 2.0 }, { type: "bpm", id: "bpm_fast", label: "快速 (≥140 BPM)", min: 140, max: 999 }] },
+  { lbl: "适合深夜兜风", conds: [{ type: "score", id: "scene_night_drive", label: "深夜兜风", min: 3.2, max: 5 }] },
+  { lbl: "有弦乐的励志歌", conds: [{ type: "tag", id: "mood_empowering", label: "励志昂扬", mode: "loose" }, { type: "tag", id: "inst_strings_swell", label: "管弦弦乐", mode: "loose" }] },
+  { lbl: "复古 80/90s 质感", conds: [{ type: "score", id: "vintage_texture", label: "复古年代感", min: 2.2, max: 5 }] },
+  { lbl: "我收藏的歌", conds: [{ type: "favorite", id: "favorite", label: "我的收藏" }] },
+];
+
 const EMBED_PRESETS = [
-  "雨夜独自坐在电车窗边，有点惆怅又温柔",
-  "像电影结尾字幕缓缓升起时的宏大配乐",
-  "夏日傍晚海风吹过，元气明亮又有点不舍",
-  "霓虹都市深夜驾车，微醺松弛带一点节奏",
   "安静的木吉他与人声，像周末早晨阳光洒在桌面",
+  "像电影结尾字幕缓缓升起时的宏大管弦配乐",
+  "低沉微醺的合成器与贝斯，适合深夜独处",
+  "鼓点干净利落、充满推进感的高能量现场",
+  "轻柔摇摆的爵士律动，适合夜晚咖啡馆放松",
 ];
 
 function fileToResizedDataUrl(file, maxEdge = 1280) {
@@ -83,6 +91,8 @@ export class QueryView {
     this.onInspect = onInspect;
     this.queryRequest = 0;
     this.embedRequest = 0;
+    this.countsRequest = 0;
+    this.presetCounts = null; // number[] matching [...FACET_PRESETS, ...TEMPO_FILTERS]
     this.dismissed = new Set();
     this.cursor = 0;
     this.imageRequest = 0;
@@ -97,6 +107,8 @@ export class QueryView {
     if (prevId !== nextId) {
       this.queryRequest++;
       this.embedRequest++;
+      this.countsRequest++;
+      this.presetCounts = null;
       this.embedLoading = false;
       this.embedRes = null;
       this.dismissed.clear();
@@ -136,8 +148,55 @@ export class QueryView {
     }
   }
 
+  async _loadPresetCounts() {
+    const request = ++this.countsRequest;
+    const groups = [
+      ...FACET_PRESETS.map((p) => p.conds),
+      ...TEMPO_FILTERS.map((f) => [f]),
+    ];
+    try {
+      const data = await api("/api/query/counts", {
+        method: "POST",
+        body: JSON.stringify({
+          groups,
+          playlist_id: this.activePlaylist?.id ?? null,
+        }),
+      });
+      if (request !== this.countsRequest) return;
+      if (Array.isArray(data?.counts) && data.counts.length === groups.length) {
+        this.presetCounts = data.counts;
+        if (this.mode === "facets") this._applyPresetCounts();
+      }
+    } catch {
+      // Keep presets usable without counts if the endpoint fails
+    }
+  }
+
+  _applyPresetCounts() {
+    const counts = this.presetCounts;
+    if (!counts) return;
+    this.root.querySelectorAll("[data-preset]").forEach((btn) => {
+      const i = Number(btn.dataset.preset);
+      const n = counts[i];
+      if (typeof n !== "number") return;
+      btn.hidden = n === 0;
+      const badge = btn.querySelector(".dim");
+      if (badge) badge.textContent = String(n);
+    });
+    this.root.querySelectorAll("[data-tempo]").forEach((btn) => {
+      const i = Number(btn.dataset.tempo);
+      const n = counts[FACET_PRESETS.length + i];
+      if (typeof n !== "number") return;
+      const active = btn.getAttribute("aria-pressed") === "true";
+      btn.hidden = n === 0 && !active;
+      const badge = btn.querySelector(".dim");
+      if (badge) badge.textContent = String(n);
+    });
+  }
+
   async run() {
     const request = ++this.queryRequest;
+    this._loadPresetCounts();
     if (this.mode === "facets" && !this.root.querySelector("#query-facet-input")) {
       this.root.innerHTML = '<div class="container muted" role="status">正在筛选歌曲…</div>';
     }
@@ -426,16 +485,19 @@ export class QueryView {
       </div>
 
       <div class="q-presets">
-        ${[
-          { lbl: "又快又忧郁" },
-          { lbl: "适合深夜兜风" },
-          { lbl: "有弦乐的励志歌" },
-          { lbl: "复古 80/90s 质感" },
-          { lbl: "我收藏的歌" },
-        ]
-          .map((p, i) => `<button class="chip clickable" data-preset="${i}">${esc(p.lbl)}</button>`)
-          .join("")}
-        ${TEMPO_FILTERS.map((f, i) => `<button class="chip clickable" data-tempo="${i}" aria-pressed="${this.conditions.some(c => c.id === f.id)}">${f.label}</button>`).join("")}
+        ${FACET_PRESETS.map((p, i) => {
+          const n = this.presetCounts?.[i];
+          const hidden = n === 0 ? "hidden" : "";
+          const badge = typeof n === "number" ? ` <span class="dim tnum">${n}</span>` : ' <span class="dim tnum"></span>';
+          return `<button class="chip clickable" data-preset="${i}" ${hidden}>${esc(p.lbl)}${badge}</button>`;
+        }).join("")}
+        ${TEMPO_FILTERS.map((f, i) => {
+          const pressed = this.conditions.some(c => c.id === f.id);
+          const n = this.presetCounts?.[FACET_PRESETS.length + i];
+          const hidden = n === 0 && !pressed ? "hidden" : "";
+          const badge = typeof n === "number" ? ` <span class="dim tnum">${n}</span>` : ' <span class="dim tnum"></span>';
+          return `<button class="chip clickable" data-tempo="${i}" aria-pressed="${pressed}" ${hidden}>${f.label}${badge}</button>`;
+        }).join("")}
         ${this.conditions.length || this.text ? `<button class="chip clickable" id="query-clear-all" style="color:var(--coral)">清空条件</button>` : ""}
       </div>
 
@@ -703,18 +765,11 @@ export class QueryView {
         });
       });
 
-      const presets = [
-        [{ type: "score", id: "axis_valence", label: "偏低沉", min: 0.0, max: 2.0 }, { type: "bpm", id: "bpm_fast", label: "快速 (≥140 BPM)", min: 140, max: 999 }],
-        [{ type: "score", id: "scene_night_drive", label: "深夜兜风", min: 3.2, max: 5 }],
-        [{ type: "tag", id: "mood_empowering", label: "励志昂扬", mode: "loose" }, { type: "tag", id: "inst_strings_swell", label: "管弦弦乐", mode: "loose" }],
-        [{ type: "score", id: "vintage_texture", label: "复古年代感", min: 2.2, max: 5 }],
-        [{ type: "favorite", id: "favorite", label: "我的收藏" }],
-      ];
       this.root.querySelectorAll("[data-preset]").forEach((b) => {
         b.addEventListener("click", () => {
           this.text = "";
           this.dismissed.clear();
-          this.conditions = [...presets[Number(b.dataset.preset)]];
+          this.conditions = [...FACET_PRESETS[Number(b.dataset.preset)].conds];
           this.run();
         });
       });

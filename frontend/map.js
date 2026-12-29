@@ -58,70 +58,14 @@ const AXIS_BY_KEY = Object.fromEntries(AXIS_DEFS.map((a) => [a.key, a]));
 
 // Palette imported from ./palette.js (single source of truth across views & backend)
 
-const MOOD_PALETTE = {
-  励志昂扬: "#e8cb68",
-  苦乐参半: "#6a96e0",
-  浪漫甜蜜: "#ec8cb8",
-  梦幻漂浮: "#b084e3",
-  性感微醺: "#e89b5c",
-  激进愤怒: "#e87373",
-  舞台咏叹: "#dce1ec",
-  催眠迷幻: "#62c5e8",
-  神秘幽深: "#59c4b0",
-  怀旧追忆: "#d9b38c",
-  畅快高扬: "#9fd16b",
-  狂喜飞升: "#9fd16b",
-  诡异惊悚: "#d97ee0",
-  常规氛围: "#4c5261",
-};
-
-const LANG_PALETTE = {
-  日语: "#6fb3e8",
-  英语: "#e89b5c",
-  "纯音乐/无词": "#70c994",
-  国语: "#e87373",
-  粤语: "#a67be8",
-  多语混唱: "#e6cf6a",
-  韩语: "#ec8cb8",
-};
-
-const ERA_ORDER = [
-  "1960前复古",
-  "60–70年代",
-  "80年代",
-  "90年代",
-  "2000s 千禧",
-  "2010s 质感",
-  "2020s 现代",
-  "经典原声",
+const DEFAULT_BPM_BANDS = [
+  { id: "slow", label: "慢速 <90", color: "#6a96e0" },
+  { id: "mid_slow", label: "中慢 90–115", color: "#62c5e8" },
+  { id: "mid", label: "中速 115–140", color: "#78c99d" },
+  { id: "fast", label: "偏快 140–170", color: "#e6cf6a" },
+  { id: "very_fast", "label": "高速 170+", color: "#e87b68" },
+  { id: "unknown", label: "未测", color: "#4c5261" },
 ];
-const ERA_PALETTE = {
-  "1960前复古": "#c48d5e",
-  "60–70年代": "#e89b5c",
-  "80年代": "#ec8cb8",
-  "90年代": "#a67be8",
-  "2000s 千禧": "#6a96e0",
-  "2010s 质感": "#59c4b0",
-  "2020s 现代": "#e6cf6a",
-  经典原声: "#d8dce6",
-};
-
-const BPM_BAND_ORDER = [
-  "慢速 <90",
-  "中慢 90–115",
-  "中速 115–140",
-  "偏快 140–170",
-  "高速 170+",
-  "未测",
-];
-const BPM_BAND_PALETTE = {
-  "慢速 <90": "#6a96e0",
-  "中慢 90–115": "#62c5e8",
-  "中速 115–140": "#78c99d",
-  "偏快 140–170": "#e6cf6a",
-  "高速 170+": "#e87b68",
-  未测: "#4c5261",
-};
 
 const FALLBACK_COLORS = [
   "#62c5e8", "#e89b5c", "#9fd16b", "#d97ee0", "#ec8cb8", "#e6cf6a", "#6a96e0", "#dce1ec",
@@ -137,13 +81,13 @@ function computeQuad(p) {
   return de >= 0 ? "激荡" : "忧郁";
 }
 
-function computeBpmBand(bpm) {
-  if (typeof bpm !== "number" || !Number.isFinite(bpm) || bpm <= 0) return "未测";
-  if (bpm < 90) return "慢速 <90";
-  if (bpm < 115) return "中慢 90–115";
-  if (bpm < 140) return "中速 115–140";
-  if (bpm < 170) return "偏快 140–170";
-  return "高速 170+";
+function computeBpmBandId(bpm) {
+  if (typeof bpm !== "number" || !Number.isFinite(bpm) || bpm <= 0) return "unknown";
+  if (bpm < 90) return "slow";
+  if (bpm < 115) return "mid_slow";
+  if (bpm < 140) return "mid";
+  if (bpm < 170) return "fast";
+  return "very_fast";
 }
 
 export class MapView {
@@ -209,6 +153,7 @@ export class MapView {
     this._groupsDataRef = null;
     this.colorGroups = {};
     this.ptGroupKey = {};
+    this.ptGroupLabel = {};
     this.ptGroupColor = {};
     this._hudHeight = 96;
     this._railWidth = 96;
@@ -222,12 +167,23 @@ export class MapView {
     const clusters = this.data.clusters;
     this._groupsDataRef = this.data;
 
-    const buildCategorical = (mode, keyFn, palette, fixedOrder = null, tailKey = null) => {
+    const palettes = this.data.palettes || {};
+    const bpmBands = Array.isArray(palettes.bpm_bands) && palettes.bpm_bands.length ? palettes.bpm_bands : DEFAULT_BPM_BANDS;
+    const bpmLabelMap = Object.fromEntries(bpmBands.map((b) => [b.id, b.label]));
+    const bpmColorMap = Object.fromEntries(bpmBands.map((b) => [b.id, b.color]));
+    const bpmOrder = bpmBands.map((b) => b.id);
+
+    const buildCategorical = (mode, keyFn, labelFn, palette, fixedOrder = null, tailKey = null) => {
       const counts = new Map();
+      const labelMap = new Map();
       const keys = new Array(pts.length);
+      const labels = new Array(pts.length);
       for (let i = 0; i < pts.length; i++) {
         const k = keyFn(pts[i]);
+        const lbl = labelFn(pts[i], k);
         keys[i] = k;
+        labels[i] = lbl;
+        if (!labelMap.has(k) && lbl) labelMap.set(k, lbl);
         counts.set(k, (counts.get(k) || 0) + 1);
       }
 
@@ -248,13 +204,14 @@ export class MapView {
       const colorMap = new Map();
       let fbIdx = 0;
       const groups = orderedKeys.map((k) => {
-        const col = palette[k] || FALLBACK_COLORS[fbIdx++ % FALLBACK_COLORS.length];
+        const col = (palette && palette[k]) || FALLBACK_COLORS[fbIdx++ % FALLBACK_COLORS.length];
         colorMap.set(k, col);
-        return { key: k, label: k, color: col, count: counts.get(k) || 0 };
+        return { key: k, label: labelMap.get(k) || k, color: col, count: counts.get(k) || 0 };
       });
 
       this.colorGroups[mode] = groups;
       this.ptGroupKey[mode] = keys;
+      this.ptGroupLabel[mode] = labels;
       this.ptGroupColor[mode] = keys.map((k) => colorMap.get(k) || "#7c7c86");
     };
 
@@ -269,24 +226,53 @@ export class MapView {
       cy: c.cy,
     }));
     this.ptGroupKey.cluster = cKeys;
+    this.ptGroupLabel.cluster = pts.map((p) => clusters[p.c]?.name || "");
     this.ptGroupColor.cluster = pts.map(
       (p) => CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || clusters[p.c]?.color || "#7c7c86"
     );
 
     // 2. Mood quadrants (absolute anchors matching Library view)
-    buildCategorical("quad", computeQuad, QUAD_PALETTE, QUAD_ORDER);
+    buildCategorical("quad", computeQuad, (_p, k) => k, QUAD_PALETTE, QUAD_ORDER);
 
-    // 3. Atmosphere tags (v1.6 mood_tag)
-    buildCategorical("mood", (p) => (p.mood && p.mood.trim()) || "常规氛围", MOOD_PALETTE, null, "常规氛围");
+    // 3. Atmosphere tags (stable mood_tag ID)
+    buildCategorical(
+      "mood",
+      (p) => (p.mood_id && p.mood_id.trim()) || "__default__",
+      (p) => (p.mood && p.mood.trim()) || "常规氛围",
+      palettes.mood || {},
+      null,
+      "__default__"
+    );
 
-    // 4. Language
-    buildCategorical("lang", (p) => (p.lang && p.lang.trim()) || "未知", LANG_PALETTE, null, "未知");
+    // 4. Language (stable vocal_language option ID)
+    buildCategorical(
+      "lang",
+      (p) => (p.lang_id && p.lang_id.trim()) || "__unknown__",
+      (p) => (p.lang && p.lang.trim()) || "未知",
+      palettes.lang || {},
+      null,
+      "__unknown__"
+    );
 
-    // 5. Era feel
-    buildCategorical("era", (p) => (p.era && p.era.trim()) || "未知", ERA_PALETTE, ERA_ORDER, "未知");
+    // 5. Era feel (stable era_sonic_feel option ID)
+    buildCategorical(
+      "era",
+      (p) => (p.era_id && p.era_id.trim()) || "__unknown__",
+      (p) => (p.era && p.era.trim()) || "未知",
+      palettes.era || {},
+      palettes.era_order || null,
+      "__unknown__"
+    );
 
-    // 6. BPM bands
-    buildCategorical("bpm_band", (p) => computeBpmBand(p.bpm), BPM_BAND_PALETTE, BPM_BAND_ORDER, "未测");
+    // 6. BPM bands (stable band ID)
+    buildCategorical(
+      "bpm_band",
+      (p) => computeBpmBandId(p.bpm),
+      (_p, k) => bpmLabelMap[k] || "未测",
+      bpmColorMap,
+      bpmOrder,
+      "unknown"
+    );
   }
 
   _isEmbedView() {
@@ -1467,6 +1453,7 @@ export class MapView {
 
     const q = this.search;
     const focus = this.hovered || this.selected;
+    const gLabels = this.ptGroupLabel[this.colorMode] || gKeys;
     const items = [];
     const depths = [];
     for (let i = 0; i < pts.length; i++) {
@@ -1477,6 +1464,7 @@ export class MapView {
       depths.push(pr.z);
 
       const gk = gKeys[i];
+      const glblText = gLabels[i] || "";
       const col = gColors[i] || "#7c7c86";
       let dimmed = false;
       const outOfPlaylist = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
@@ -1484,7 +1472,7 @@ export class MapView {
       if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
       let matched = false;
       if (q && !outOfPlaylist) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : glblText;
         matched =
           p.title.toLowerCase().includes(q) ||
           p.artist.toLowerCase().includes(q) ||
@@ -1502,7 +1490,7 @@ export class MapView {
       const pad = size + 16;
       if (pr.sx < -pad || pr.sx > this.w + pad || pr.sy < -pad || pr.sy > this.h + pad) continue;
 
-      items.push({ i, p, sx: pr.sx, sy: pr.sy, z: pr.z, persp: pr.persp, size, col, gk, dimmed, matched, isFocus, outOfPlaylist });
+      items.push({ i, p, sx: pr.sx, sy: pr.sy, z: pr.z, persp: pr.persp, size, col, gk, glbl: glblText, dimmed, matched, isFocus, outOfPlaylist });
     }
 
     // Painter's algorithm: farthest first, keep focused cover last on top
@@ -1662,7 +1650,7 @@ export class MapView {
       const fItem = items.find((it) => it.p === this.hovered);
       if (fItem) {
         const p = fItem.p;
-        const extra = this.colorMode !== "cluster" ? ` · ${fItem.gk}` : "";
+        const extra = this.colorMode !== "cluster" ? ` · ${fItem.glbl}` : "";
         const label = `${p.title} — ${p.artist}${extra}`;
         ctx.font = '500 12px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
         const tw = ctx.measureText(label).width;
@@ -1797,6 +1785,7 @@ export class MapView {
     const idxById = this.indexById;
 
     const gKeys = this.ptGroupKey[this.colorMode] || [];
+    const gLabels = this.ptGroupLabel[this.colorMode] || gKeys;
     const gColors = this.ptGroupColor[this.colorMode] || [];
 
     ctx.clearRect(0, 0, this.w, this.h);
@@ -1921,7 +1910,7 @@ export class MapView {
       if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
       let matched = false;
       if (q && !outOfPlaylist) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gLabels[i] || "");
         matched =
           p.title.toLowerCase().includes(q) ||
           p.artist.toLowerCase().includes(q) ||
@@ -2049,7 +2038,7 @@ export class MapView {
       const [hwx, hwy] = hi !== undefined ? this._ptCoords(hi) : [p.x, p.y];
       const [sx, sy] = this._worldToScreen(hwx, hwy);
       const extraParts = [];
-      if (hi !== undefined && this.colorMode !== "cluster") extraParts.push(gKeys[hi]);
+      if (hi !== undefined && this.colorMode !== "cluster") extraParts.push(gLabels[hi]);
       const fmtTipAxis = (k) => {
         const def = AXIS_BY_KEY[k];
         if (!def || k === "embed" || !def.get) return null;
@@ -2113,6 +2102,7 @@ export class MapView {
     // Draw albums as tiny depth-sorted dots
     const q = this.search;
     const focus = this.hovered || this.selected;
+    const gLabels = this.ptGroupLabel[this.colorMode] || gKeys;
     const dots = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
@@ -2126,7 +2116,7 @@ export class MapView {
       if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
       let matched = false;
       if (q && !outOfPl) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gk || "");
+        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gLabels[i] || "");
         matched =
           p.title.toLowerCase().includes(q) ||
           p.artist.toLowerCase().includes(q) ||
@@ -2234,7 +2224,7 @@ export class MapView {
     const c = this.data.clusters[p.c];
     const famCol = CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || c.color;
     const idx = this.data.points.indexOf(p);
-    const activeLbl = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupKey[this.colorMode]?.[idx] : null;
+    const activeLbl = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupLabel[this.colorMode]?.[idx] : null;
     const activeCol = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupColor[this.colorMode]?.[idx] : null;
     card.classList.remove("hidden");
     card.innerHTML = `

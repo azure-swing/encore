@@ -813,7 +813,7 @@ def build_showcase_more(
     if len(pool) < 2:
         return {"page": page, "cards": []}
 
-    page_seed = f"{seed or 'sonora'}:more:{page}"
+    page_seed = f"{seed or 'encore'}:more:{page}"
     rng = random.Random(seed_int(page_seed, salt="endless", default=2026))
     cards: list[dict[str, Any]] = []
 

@@ -97,7 +97,7 @@ def resolve_backend_chain(backend: str = "auto", device: str | None = None) -> l
     """Return ordered list of backends to attempt."""
     req = (backend or "auto").strip().lower()
     if req == "auto":
-        env_req = os.environ.get("SONORA_BPM_BACKEND", "").strip().lower()
+        env_req = os.environ.get("ENCORE_BPM_BACKEND", "").strip().lower()
         if env_req in VALID_BACKENDS and env_req != "auto":
             req = env_req
 
@@ -776,7 +776,7 @@ def main() -> int:
     from catalog import snapshot
     from db import DatabaseLockedError, acquire_db_lock
 
-    parser = argparse.ArgumentParser(description="Local BPM detector & batch scanner for Sonora Atlas")
+    parser = argparse.ArgumentParser(description="Local BPM detector & batch scanner for Encore")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_scan = sub.add_parser("scan", help="Compute or refresh BPM for library tracks (>=60s)")

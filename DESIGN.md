@@ -1,4 +1,4 @@
-# Encore · Sonora Atlas 设计语言
+# Encore 设计语言
 
 ## 个人音乐收藏与探索
 

@@ -7,7 +7,7 @@ Supports public playlists from:
   - Spotify (spotify)              -- public embed page __NEXT_DATA__ JSON (up to 100 tracks)
   - Apple Music (apple)            -- public playlist page serialized-server-data JSON
 
-Matches remote tracks against Sonora Atlas's local index using:
+Matches remote tracks against Encore's local index using:
   - Level 1 (exact): proprietary header musicId == NetEase track id (netease only, when plugin present)
   - Level 2 (meta):  normalized title + overlapping artist + duration within 6s
   - Level 3 (fuzzy): core title + artist/missing-artist + duration within 3.5s
@@ -794,7 +794,7 @@ def match_playlist_tracks(
     local_tracks: list[dict[str, Any]],
     source: str = "netease",
 ) -> dict[str, Any]:
-    """Match remote playlist entries against local Sonora Atlas tracks."""
+    """Match remote playlist entries against local Encore tracks."""
     use_ncm_id = (source or "netease").lower() == "netease"
     ncm_map: dict[str, int] = {}
     by_norm_title: dict[str, list[dict[str, Any]]] = {}

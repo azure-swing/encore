@@ -1,6 +1,6 @@
 import { api, applyCoverAmbient, fmtTime, toast } from "./utils.js";
 
-const PREFS_KEY = "sonora_prefs_v3";
+const PREFS_KEY = "encore_prefs_v3";
 
 function loadPrefs() {
   try {
@@ -763,4 +763,4 @@ class PlayerController {
   }
 }
 
-export const player = window.__sonoraPlayer || (window.__sonoraPlayer = new PlayerController());
+export const player = window.__encorePlayer || (window.__encorePlayer = new PlayerController());

@@ -1,4 +1,4 @@
-"""Editorial vinyl-crate curation engine for Encore · Sonora Atlas.
+"""Editorial vinyl-crate curation engine for Encore.
 
 Reads strictly from the in-memory ``MusicEngine`` (which opens ``music_tags.db``
 read-only) and optional ``UserStore`` notes, producing tactile record-crate

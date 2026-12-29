@@ -1,9 +1,9 @@
 ---
-name: sonora-taxonomy-designer
-description: Design, calibrate, and A/B test custom audio tagging rubrics for the Gemini Decisions model (gemini-decision-2) in Sonora. Use when adding or modifying taxonomy JSON questions (choice, score, noul), fixing inflated or overlapping tags, designing bipolar mood/style axes, or validating custom prompts on a small audio sample without polluting music_tags.db.
+name: encore-taxonomy-designer
+description: Design, calibrate, and A/B test custom audio tagging rubrics for the Gemini Decisions model (gemini-decision-2) in Encore. Use when adding or modifying taxonomy JSON questions (choice, score, noul), fixing inflated or overlapping tags, designing bipolar mood/style axes, or validating custom prompts on a small audio sample without polluting music_tags.db.
 ---
 
-# Sonora Taxonomy Designer（Gemini 决策模型自定义打标题目指南）
+# Encore Taxonomy Designer（Gemini 决策模型自定义打标题目指南）
 
 这份技能面向希望**自定义音频打标题目**的开源用户与开发者
 
@@ -162,7 +162,7 @@ description: Design, calibrate, and A/B test custom audio tagging rubrics for th
 
 ---
 
-## 四、附录：Sonora 实测通过的「5 双向轴 + 12 `noul`」情绪参考
+## 四、附录：Encore 实测通过的「5 双向轴 + 12 `noul`」情绪参考
 
 经过 15 首跨风格曲目实测验证（完整脚本思路可参考上述第 3 步）：
 

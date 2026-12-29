@@ -331,7 +331,7 @@ def _flush_updates(db_path: Path, updates: list[tuple]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Local chorus detector for Sonora Atlas")
+    parser = argparse.ArgumentParser(description="Local chorus detector for Encore")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_scan = sub.add_parser("scan", help="Compute chorus timestamps for library tracks")
     p_scan.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)

@@ -589,7 +589,7 @@ export class ShowcaseView {
       case "sc-fin-crate": return this.actions.onOpenCrate?.();
       case "export":
       case "sc-fin-m3u":
-        if (list.length) downloadExport("/api/export/m3u", list.map(t => t.id), "sonora_almanac_highlights", "m3u8");
+        if (list.length) downloadExport("/api/export/m3u", list.map(t => t.id), "encore_almanac_highlights", "m3u8");
         return;
       case "sc-fin-play-all": return this._full(list[0] || this.data.overview.bgm_track);
       case "universe": return this._universe();

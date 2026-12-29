@@ -367,7 +367,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   ctx.stroke();
   ctx.fillStyle = theme.dim;
   ctx.font = `400 14px ${FONT_SANS}`;
-  ctx.fillText("Encore · Sonora Atlas 本地曲库声音年鉴", pad, footY);
+  ctx.fillText("Encore 本地曲库声音年鉴", pad, footY);
   ctx.textAlign = "right";
   ctx.fillText(`${new Date().toISOString().slice(0, 10)}`, W - pad, footY);
   ctx.textAlign = "left";
@@ -439,9 +439,9 @@ export function openShowcasePosterModal(data) {
   });
   backdrop.querySelector("#sc-poster-dl").addEventListener("click", () => {
     if (!currentCanvas) return;
-    const safe = String(data.scope?.label || "sonora_almanac")
+    const safe = String(data.scope?.label || "encore_almanac")
       .replace(/[^\w\u4e00-\u9fff-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "sonora_almanac";
+      .replace(/^_+|_+$/g, "") || "encore_almanac";
     const a = document.createElement("a");
     a.href = currentCanvas.toDataURL("image/png");
     a.download = `${safe}_almanac_${themeKey}.png`;

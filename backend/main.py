@@ -462,7 +462,7 @@ def main() -> int:
     if min(args.concurrency, args.rpm, args.tpm) < 1 or args.rpd < 0 or (getattr(args, "limit", None) or 0) < 0:
         parser.error("并发、RPM 和 TPM 必须为正数，RPD 和首数不得小于零")
     if args.command in ("scan", "run", "tag-one", "test-one") and args.music_dir is None:
-        parser.error("请通过 --music-dir 指定本机音乐目录，或设置 SONORA_MUSIC_DIR 环境变量")
+        parser.error("请通过 --music-dir 指定本机音乐目录，或设置 ENCORE_MUSIC_DIR 环境变量")
     config = PipelineConfig(
         music_dir=args.music_dir.expanduser().resolve() if args.music_dir else None,
         analyze_audio=not getattr(args, "metadata_only", False),

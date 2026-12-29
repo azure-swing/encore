@@ -56,7 +56,7 @@
 | 收藏、备注、反馈、漫游记录、导入歌单 | `database/viewer_user.db` | 与主库一起恢复，保持曲目编号对应 |
 | 可选的首页声音特写稿 | `database/sound_features.json` | 自制稿件需要备份，缺少时按实际曲库生成 |
 | 封面、音高图、星图缓存 | `backend/viewer/.cache/` | 可以重建，音高图需再次执行非快速扫描 |
-| 目录、限流与代理 | `%LOCALAPPDATA%\Sonora\preferences.json` 或 `~/Sonora/preferences.json` | 可用 `SONORA_CONFIG_DIR` 改位置，移机后检查路径 |
+| 目录、限流与代理 | `%LOCALAPPDATA%\Encore\preferences.json` 或 `~/Encore/preferences.json` | 可用 `ENCORE_CONFIG_DIR` 改位置，移机后检查路径 |
 | Windows 加密密钥 | 同一设置目录的 `key.dpapi` | 到新电脑或新账户重新配置 |
 | 选曲篮 | 当前浏览器按地址、安装位置和曲库分别保存 | 换浏览器、端口、安装目录或曲库路径前，先从选曲篮导出歌单 |
 | 播放和界面偏好 | 当前浏览器的本地存储 | 同一地址的曲库共用这些偏好 |

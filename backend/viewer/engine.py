@@ -161,6 +161,65 @@ CLUSTER_PALETTE = [
     "#8e9ad4",  # 13 雾矢车菊
 ]
 
+MAP_MOOD_PALETTE: dict[str, str] = {
+    "mood_empowering": "#e8cb68",
+    "mood_bittersweet": "#6a96e0",
+    "mood_romantic_sweet": "#ec8cb8",
+    "mood_dreamy": "#b084e3",
+    "mood_groovy_sexy": "#e89b5c",
+    "mood_aggressive": "#e87373",
+    "mood_theatrical": "#dce1ec",
+    "mood_hypnotic": "#62c5e8",
+    "mood_mysterious": "#59c4b0",
+    "mood_nostalgic": "#d9b38c",
+    "mood_euphoric": "#9fd16b",
+    "mood_eerie_creepy": "#d97ee0",
+    "__default__": "#4c5261",
+}
+
+MAP_LANG_PALETTE: dict[str, str] = {
+    "japanese": "#6fb3e8",
+    "english": "#e89b5c",
+    "none_wordless": "#70c994",
+    "mandarin": "#e87373",
+    "cantonese": "#a67be8",
+    "multilingual_other": "#e6cf6a",
+    "korean": "#ec8cb8",
+    "__unknown__": "#4c5261",
+}
+
+MAP_ERA_ORDER: list[str] = [
+    "era_pre_1960s",
+    "era_1960s_1970s",
+    "era_1980s",
+    "era_1990s",
+    "era_2000s",
+    "era_2010s",
+    "era_2020s_modern",
+    "era_timeless_acoustic",
+]
+
+MAP_ERA_PALETTE: dict[str, str] = {
+    "era_pre_1960s": "#c48d5e",
+    "era_1960s_1970s": "#e89b5c",
+    "era_1980s": "#ec8cb8",
+    "era_1990s": "#a67be8",
+    "era_2000s": "#6a96e0",
+    "era_2010s": "#59c4b0",
+    "era_2020s_modern": "#e6cf6a",
+    "era_timeless_acoustic": "#d8dce6",
+    "__unknown__": "#4c5261",
+}
+
+MAP_BPM_BANDS: list[dict[str, str]] = [
+    {"id": "slow", "label": "慢速 <90", "color": "#6a96e0"},
+    {"id": "mid_slow", "label": "中慢 90–115", "color": "#62c5e8"},
+    {"id": "mid", "label": "中速 115–140", "color": "#78c99d"},
+    {"id": "fast", "label": "偏快 140–170", "color": "#e6cf6a"},
+    {"id": "very_fast", "label": "高速 170+", "color": "#e87b68"},
+    {"id": "unknown", "label": "未测", "color": "#4c5261"},
+]
+
 # Deprecated static set kept empty for import compatibility.
 # Common/uninformative tags are now detected dynamically per database via DF/IDF.
 BORING_EXPLAIN_TAGS: frozenset[str] = frozenset()
@@ -204,34 +263,7 @@ def _trim_pill(text: str, max_len: int = 10) -> str:
 
 
 def _clean_cluster_word(text: str, max_len: int = 8) -> str:
-    # Avoid awkward mid-word slicing for known compound labels
-    replacements = {
-        "奇幻中世纪酒馆": "奇幻酒馆",
-        "中式夜店慢摇热歌": "夜店慢摇",
-        "中式夜店慢摇": "夜店慢摇",
-        "清晨通勤元气开启": "清晨通勤",
-        "励志昂扬赋能": "励志昂扬",
-        "东京霓虹夜景": "东京霓虹",
-        "下北泽吉他摇滚": "下北泽摇滚",
-        "复古日式RPG配乐风格": "复古RPG",
-        "复古日式 RPG 配乐": "复古RPG",
-        "二次元萌系唱腔": "二次元萌音",
-        "二次元甜美唱腔": "二次元甜音",
-        "苦乐参半与释怀": "苦乐参半",
-        "日本昭和民谣与新音乐": "昭和民谣",
-        "日本昭和民谣": "昭和民谣",
-        "华语当代都市民谣": "都市民谣",
-        "华语都市民谣": "都市民谣",
-        "美式根源音乐": "美式民谣",
-        "Americana 民谣": "美式民谣",
-        "马戏团旋转木马": "马戏团奇趣",
-    }
     text = text.strip()
-    if text in replacements:
-        return replacements[text]
-    for k, v in replacements.items():
-        if text.startswith(k[:5]) and len(text) > max_len:
-            return v
     if "与" in text and len(text) > max_len:
         text = text.split("与", 1)[0].strip()
     return text[:max_len]
@@ -1874,14 +1906,17 @@ class MusicEngine:
                     "bpm": t["bpm"],
                     "chorus_start_sec": t["chorus_start_sec"],
                     "preview_start_sec": t["preview_start_sec"],
+                    "lang_id": t["language"],
                     "lang": t["language_zh"],
+                    "era_id": t["era"],
                     "era": t["era_zh"],
                     "energy": round(float(self.score_mat[idx, e_col]), 2) if e_col is not None else 2.5,
                     "valence": round(float(self.score_mat[idx, v_col]), 2) if v_col is not None else 2.5,
                     "electronic": round(float(self.score_mat[idx, el_col]), 2) if el_col is not None else 2.5,
+                    "mood_id": self.top_moods[idx][0]["id"] if self.top_moods[idx] else "",
                     "mood": self.top_moods[idx][0]["name"] if self.top_moods[idx] else "",
                     "mood_tags": [
-                        {"name": m["name"], "prob": m.get("prob", m.get("score", 0))}
+                        {"id": m["id"], "name": m["name"], "prob": m.get("prob", m.get("score", 0))}
                         for m in self.top_moods[idx][:3]
                     ],
                     "mood_axes": [
@@ -1893,7 +1928,17 @@ class MusicEngine:
                     "nn": top3,
                 }
             )
-        return {"points": points, "clusters": self.clusters}
+        return {
+            "points": points,
+            "clusters": self.clusters,
+            "palettes": {
+                "mood": MAP_MOOD_PALETTE,
+                "lang": MAP_LANG_PALETTE,
+                "era": MAP_ERA_PALETTE,
+                "era_order": MAP_ERA_ORDER,
+                "bpm_bands": MAP_BPM_BANDS,
+            },
+        }
 
     # ------------------------------------------------------------------
     # Alternative 2D / 3D Projections (cached lazily per method)

@@ -11,7 +11,7 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = BACKEND_DIR.parent
 DATABASE_DIR = WORKSPACE_DIR / "database"
-_env_music_dir = os.environ.get("SONORA_MUSIC_DIR", "").strip()
+_env_music_dir = os.environ.get("ENCORE_MUSIC_DIR", "").strip()
 DEFAULT_MUSIC_DIR: Path | None = Path(_env_music_dir).expanduser() if _env_music_dir else None
 MIN_DURATION_SEC = 60
 DEFAULT_CACHE_DIR = BACKEND_DIR / "viewer" / ".cache"
@@ -30,7 +30,7 @@ DEFAULT_COMPILED_QUESTIONS_PATH = BACKEND_DIR / "compiled_questions.json"
 
 def detect_default_proxy() -> str:
     """Return explicit env proxy, or local 127.0.0.1:7890 if reachable, else direct ('')."""
-    for var in ("SONORA_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+    for var in ("ENCORE_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
         val = os.environ.get(var, "").strip()
         if val:
             return val

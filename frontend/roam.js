@@ -7,8 +7,8 @@ import { player } from "./player.js";
 import { renderMoodAxes, renderMoodTags, renderRadar10, renderSpecStrip, renderTopScenesBlock } from "./charts.js";
 
 function getOrbitAudioHub() {
-  if (!window.__sonoraOrbitAudio) {
-    window.__sonoraOrbitAudio = {
+  if (!window.__encoreOrbitAudio) {
+    window.__encoreOrbitAudio = {
       ctx: null,
       analyser: null,
       sources: new WeakMap(),
@@ -17,7 +17,7 @@ function getOrbitAudioHub() {
       failed: false,
     };
   }
-  return window.__sonoraOrbitAudio;
+  return window.__encoreOrbitAudio;
 }
 
 // High-resolution log-spaced fractional bin mapping (fftSize=2048) so all 64

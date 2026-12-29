@@ -42,7 +42,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Encore · 本地音乐曲库")
     parser.add_argument("--check", action="store_true", help="只检查当前环境，不安装依赖或打开曲库")
     parser.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
-    parser.add_argument("--port", type=int, default=os.getenv("SONORA_PORT") or "8765")
+    parser.add_argument("--port", type=int, default=os.getenv("ENCORE_PORT") or "8765")
     parser.add_argument("--db", type=Path, help="使用单独的曲库文件")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:

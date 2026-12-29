@@ -12,11 +12,11 @@ python start.py --no-open --port 8765
 python start.py --db "./database/studio.db"
 ```
 
-`--check` 只检查依赖和可选工具。启动不带参数会打开默认浏览器，`--no-open` 让服务留在终端。服务默认监听 `127.0.0.1`。`SONORA_PORT` 可以改变首选端口。
+`--check` 只检查依赖和可选工具。启动不带参数会打开默认浏览器，`--no-open` 让服务留在终端。服务默认监听 `127.0.0.1`。`ENCORE_PORT` 可以改变首选端口。
 
 `--db` 用来隔离另一份曲库。示例中个人数据放入 `database/studio.user.db`，缓存放入 `database/.studio.db.cache/`。这个库可以单独提供 `database/studio.features.json` 作为首页声音特写稿。选曲篮按安装位置和曲库路径分别保存。为每个主库起不同的名字，例如 `studio.db` 和 `home.db`，避免把个人库选为主库。
 
-音乐目录、代理、密钥和任务参数默认共用。多库同时工作时，可以在启动前为每个进程指定不同的 `SONORA_CONFIG_DIR`。网页启动的任务随服务退出而停止领取新曲目。需要独立运行的批处理可以用下面的命令。
+音乐目录、代理、密钥和任务参数默认共用。多库同时工作时，可以在启动前为每个进程指定不同的 `ENCORE_CONFIG_DIR`。网页启动的任务随服务退出而停止领取新曲目。需要独立运行的批处理可以用下面的命令。
 
 ## 扫描与查询
 
@@ -65,7 +65,7 @@ python backend/main.py --music-dir "D:\Music" --rpm 2 --tpm 46000 --rpd 5 --conc
 python backend/embeddings.py run --music-dir "D:\Music" --rpm 6 --tpm 27000 --rpd 10 --concurrency 1 --limit 3
 ```
 
-命令行代理按 `SONORA_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 依次读取。未设置时探测 `127.0.0.1:7890`。需要直连可在子命令前传 `--proxy ""`。网页以「设置」为准，留空直连。`SONORA_MUSIC_DIR` 可覆盖默认音乐目录，网页已有配置优先。
+命令行代理按 `ENCORE_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 依次读取。未设置时探测 `127.0.0.1:7890`。需要直连可在子命令前传 `--proxy ""`。网页以「设置」为准，留空直连。`ENCORE_MUSIC_DIR` 可覆盖默认音乐目录，网页已有配置优先。
 
 ## 本地分析与扩展
 
@@ -79,6 +79,6 @@ python backend/tempo.py scan --backend dsp --workers 2 --limit 10
 
 副歌与节拍估算在本机完成。`dsp` 使用 FFmpeg、NumPy 和 SciPy。自动选择模式会尝试可用的可选节拍模型，失败后回退到 DSP。`--force` 会重新计算已有的对应结果。
 
-维护分类体系时，先阅读[标签设计说明](skills/sonora-taxonomy-designer/SKILL.md)。撰写首页声音特写可以参考[特写模板](skills/encore-sound-feature/assets/feature.template.json)。请在单独的数据库上试改，避免替换日常曲库中的分析结果。
+维护分类体系时，先阅读[标签设计说明](skills/encore-taxonomy-designer/SKILL.md)。撰写首页声音特写可以参考[特写模板](skills/encore-sound-feature/assets/feature.template.json)。请在单独的数据库上试改，避免替换日常曲库中的分析结果。
 
 所有主库写入任务必须通过同一份数据库的文件锁串行执行。查看器只读主库。不要在任务运行中复制单个数据库文件，备份请按[恢复步骤](README.md#备份升级与恢复)处理。

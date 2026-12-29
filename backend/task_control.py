@@ -10,7 +10,7 @@ _disconnected = threading.Event()
 
 def watch_controller() -> None:
     """Only web workers have a dedicated stdin pipe. Its owner closes it to stop the job."""
-    if os.environ.pop("SONORA_CONTROLLER_PIPE", "") != "1":
+    if os.environ.pop("ENCORE_CONTROLLER_PIPE", "") != "1":
         return
 
     def watch() -> None:
@@ -27,7 +27,7 @@ def stop_requested(flag: Path | None = None) -> bool:
     if _disconnected.is_set():
         return True
     if flag is None:
-        name = os.getenv("SONORA_STOP_FILE")
+        name = os.getenv("ENCORE_STOP_FILE")
         if not name:
             return False
         flag = Path(name)

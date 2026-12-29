@@ -1,4 +1,4 @@
-"""Editorial homepage curation engine for Encore · Sonora Atlas.
+"""Editorial homepage curation engine for Encore.
 
 Builds the three-layer discovery homepage strictly from the read-only in-memory
 ``MusicEngine`` and optional locally curated sound-feature JSON files (matching
@@ -754,15 +754,19 @@ def _build_collection_insights(
 
     # 1. Dominant Language Spread (e.g. "你的 N 首主力语种歌曲，散落在多种不同的声音里")
     lang_groups: dict[str, list[int]] = {}
+    lang_labels: dict[str, str] = {}
     for i in pool:
+        lid = (eng.tracks[i].get("language") or "").strip()
         lzh = (eng.tracks[i]["language_zh"] or "").strip()
-        if not lzh or lzh in ("未知", "纯音乐/无词"):
+        if not lid or not lzh or lid == "none_wordless" or lzh in ("未知", "纯音乐/无词"):
             continue
-        lang_groups.setdefault(lzh, []).append(i)
+        lang_groups.setdefault(lid, []).append(i)
+        lang_labels[lid] = lzh
 
     ordered_langs = sorted(lang_groups.items(), key=lambda x: -len(x[1]))
     if ordered_langs:
-        dom_lang, dom_idxs = ordered_langs[0]
+        dom_lang_id, dom_idxs = ordered_langs[0]
+        dom_lang = lang_labels[dom_lang_id]
         fam_buckets: dict[int, list[int]] = {}
         for i in dom_idxs:
             fam_buckets.setdefault(eng.tracks[i]["cluster_id"], []).append(i)
@@ -828,7 +832,7 @@ def _build_collection_insights(
                         "kind": "map",
                         "label": "按语言查看星图",
                         "color_mode": "lang",
-                        "filter_group": dom_lang,
+                        "filter_group": dom_lang_id,
                         "focus_id": None,
                         "query": None,
                     },
@@ -837,7 +841,8 @@ def _build_collection_insights(
 
     # 2. Cross-Language Sonic Overlap (top 2 vocal languages)
     if len(ordered_langs) >= 2 and feat_space.shape[1] > 0:
-        (lang_a, idxs_a), (lang_b, idxs_b) = ordered_langs[0], ordered_langs[1]
+        (lang_a_id, idxs_a), (lang_b_id, idxs_b) = ordered_langs[0], ordered_langs[1]
+        lang_a, lang_b = lang_labels[lang_a_id], lang_labels[lang_b_id]
         if len(idxs_a) >= 4 and len(idxs_b) >= 4:
             # Cap comparison matrix cleanly if a single language is gigantic
             sub_a = idxs_a[:900]
