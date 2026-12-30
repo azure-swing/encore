@@ -1,6 +1,7 @@
-import { api, esc } from "./utils.js";
+import { loading, reducedMotion, reveal } from "./motion.js";
+import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
-import { CLUSTER_PALETTE, QUAD_COLOR as QUAD_PALETTE, QUAD_ORDER } from "./palette.js";
+import { CLUSTER_PALETTE, moodQuadrant, QUAD_COLOR as QUAD_PALETTE, QUAD_ORDER } from "./palette.js";
 import { getCanvasTheme } from "./theme.js";
 import { drawSky, fitArtwork, starGlow } from "./press-art.js";
 
@@ -71,16 +72,6 @@ const FALLBACK_COLORS = [
   "#62c5e8", "#e89b5c", "#9fd16b", "#d97ee0", "#ec8cb8", "#e6cf6a", "#6a96e0", "#dce1ec",
 ];
 
-function computeQuad(p) {
-  const v = Array.isArray(p.mood_axes) && p.mood_axes.length === 5 ? Number(p.mood_axes[0]) : Number(p.valence ?? 2.5);
-  const e = Number.isFinite(Number(p.energy)) ? Number(p.energy) : 2.75;
-  const dv = v - 2.5;
-  const de = e - 2.75;
-  if (Math.abs(dv) < 0.3 && Math.abs(de) < 0.3) return "平和";
-  if (dv >= 0) return de >= 0 ? "热烈" : "惬意";
-  return de >= 0 ? "激荡" : "忧郁";
-}
-
 function computeBpmBandId(bpm) {
   if (typeof bpm !== "number" || !Number.isFinite(bpm) || bpm <= 0) return "unknown";
   if (bpm < 90) return "slow";
@@ -91,7 +82,8 @@ function computeBpmBandId(bpm) {
 }
 
 export class MapView {
-  constructor(rootEl, { onRoam }) {
+  constructor(rootEl, { onRoam, onClearPlaylist }) {
+    this.onClearPlaylist = onClearPlaylist;
     this.root = rootEl;
     this.onRoam = onRoam;
     this.data = null;
@@ -100,6 +92,7 @@ export class MapView {
     this.projection = "tsne"; // tsne | pca | isomap | mds | spectral | lle | ica
     this.projCache = new Map();
     this.projLoading = null;
+    this.projectionRequest = 0;
     this.curPos3D = null;
     this.xAxis = "embed";
     this.yAxis = "embed";
@@ -216,29 +209,32 @@ export class MapView {
     };
 
     // 1. Song families (using high-contrast CLUSTER_PALETTE override)
-    const cKeys = pts.map((p) => String(p.c));
-    this.colorGroups.cluster = clusters.map((c, idx) => ({
+    const cKeys = pts.map(p => p.has_tags || p.has_embedding ? String(p.c) : "local");
+    this.colorGroups.cluster = clusters.filter(c => c.sound_count !== 0).map(c => ({
       key: String(c.id),
       label: c.name,
-      color: CLUSTER_PALETTE[idx % CLUSTER_PALETTE.length] || c.color,
-      count: c.count,
+      color: CLUSTER_PALETTE[c.id % CLUSTER_PALETTE.length] || c.color,
       cx: c.cx,
       cy: c.cy,
+      cx3: c.cx3,
+      cz3: c.cz3,
     }));
+    if (cKeys.includes("local")) {
+      this.colorGroups.cluster.push({ key: "local", label: "未分析", color: "#929bb0" });
+    }
+    const familyByKey = new Map(this.colorGroups.cluster.map(g => [g.key, g]));
     this.ptGroupKey.cluster = cKeys;
-    this.ptGroupLabel.cluster = pts.map((p) => clusters[p.c]?.name || "");
-    this.ptGroupColor.cluster = pts.map(
-      (p) => CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || clusters[p.c]?.color || "#7c7c86"
-    );
+    this.ptGroupLabel.cluster = cKeys.map(key => familyByKey.get(key)?.label || "");
+    this.ptGroupColor.cluster = cKeys.map(key => familyByKey.get(key)?.color || "#929bb0");
 
     // 2. Mood quadrants (absolute anchors matching Library view)
-    buildCategorical("quad", computeQuad, (_p, k) => k, QUAD_PALETTE, QUAD_ORDER);
+    buildCategorical("quad", p => moodQuadrant(p) || "未测", (_p, k) => k, { ...QUAD_PALETTE, 未测: "#9da4ad" }, QUAD_ORDER);
 
     // 3. Atmosphere tags (stable mood_tag ID)
     buildCategorical(
       "mood",
-      (p) => (p.mood_id && p.mood_id.trim()) || "__default__",
-      (p) => (p.mood && p.mood.trim()) || "常规氛围",
+      (p) => (p.mood_id && p.mood_id.trim()) || (p.has_tags ? "__default__" : "__unknown__"),
+      (p) => (p.mood && p.mood.trim()) || (p.has_tags ? "常规氛围" : "未测"),
       palettes.mood || {},
       null,
       "__default__"
@@ -310,7 +306,7 @@ export class MapView {
       }
       const vals = [];
       for (const p of pts) {
-        const v = Number(def.get(p));
+        const v = def.get(p);
         if (Number.isFinite(v)) vals.push(v);
       }
       if (!vals.length) {
@@ -339,8 +335,8 @@ export class MapView {
     }
     const def = AXIS_BY_KEY[defKey];
     const r = this.axisRanges[defKey];
-    const raw = def?.get ? Number(def.get(p)) : NaN;
-    if (!r || !Number.isFinite(raw)) return isY ? -1.04 : -1.04;
+    const raw = def?.get ? def.get(p) : NaN;
+    if (!r || !Number.isFinite(raw)) return -1.04;
     const t = Math.max(0, Math.min(1, (raw - r.min) / (r.max - r.min)));
     // Canvas Y grows downward, so high Y values map to negative world Y (top)
     const span = t * 1.9 - 0.95;
@@ -366,7 +362,8 @@ export class MapView {
   _animateToAxes() {
     if (this._rangesDataRef !== this.data) this._buildAxisRanges();
     const target = this._computeTargetPos(this.xAxis, this.yAxis);
-    if (!this.curPos || this.curPos.length !== target.length) {
+    if (reducedMotion.matches || !this.curPos || this.curPos.length !== target.length) {
+      this.animToken++;
       this.curPos = target;
       this.targetPos = target;
       this.draw();
@@ -381,7 +378,7 @@ export class MapView {
 
     const step = (now) => {
       if (token !== this.animToken) return;
-      const p = Math.min(1, (now - t0) / dur);
+      const p = reducedMotion.matches || !this.root.classList.contains("active") ? 1 : Math.min(1, (now - t0) / dur);
       const e = 1 - Math.pow(1 - p, 3);
       for (let i = 0; i < this.curPos.length; i++) {
         this.curPos[i] = from[i] + (target[i] - from[i]) * e;
@@ -412,7 +409,7 @@ export class MapView {
       if (typeof p.x3 === "number" && typeof p.y3 === "number" && typeof p.z3 === "number") {
         return [p.x3, p.y3, p.z3];
       }
-      const ez = Number.isFinite(Number(p.energy)) ? (Number(p.energy) - 2.75) / 1.8 : 0;
+      const ez = Number.isFinite(p.energy) ? (p.energy - 2.75) / 1.8 : 0;
       return [p.x, p.y, Math.max(-0.95, Math.min(0.95, ez))];
     }
     const [wx, wy] = this._ptCoords(idx);
@@ -421,7 +418,7 @@ export class MapView {
         ? this.curPos3D[idx * 3 + 2]
         : typeof p.z3 === "number" && Number.isFinite(p.z3)
           ? p.z3
-          : Math.max(-0.95, Math.min(0.95, ((Number(p.energy) || 2.75) - 2.75) / 1.8));
+          : Math.max(-0.95, Math.min(0.95, ((p.energy ?? 2.75) - 2.75) / 1.8));
     return [wx, wy, wz];
   }
 
@@ -436,7 +433,7 @@ export class MapView {
         out[i * 3 + 1] = p.y3;
         out[i * 3 + 2] = p.z3;
       } else {
-        const ez = Number.isFinite(Number(p.energy)) ? (Number(p.energy) - 2.75) / 1.8 : 0;
+        const ez = Number.isFinite(p.energy) ? (p.energy - 2.75) / 1.8 : 0;
         out[i * 3] = p.x;
         out[i * 3 + 1] = p.y;
         out[i * 3 + 2] = Math.max(-0.95, Math.min(0.95, ez));
@@ -446,20 +443,30 @@ export class MapView {
   }
 
   async _setProjection(method) {
-    if (!this.data || !method || method === this.projection || this.projLoading === method) return;
+    if (!this.data || !method || this.projLoading === method) return;
+    const request = ++this.projectionRequest;
     const projSel = this.root.querySelector("#map-proj-select");
+    const status = this.root.querySelector(".map-busy");
+    if (method === this.projection) {
+      this.projLoading = null;
+      projSel?.classList.remove("is-loading");
+      status.hidden = true;
+      return;
+    }
     this.projLoading = method;
-    if (projSel) projSel.classList.add("is-loading");
+    projSel?.classList.add("is-loading");
+    status.hidden = false;
 
     try {
       let payload = this.projCache.get(method);
       if (!payload) {
         payload = await api(`/api/galaxy/projection?method=${encodeURIComponent(method)}`);
+        if (request !== this.projectionRequest) return;
         this.projCache.set(method, payload);
       }
-      if (this.projLoading !== method) return;
+      if (request !== this.projectionRequest) return;
+      if (payload.coords_2d?.length !== this.data.points.length) throw new Error("曲库已更新，请刷新后再切换投影");
       this.projection = method;
-      if (projSel) projSel.classList.remove("is-loading");
 
       this._syncMapControls();
       const pts = this.data.points;
@@ -515,7 +522,7 @@ export class MapView {
       const t0 = performance.now();
       const step = (now) => {
         if (token !== this.animToken) return;
-        const p = Math.min(1, (now - t0) / dur);
+        const p = reducedMotion.matches || !this.root.classList.contains("active") ? 1 : Math.min(1, (now - t0) / dur);
         const e = 1 - Math.pow(1 - p, 3);
         for (let i = 0; i < this.curPos.length; i++) {
           this.curPos[i] = from2[i] + (target2[i] - from2[i]) * e;
@@ -528,10 +535,15 @@ export class MapView {
       };
       this.rafId = requestAnimationFrame(step);
     } catch (err) {
-      console.warn("[projection] switch failed:", err);
-      if (projSel) projSel.classList.remove("is-loading");
+      if (request !== this.projectionRequest) return;
+      this._syncMapControls();
+      toast(err.message || "星图投影切换失败");
     } finally {
-      if (this.projLoading === method) this.projLoading = null;
+      if (request === this.projectionRequest) {
+        this.projLoading = null;
+        projSel?.classList.remove("is-loading");
+        status.hidden = true;
+      }
     }
   }
 
@@ -713,14 +725,33 @@ export class MapView {
     this.draw();
   }
 
+  setGalaxy(data) {
+    // Projection coordinates change in place. Leave the home miniature untouched.
+    this.projectionRequest++;
+    this.animToken++;
+    this.projCache.clear();
+    this.projLoading = null;
+    this.projection = "tsne";
+    this.data = { ...data, points: data.points.map(p => ({ ...p })), clusters: (data.clusters || []).map(c => ({ ...c })) };
+    this.idMap = new Map(this.data.points.map(p => [p.id, p]));
+    this.curPos = this.curPos3D = this.fieldCache = null;
+    this.selected = this.hovered = null;
+    this.route = [];
+    if (!this.canvas) {
+      this.renderShell();
+    } else {
+      this.root.querySelector(".map-busy").hidden = true;
+      this.root.querySelector("#map-proj-select")?.classList.remove("is-loading");
+      this._renderChips();
+      this._syncPlaylistPill();
+      this._updateCard();
+      this.setRoute([]);
+    }
+  }
+
   async ensureLoaded(focusTrackId = null) {
     if (!this.data) {
-      this.data = await api("/api/galaxy");
-      this.idMap.clear();
-      for (const p of this.data.points) this.idMap.set(p.id, p);
-      this._buildAxisRanges();
-      this._buildColorGroups();
-      this.renderShell();
+      this.setGalaxy(await api("/api/galaxy"));
     } else {
       if (this._rangesDataRef !== this.data) this._buildAxisRanges();
       if (this._groupsDataRef !== this.data) {
@@ -746,6 +777,10 @@ export class MapView {
       this._updateCard();
     }
     this.draw();
+    // Only the sky moves. Keep the interactive canvas aligned with hit testing.
+    reveal(this.root, ".map-sky", { from: { scale: "1.075", opacity: .25 }, duration: 720 });
+    reveal(this.root, "#galaxy-canvas", { from: { opacity: .15 }, duration: 510 });
+    reveal(this.root, ".map-signature", { from: { translate: "0 13px", opacity: 0 }, delay: 100, duration: 470 });
   }
 
   async openWithPreset({ colorMode = null, filterGroup = null, focusId = null } = {}) {
@@ -806,25 +841,64 @@ export class MapView {
     const group = this.colorGroups[this.colorMode]?.find((g) => g.key === this.filterGroup);
     if (current) {
       current.hidden = !group;
-      current.textContent = group ? `${group.label}  ×` : "";
+      current.querySelector("span").textContent = group?.label || "";
       current.title = group ? `清除筛选 · ${group.label}` : "";
+      current.setAttribute("aria-label", current.title);
     }
     for (const btn of this.root.querySelectorAll(".map-vmode-panel button, .map-chip")) {
       btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
     }
   }
 
+  // Recompute on filter changes, never in the orbit loop. The legend shows
+  // the choices before selecting one group, just like the library compass.
+  _syncHighlights() {
+    const points = this.data.points;
+    const keys = this.ptGroupKey[this.colorMode];
+    const labels = this.ptGroupLabel[this.colorMode];
+    const scope = this.playlistFilter?.idSet;
+    const q = this.search;
+    const counts = new Map();
+    const matches = this.highlighted = new Uint8Array(points.length);
+    let total = 0;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (scope && !scope.has(p.id)) continue;
+      if (q && ![p.title, p.artist, p.album, p.mood, labels[i]].some(s => s?.toLowerCase().includes(q))) continue;
+      const key = keys[i];
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (this.filterGroup !== null && this.filterGroup !== key) continue;
+      matches[i] = 1;
+      total++;
+    }
+    this.hovered = null;
+    if (this.selected && !matches[this.indexById?.get(this.selected.id)] && !this.route.includes(this.selected)) {
+      this.selected = null;
+      this._updateCard();
+    }
+    const summary = this.root.querySelector("#map-match-count");
+    summary.textContent = q || this.filterGroup !== null ? `高亮 ${total.toLocaleString()} 首` : "";
+    this.root.querySelectorAll(".map-chip").forEach(btn => {
+      const count = counts.get(btn.dataset.gkey) || 0;
+      btn.querySelector(".map-chip-cnt").textContent = count;
+      btn.title = `${btn.querySelector(".map-chip-lbl").textContent} · ${count} 首`;
+      btn.disabled = count === 0 && btn.dataset.gkey !== this.filterGroup;
+    });
+  }
+
   _renderChips() {
     const bar = this.root.querySelector("#map-chips-bar");
     if (!bar) return;
+    if (this._groupsDataRef !== this.data) this._buildColorGroups();
     const groups = this.colorGroups[this.colorMode] || [];
+    if (!groups.some(g => g.key === this.filterGroup)) this.filterGroup = null;
     bar.innerHTML = groups
       .map(
         (g) => `
-      <button class="map-chip ${this.filterGroup === g.key ? "active" : ""}" data-gkey="${esc(g.key)}" title="${esc(g.label)} · ${g.count} 首">
+      <button class="map-chip ${this.filterGroup === g.key ? "active" : ""}" data-gkey="${esc(g.key)}">
         <span class="map-chip-dot" style="background:${starlight(g.color)}"></span>
         <span class="map-chip-lbl">${esc(g.label)}</span>
-        <span class="map-chip-cnt tnum">${g.count}</span>
+        <span class="map-chip-cnt tnum"></span>
       </button>`
       )
       .join("");
@@ -836,11 +910,12 @@ export class MapView {
         bar.querySelectorAll(".map-chip").forEach((c) => {
           c.classList.toggle("active", c.dataset.gkey === this.filterGroup);
         });
+        this._syncHighlights();
         this._syncMapControls();
         this._measureHud();
         if (this.filterGroup !== null && this.colorMode === "cluster" && this._isEmbedView()) {
           const grp = (this.colorGroups.cluster || []).find((g) => g.key === this.filterGroup);
-          if (this.viewMode === "3d" && grp) {
+          if (this.viewMode === "3d" && Number.isFinite(grp?.cx)) {
             const tx = typeof grp.cx3 === "number" ? grp.cx3 : grp.cx;
             const tz = typeof grp.cz3 === "number" ? grp.cz3 : 0;
             this.yaw = Math.atan2(-tx, Math.max(0.05, Math.abs(tz) < 0.05 ? 0.5 : -tz));
@@ -855,6 +930,7 @@ export class MapView {
         this.draw();
       });
     });
+    this._syncHighlights();
     this._syncMapControls();
     this._measureHud();
   }
@@ -979,7 +1055,7 @@ export class MapView {
       this.hovered = this.selected = null;
       this._updateCard();
     }
-    if (pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0) {
+    if (Array.isArray(pl?.track_ids)) {
       this.playlistFilter = {
         id: pl.id,
         name: pl.name,
@@ -988,6 +1064,7 @@ export class MapView {
     } else {
       this.playlistFilter = null;
     }
+    this._syncHighlights();
     this._syncPlaylistPill();
     this.draw();
   }
@@ -995,17 +1072,23 @@ export class MapView {
   _syncPlaylistPill() {
     const slot = this.root.querySelector("#map-pl-pill-slot");
     if (!slot) return;
+    const signature = this.root.querySelector(".map-signature span");
+    const total = this.data.points.length.toLocaleString();
     if (!this.playlistFilter) {
+      signature.textContent = `${total} 首 · 滚轮放大看封面`;
       slot.innerHTML = "";
       this._measureHud();
       return;
     }
-    slot.innerHTML = `<span class="map-pl-pill"><span>歌单：${esc(this.playlistFilter.name)} (${this.playlistFilter.idSet.size})</span><button id="map-pl-clear" type="button" title="清除歌单筛选">×</button></span>`;
+    const inScope = [...this.playlistFilter.idSet].filter(id => this.idMap.has(id)).length;
+    signature.textContent = `歌单 ${inScope.toLocaleString()} 首 · 全库 ${total} 首`;
+    slot.innerHTML = `<span class="map-pl-pill" title="${esc(this.playlistFilter.name)} · ${inScope} 首">
+      <span>歌单：${esc(this.playlistFilter.name)}</span><b class="tnum">${inScope}</b>
+      <button id="map-pl-clear" type="button" aria-label="清除歌单筛选" title="清除歌单筛选">×</button>
+    </span>`;
     this._measureHud();
     slot.querySelector("#map-pl-clear")?.addEventListener("click", () => {
-      this.playlistFilter = null;
-      this._syncPlaylistPill();
-      this.draw();
+      this.onClearPlaylist();
     });
   }
 
@@ -1017,6 +1100,7 @@ export class MapView {
         <canvas class="map-nebula" hidden aria-hidden="true"></canvas>
         <canvas id="galaxy-canvas"></canvas>
         <div class="map-families" hidden></div>
+        <div class="map-busy" hidden>${loading("正在计算投影…", "orbit")}</div>
         <div class="map-signature">
           <div><i lang="en">Astra</i> 星图</div>
           <span>${this.data.points.length.toLocaleString()} 首 · 滚轮放大看封面</span>
@@ -1026,8 +1110,8 @@ export class MapView {
           <div class="map-hud-row">
             <div class="map-panel map-search-panel">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-3)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-              <input class="map-search-input" id="map-search" placeholder="高亮歌名、艺人或分组…" aria-label="在星图中查找" />
-              <button class="map-inline-btn" id="map-reset-btn" type="button">重置</button>
+              <input class="map-search-input" id="map-search" type="search" placeholder="歌名、艺人、专辑或分组…" aria-label="在星图中查找" />
+              <button class="map-inline-btn" id="map-reset-btn" type="button" title="重置星图视角和条件，保留当前歌单">重置</button>
             </div>
 
             <div class="map-panel map-vmode-panel" aria-label="视图维度">
@@ -1087,7 +1171,7 @@ export class MapView {
 
             <div class="map-active-filters">
               <div id="map-pl-pill-slot"></div>
-              <button id="map-group-current" type="button" hidden title="清除分组筛选"></button>
+              <button id="map-group-current" type="button" hidden title="清除分组筛选"><span></span>×</button>
             </div>
           </div>
           <div id="map-route" hidden></div>
@@ -1097,6 +1181,7 @@ export class MapView {
           <details class="map-legend">
             <summary title="展开或收起图例">
               <span id="map-legend-label"></span>
+              <span id="map-match-count" class="tnum" role="status"></span>
               <svg class="map-chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
             </summary>
             <div class="map-chips-bar" id="map-chips-bar"></div>
@@ -1167,6 +1252,7 @@ export class MapView {
     this._shellObserver.observe(shell.querySelector(".map-hud-top"));
     this.root.querySelector("#map-search").addEventListener("input", (e) => {
       this.search = e.target.value.trim().toLowerCase();
+      this._syncHighlights();
       this.draw();
     });
 
@@ -1185,7 +1271,6 @@ export class MapView {
       this.velYaw = 0;
       this.velPitch = 0;
       this.filterGroup = null;
-      this.playlistFilter = null;
       this.search = "";
       const sIn = this.root.querySelector("#map-search");
       if (sIn) sIn.value = "";
@@ -1293,8 +1378,8 @@ export class MapView {
             const dpitch = dy * 0.0062;
             this.yaw += dyaw;
             this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch + dpitch));
-            this.velYaw = dyaw * 0.6;
-            this.velPitch = dpitch * 0.6;
+            this.velYaw = reducedMotion.matches ? 0 : dyaw * 0.6;
+            this.velPitch = reducedMotion.matches ? 0 : dpitch * 0.6;
           }
           this.draw();
           return;
@@ -1402,6 +1487,7 @@ export class MapView {
       // _projected3d is sorted back-to-front; scan reverse for top-most visible CD cover
       for (let i = this._projected3d.length - 1; i >= 0; i--) {
         const it = this._projected3d[i];
+        if (it.dimmed && !it.isFocus) continue;
         const half = Math.max(8, it.size * 0.52);
         if (Math.abs(mx - it.sx) <= half && Math.abs(my - it.sy) <= half) {
           return it.p;
@@ -1417,6 +1503,7 @@ export class MapView {
     let bestD2 = 11 * 11;
     const pts = this.data.points;
     for (let i = 0; i < pts.length; i++) {
+      if (!this.highlighted[i]) continue;
       const [wx, wy] = this._ptCoords(i);
       const [sx, sy] = this._worldToScreen(wx, wy);
       const dx = sx - mx;
@@ -1463,23 +1550,10 @@ export class MapView {
       if (!pr) continue;
       depths.push(pr.z);
 
-      const gk = gKeys[i];
       const glblText = gLabels[i] || "";
       const col = gColors[i] || "#7c7c86";
-      let dimmed = false;
-      const outOfPlaylist = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
-      if (outOfPlaylist) dimmed = true;
-      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
-      let matched = false;
-      if (q && !outOfPlaylist) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : glblText;
-        matched =
-          p.title.toLowerCase().includes(q) ||
-          p.artist.toLowerCase().includes(q) ||
-          (p.mood || "").toLowerCase().includes(q) ||
-          glbl.toLowerCase().includes(q);
-        if (!matched) dimmed = true;
-      }
+      const dimmed = !this.highlighted[i];
+      const matched = Boolean(q && !dimmed);
 
       const isFocus = Boolean(focus && focus.id === p.id);
       let size = Math.max(9, Math.min(72, 20 * pr.persp * Math.pow(this.zoom3d, 0.45)));
@@ -1490,7 +1564,7 @@ export class MapView {
       const pad = size + 16;
       if (pr.sx < -pad || pr.sx > this.w + pad || pr.sy < -pad || pr.sy > this.h + pad) continue;
 
-      items.push({ i, p, sx: pr.sx, sy: pr.sy, z: pr.z, persp: pr.persp, size, col, gk, glbl: glblText, dimmed, matched, isFocus, outOfPlaylist });
+      items.push({ i, p, sx: pr.sx, sy: pr.sy, z: pr.z, persp: pr.persp, size, col, glbl: glblText, dimmed, matched, isFocus });
     }
 
     // Painter's algorithm: farthest first, keep focused cover last on top
@@ -1804,7 +1878,7 @@ export class MapView {
 
     if (this.viewMode === "3d") {
       this._draw3D(ctx, pts, idxById, gKeys, gColors);
-      this._drawMiniMap3D(pts, gKeys, gColors);
+      this._drawMiniMap3D(pts, gColors);
       return;
     }
 
@@ -1901,23 +1975,10 @@ export class MapView {
       const [sx, sy] = this._worldToScreen(wx, wy);
       if (sx < -20 || sx > this.w + 20 || sy < -20 || sy > this.h + 20) continue;
 
-      const gk = gKeys[i];
       const col = starlight(gColors[i] || ct.accent);
-
-      let dimmed = false;
       const outOfPlaylist = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
-      if (outOfPlaylist) dimmed = true;
-      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
-      let matched = false;
-      if (q && !outOfPlaylist) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gLabels[i] || "");
-        matched =
-          p.title.toLowerCase().includes(q) ||
-          p.artist.toLowerCase().includes(q) ||
-          (p.mood || "").toLowerCase().includes(q) ||
-          glbl.toLowerCase().includes(q);
-        if (!matched) dimmed = true;
-      }
+      const dimmed = !this.highlighted[i];
+      const matched = Boolean(q && !dimmed);
 
       const isFocus = Boolean(focus && focus.id === p.id);
       if (!dimmed || isFocus || matched) {
@@ -1965,6 +2026,7 @@ export class MapView {
       ctx.font = '600 11px "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif';
       const items = [];
       for (const c of this.data.clusters) {
+        if (c.sound_count === 0) continue;
         if (this.filterGroup !== null && this.filterGroup !== String(c.id)) continue;
         const [sx, sy] = this._worldToScreen(c.cx, c.cy);
         if (sx < this._railWidth || sx > this.w - 30 || sy < this._hudHeight || sy > this.h - 32) continue;
@@ -1972,7 +2034,7 @@ export class MapView {
         const tw = ctx.measureText(c.name).width;
         const bw = tw + 16;
         const bh = 20;
-        items.push({ id: c.id, name: c.name, col, count: c.count, x: sx, y: sy, w: bw, h: bh });
+        items.push({ id: c.id, name: c.name, col, count: c.sound_count ?? c.count, x: sx, y: sy, w: bw, h: bh });
       }
       const indexVisible = header && !this.root.querySelector(".map-legend").open &&
         this._drawFamilyIndex(ctx, items, activeDraw);
@@ -2042,7 +2104,7 @@ export class MapView {
       const fmtTipAxis = (k) => {
         const def = AXIS_BY_KEY[k];
         if (!def || k === "embed" || !def.get) return null;
-        const v = Number(def.get(p));
+        const v = def.get(p);
         if (!Number.isFinite(v)) return `${def.label}:未测`;
         const d = typeof def.digits === "number" ? def.digits : 2;
         return `${def.label}:${v.toFixed(d)}${def.unit || ""}`;
@@ -2068,7 +2130,7 @@ export class MapView {
     }
   }
 
-  _drawMiniMap3D(pts, gKeys, gColors) {
+  _drawMiniMap3D(pts, gColors) {
     const mctx = this.minimapCtx;
     if (!mctx) return;
     const S = 136;
@@ -2101,29 +2163,15 @@ export class MapView {
 
     // Draw albums as tiny depth-sorted dots
     const q = this.search;
-    const focus = this.hovered || this.selected;
     const gLabels = this.ptGroupLabel[this.colorMode] || gKeys;
     const dots = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       const [wx, wy, wz] = this._ptCoords3D(i);
       const [sx, sy, z] = proj(wx, wy, wz);
-      const gk = gKeys[i];
       const col = gColors[i] || "#7c7c86";
-      let dimmed = false;
-      const outOfPl = Boolean(this.playlistFilter && !this.playlistFilter.idSet.has(p.id));
-      if (outOfPl) dimmed = true;
-      if (this.filterGroup !== null && gk !== this.filterGroup) dimmed = true;
-      let matched = false;
-      if (q && !outOfPl) {
-        const glbl = this.colorMode === "cluster" ? (this.data.clusters[p.c]?.name || "") : (gLabels[i] || "");
-        matched =
-          p.title.toLowerCase().includes(q) ||
-          p.artist.toLowerCase().includes(q) ||
-          (p.mood || "").toLowerCase().includes(q) ||
-          glbl.toLowerCase().includes(q);
-        if (!matched) dimmed = true;
-      }
+      const dimmed = !this.highlighted[i];
+      const matched = Boolean(q && !dimmed);
       const isFocus = Boolean(focus && focus.id === p.id);
       dots.push([sx, sy, z, col, dimmed, matched, isFocus]);
     }
@@ -2221,9 +2269,9 @@ export class MapView {
       return;
     }
     const p = this.selected;
-    const c = this.data.clusters[p.c];
-    const famCol = CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || c.color;
     const idx = this.data.points.indexOf(p);
+    const famCol = this.ptGroupColor.cluster[idx];
+    const family = this.ptGroupLabel.cluster[idx];
     const activeLbl = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupLabel[this.colorMode]?.[idx] : null;
     const activeCol = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupColor[this.colorMode]?.[idx] : null;
     card.classList.remove("hidden");
@@ -2237,7 +2285,7 @@ export class MapView {
         <button class="icon-btn" id="map-card-close" style="width:26px;height:26px;">×</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px;">
-        <span class="chip" style="border-color:color-mix(in srgb, ${famCol} 42%, transparent);color:color-mix(in srgb, ${famCol} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix))">${esc(c.name)}</span>
+        <span class="chip" style="border-color:color-mix(in srgb, ${famCol} 42%, transparent);color:color-mix(in srgb, ${famCol} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix))">${esc(family)}</span>
         ${activeLbl && activeCol ? `<span class="chip" style="border-color:color-mix(in srgb, ${activeCol} 42%, transparent);color:color-mix(in srgb, ${activeCol} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix))">${esc(activeLbl)}</span>` : ""}
         ${p.mood && activeLbl !== p.mood ? `<span class="chip">${esc(p.mood)}</span>` : ""}
         ${p.bpm ? `<span class="chip tnum">${Math.round(p.bpm)} BPM</span>` : ""}

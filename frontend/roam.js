@@ -1,3 +1,6 @@
+import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
+import { loading, reducedMotion, reveal } from "./motion.js";
+import { bindFavorite } from "./favorites.js";
 import { api, applyCoverAmbient, downloadExport, esc, toast } from "./utils.js";
 import { ORBIT_BAND_COUNT, ORBIT_BAR_COUNT, buildOrbitSvgModel, orbitGeometry } from "./press-art.js";
 import { extractSoftGalleryTint } from "./cover-tint.js";
@@ -124,7 +127,7 @@ export class RoamView {
     this._orbitRaf = 0;
     this._orbitLastTs = 0;
     this._orbitViewObs = null;
-    this._orbitReduced = matchMedia("(prefers-reduced-motion: reduce)");
+    this._orbitReduced = reducedMotion;
 
     const syncPlaying = (cur, playing) => {
       const disc = this.root.querySelector(".center-disc");
@@ -147,12 +150,11 @@ export class RoamView {
   }
 
   setPlaylistScope(pl) {
-    if (this.activePlaylist?.id !== pl?.id) {
-      this.loadId++;
-      this.trail = [];
-      this.data = null;
-    }
-    this.activePlaylist = pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0 ? pl : null;
+    if (this.activePlaylist === pl) return;
+    this.activePlaylist = pl;
+    this.loadId++;
+    this.trail = [];
+    this.data = null;
   }
 
   async load(trackId, { lens = null, recordTrail = true } = {}) {
@@ -192,31 +194,34 @@ export class RoamView {
     }
 
     const move = prevId && prevId !== trackId && this.root.classList.contains("active")
-      && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      && !reducedMotion.matches;
     const source = move && this.root.querySelector(`.nb-node[data-track-id="${Number(trackId)}"] .nb-avatar`)?.getBoundingClientRect();
     applyCoverAmbient(res.center.cover_url);
     this._updateStageTint(res.center);
     this.render();
-    if (move) this._arrive(source);
+    if (move || (!prevId && !this._orbitReduced.matches)) this.arrive(source);
+    if (!prevId) {
+      reveal(this.root, ".orbit-print", { from: { scale: ".83", opacity: 0 }, duration: 600 });
+      reveal(this.root, ".orbit-mark", { from: { translate: "-14px 0", opacity: .1 } });
+    }
   }
 
-  _arrive(source) {
+  arrive(source) {
     const disc = this.root.querySelector(".center-disc");
+    if (!disc || this._orbitReduced.matches) return;
     const target = disc.getBoundingClientRect();
     if (!target.width) return;
     const dx = source ? source.left - target.left + (source.width - target.width) / 2 : 0;
     const dy = source ? source.top - target.top + (source.height - target.height) / 2 : 0;
     const scale = source ? source.width / target.width : .84;
     const easing = "cubic-bezier(.18,.82,.22,1)";
-    disc.animate([
-      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: source ? 1 : .6 },
-      { transform: "translate(0, 0) scale(1)", opacity: 1 },
-    ], { duration: source ? 460 : 290, easing });
-    this.root.querySelectorAll(".nb-avatar-wrap").forEach((el, i) => {
-      el.animate([
-        { transform: "translateY(14%) scale(.85)", opacity: 0 },
-        { transform: "translateY(0) scale(1)", opacity: 1 },
-      ], { duration: 340, delay: 85 + i * 22, easing, fill: "backwards" });
+    reveal(this.root, ".center-disc", {
+      from: { translate: `${dx}px ${dy}px`, scale, opacity: source ? 1 : .6 },
+      duration: source ? 460 : 290, easing,
+    });
+    reveal(this.root, ".nb-avatar-wrap", {
+      from: { translate: "0 14%", scale: .85, opacity: 0 },
+      duration: 340, delay: 85, step: 22, limit: 8, easing,
     });
   }
 
@@ -277,7 +282,7 @@ export class RoamView {
 
   render() {
     if (!this.data) {
-      this.root.innerHTML = `<div class="container muted">正在载入漫游星域…</div>`;
+      this.root.innerHTML = loading("正在寻找相近的歌曲…", "orbit");
       return;
     }
     const { center, neighbors } = this.data;
@@ -385,8 +390,8 @@ export class RoamView {
               ${esc(center.cluster_name)}
             </span>
             <div style="display:flex;gap:4px;">
-              <button class="icon-btn ${center.user?.favorite ? "active-heart" : ""}" id="insp-fav" title="收藏">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="${center.user?.favorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
+              <button class="icon-btn" id="insp-fav" title="收藏">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
               </button>
               <button class="icon-btn ${center.user?.important ? "active-star" : ""}" id="insp-imp" title="对我很重要">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="${center.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
@@ -505,8 +510,7 @@ export class RoamView {
         </details>
 
         <div style="margin-top:16px;">
-          <h4 class="profile-block-title">备注</h4>
-          <textarea class="note-textarea" id="insp-note-input" placeholder="写一句属于这首歌的记忆…">${esc(center.user?.note || "")}</textarea>
+          ${noteEditor("insp-note-input", center, "写一句属于这首歌的记忆…")}
         </div>
       `;
     }
@@ -636,28 +640,8 @@ export class RoamView {
       downloadExport("/api/export/m3u", this.trail.map((t) => t.id), "encore_journey", "m3u8");
     });
 
-    this.root.querySelector("#insp-fav")?.addEventListener("click", async () => {
-      const nextFav = !center.user?.favorite;
-      try {
-        const res = await api(`/api/user/track/${center.id}`, { method: "POST", body: JSON.stringify({ favorite: nextFav }) });
-        center.user = res.user;
-        toast(nextFav ? "已收藏这首歌" : "已取消收藏");
-        this.render();
-      } catch (err) {
-        toast(err.message || "保存失败");
-      }
-    });
-    this.root.querySelector("#insp-imp")?.addEventListener("click", async () => {
-      const nextImp = !center.user?.important;
-      try {
-        const res = await api(`/api/user/track/${center.id}`, { method: "POST", body: JSON.stringify({ important: nextImp }) });
-        center.user = res.user;
-        toast(nextImp ? "已标记为「对我很重要」" : "已取消标记");
-        this.render();
-      } catch (err) {
-        toast(err.message || "保存失败");
-      }
-    });
+    bindFavorite(this.root.querySelector("#insp-fav"), center.id);
+    bindImportant(this.root.querySelector("#insp-imp"), center);
 
     this.root.querySelectorAll(".insp-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
@@ -724,25 +708,7 @@ export class RoamView {
       });
     });
 
-    const noteEl = this.root.querySelector("#insp-note-input");
-    if (noteEl) {
-      let timer = null;
-      noteEl.addEventListener("input", () => {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-          try {
-            const res = await api(`/api/user/track/${center.id}`, {
-              method: "POST",
-              body: JSON.stringify({ note: noteEl.value }),
-            });
-            center.user = res.user;
-            toast("备注已保存");
-          } catch (err) {
-            toast(err.message || "备注保存失败");
-          }
-        }, 550);
-      });
-    }
+    bindNote(this.root, center.id);
 
     // Clicking shared or profile tags jumps straight to Curiosity Query!
     this.root.querySelectorAll("[data-tag-id]").forEach((el) => {

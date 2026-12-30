@@ -415,6 +415,14 @@
 .score-bar-fill { height: 100%; border-radius: 99px; background: var(--bar-color, var(--accent)); transition: width 320ms var(--ease); }
 .score-bar-num { text-align: right; color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
 
+.note-heading {
+  display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px;
+  font-size: var(--fs-xs); color: var(--ink-3);
+}
+.note-heading .profile-block-title { margin: 0 auto 0 0; }
+.track-note.has-error :is(.note-status,.note-length) { color: var(--danger, #c4543b); }
+.note-length { white-space: nowrap; }
+.track-note:not(:focus-within,:hover,.has-error) .note-length { display: none; }
 .note-textarea {
   width: 100%;
   min-height: 72px;

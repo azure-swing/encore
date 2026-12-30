@@ -807,8 +807,10 @@ class MusicEngine:
             t["y3"] = coords_3d[idx][1]
             t["z3"] = coords_3d[idx][2]
             t["cluster_id"] = cluster_ids[idx]
-            t["cluster_name"] = self.clusters[cluster_ids[idx]]["name"]
-            t["cluster_color"] = self.clusters[cluster_ids[idx]]["color"]
+            # A location on the map alone is not a sound classification.
+            family = self.clusters[cluster_ids[idx]] if t["has_tags"] or t["has_embedding"] else None
+            t["cluster_name"] = family["name"] if family else "本地曲目"
+            t["cluster_color"] = family["color"] if family else "#929bb0"
             t["outlier_score"] = round(float(self.outlier_scores[idx]), 4)
 
     def _describe_clusters(
@@ -930,11 +932,12 @@ class MusicEngine:
                 rep_local = np.arange(min(4, len(members)))
             rep_ids = [self.tracks[int(members[i])]["id"] for i in rep_local]
 
-            # Mean valence & energy & bpm
-            e_col = self.score_id_to_col.get("energy_intensity")
-            v_col = self.score_id_to_col.get("emotional_valence")
-            avg_energy = round(float(self.score_mat[mask, e_col].mean()), 2) if e_col is not None else 0.0
-            avg_valence = round(float(self.score_mat[mask, v_col].mean()), 2) if v_col is not None else 0.0
+            # Keep map population separate from actual sound-family membership.
+            sound_count = int(np.count_nonzero(self.has_tags[mask] | self.has_emb_mask[mask]))
+            energies = [e for i in members if (e := self._display_score(int(i), "energy_intensity")) is not None]
+            valences = [v for i in members if (v := self._display_valence(int(i))) is not None]
+            avg_energy = round(sum(energies) / len(energies), 2) if energies else None
+            avg_valence = round(sum(valences) / len(valences), 2) if valences else None
             bpms = [self.tracks[int(i)]["bpm"] for i in members if self.tracks[int(i)]["bpm"]]
             avg_bpm = round(sum(bpms) / len(bpms), 1) if bpms else None
 
@@ -944,6 +947,7 @@ class MusicEngine:
                     "name": fam_name,
                     "color": CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
                     "count": count,
+                    "sound_count": sound_count,
                     "cx": round(cx, 4),
                     "cy": round(cy, 4),
                     "cx3": round(cx3, 4),
@@ -1219,14 +1223,16 @@ class MusicEngine:
             ("axis_tone", "庄重", "俏皮", "#7289ad", "#e59f58"),
         ]
         has_native_axes = any(
-            qid in self.score_id_to_col and float(self.score_mat[idx, self.score_id_to_col[qid]]) > 0.0
+            qid in self.score_id_to_col and self.score_present[idx, self.score_id_to_col[qid]]
             for qid, *_ in native_axis_defs
         )
         if has_native_axes:
             mood_axes = []
             for qid, left_lbl, right_lbl, left_col, right_col in native_axis_defs:
                 col = self.score_id_to_col.get(qid)
-                val = float(self.score_mat[idx, col]) if col is not None else 2.5
+                if col is None or not self.score_present[idx, col]:
+                    continue
+                val = float(self.score_mat[idx, col])
                 pos = max(0.04, min(0.96, val / 5.0))
                 mood_axes.append(
                     {
@@ -1884,14 +1890,19 @@ class MusicEngine:
     # ------------------------------------------------------------------
     # Galaxy Map Payload
     # ------------------------------------------------------------------
+    def _display_score(self, idx: int, qid: str) -> float | None:
+        """A missing question and an actual score of zero are distinct on the axes."""
+        col = self.score_id_to_col.get(qid)
+        if col is None or not self.score_present[idx, col]:
+            return None
+        return round(float(self.score_mat[idx, col]), 2)
+
+    def _display_valence(self, idx: int) -> float | None:
+        native = self._display_score(idx, "axis_valence")
+        return native if native is not None else self._display_score(idx, "emotional_valence")
+
     def get_galaxy_payload(self) -> dict[str, Any]:
-        e_col = self.score_id_to_col.get("energy_intensity")
-        v_col = self.score_id_to_col.get("emotional_valence")
-        el_col = self.score_id_to_col.get("electronic_ratio")
-        mood_axis_cols = [
-            self.score_id_to_col.get(qid)
-            for qid in ("axis_valence", "axis_tension", "axis_warmth", "axis_scale", "axis_tone")
-        ]
+        other_axes = ("axis_tension", "axis_warmth", "axis_scale", "axis_tone")
         points = []
         for idx, t in enumerate(self.tracks):
             top3 = self.vec_top3[idx] if idx < len(self.vec_top3) else []
@@ -1917,9 +1928,9 @@ class MusicEngine:
                     "lang": t["language_zh"],
                     "era_id": t["era"],
                     "era": t["era_zh"],
-                    "energy": round(float(self.score_mat[idx, e_col]), 2) if e_col is not None else 2.5,
-                    "valence": round(float(self.score_mat[idx, v_col]), 2) if v_col is not None else 2.5,
-                    "electronic": round(float(self.score_mat[idx, el_col]), 2) if el_col is not None else 2.5,
+                    "energy": self._display_score(idx, "energy_intensity"),
+                    "valence": self._display_score(idx, "emotional_valence"),
+                    "electronic": self._display_score(idx, "electronic_ratio"),
                     "mood_id": self.top_moods[idx][0]["id"] if self.top_moods[idx] else "",
                     "mood": self.top_moods[idx][0]["name"] if self.top_moods[idx] else "",
                     "mood_tags": [
@@ -1927,10 +1938,8 @@ class MusicEngine:
                         for m in self.top_moods[idx][:3]
                     ],
                     "mood_axes": [
-                        round(float(self.score_mat[idx, c]), 2)
-                        if c is not None and float(self.score_mat[idx, c]) > 0.0
-                        else 2.5
-                        for c in mood_axis_cols
+                        self._display_valence(idx),
+                        *(self._display_score(idx, qid) for qid in other_axes),
                     ],
                     "nn": top3,
                 }
@@ -2010,20 +2019,21 @@ class MusicEngine:
             }
 
         extremes = []
-        if "axis_valence" in self.score_id_to_col and float(self.score_mat[self.has_tags, self.score_id_to_col["axis_valence"]].max()) > 0.0:
-            vc = self.score_id_to_col["axis_valence"]
+        vc = self.score_id_to_col.get("axis_valence")
+        if vc is not None and self.score_present[:, vc].any():
+            valid = self.score_present[:, vc]
             v_vals = self.score_mat[:, vc]
-            low_idx = int(np.argmin(np.where(self.has_tags & (v_vals > 0.0), v_vals, 99.0)))
-            high_idx = int(np.argmax(np.where(self.has_tags, v_vals, -1.0)))
+            low_idx = int(np.argmin(np.where(valid, v_vals, np.inf)))
+            high_idx = int(np.argmax(np.where(valid, v_vals, -np.inf)))
             extremes.append(extreme_item("最低沉阴郁", "情绪底色最沉静冷暗的一首", low_idx, f"{float(v_vals[low_idx]):.2f} / 5", "#6c9bd2"))
             extremes.append(extreme_item("最明朗阳光", "旋律与和声最灿烂明亮", high_idx, f"{float(v_vals[high_idx]):.2f} / 5", "#e5a654"))
             tc = self.score_id_to_col.get("axis_tension")
-            if tc is not None:
-                best = int(np.argmax(np.where(self.has_tags, self.score_mat[:, tc], -1.0)))
+            if tc is not None and self.score_present[:, tc].any():
+                best = int(np.argmax(np.where(self.score_present[:, tc], self.score_mat[:, tc], -1.0)))
                 extremes.append(extreme_item("最紧绷高压", "冲突感与神经张力拉满", best, f"{float(self.score_mat[best, tc]):.2f} / 5", "#d97c6c"))
             sc = self.score_id_to_col.get("axis_scale")
-            if sc is not None:
-                best = int(np.argmax(np.where(self.has_tags, self.score_mat[:, sc], -1.0)))
+            if sc is not None and self.score_present[:, sc].any():
+                best = int(np.argmax(np.where(self.score_present[:, sc], self.score_mat[:, sc], -1.0)))
                 extremes.append(extreme_item("最宏大史诗", "声场与编制格局最开阔", best, f"{float(self.score_mat[best, sc]):.2f} / 5", "#9c8ec7"))
             th = self.noul_id_to_col.get("mood_theatrical")
             if th is not None and float(self.noul_mat[self.has_tags, th].max()) > 0.0:
@@ -2096,20 +2106,17 @@ class MusicEngine:
         ]
         inst_items.sort(key=lambda x: -x["count"])
 
-        # Energy x Valence scatter sample (compact)
-        e_col = self.score_id_to_col.get("energy_intensity")
-        v_col = self.score_id_to_col.get("emotional_valence")
-        ev_points = [
-            {
-                "id": t["id"],
-                "title": t["title"],
-                "artist": t["artist"],
-                "v": round(float(self.score_mat[i, v_col]), 2) if v_col is not None else 2.5,
-                "e": round(float(self.score_mat[i, e_col]), 2) if e_col is not None else 2.5,
-                "c": t["cluster_color"],
-            }
-            for i, t in enumerate(self.tracks) if t["has_tags"]
-        ]
+        # Use the same axes as the library compass, including older decision layouts.
+        ev_points = []
+        for i, t in enumerate(self.tracks):
+            v = self._display_valence(i)
+            e = self._display_score(i, "energy_intensity")
+            if v is None or e is None:
+                continue
+            ev_points.append({
+                "id": t["id"], "title": t["title"], "artist": t["artist"],
+                "v": v, "e": e, "c": t["cluster_color"],
+            })
 
         return {
             "stats": {
@@ -2584,6 +2591,8 @@ class MusicEngine:
         # Cluster distribution
         fam_counts: dict[int, int] = {}
         for i in members:
+            if not (self.has_tags[i] or self.has_emb_mask[i]):
+                continue
             cid = self.tracks[i]["cluster_id"]
             fam_counts[cid] = fam_counts.get(cid, 0) + 1
         families = [

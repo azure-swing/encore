@@ -1,3 +1,4 @@
+import { loading, reveal } from "./motion.js";
 import { api, bindDirectoryPicker, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 
@@ -24,20 +25,24 @@ export class SettingsView {
     this.root = rootEl;
     this.status = null;
     this.advancedOpen = false;
+    this.request = 0;
   }
 
   async ensureLoaded() {
-    try {
-      this.status = await api("/api/control/status");
-    } catch {
-      this.status = null;
-    }
+    const request = ++this.request;
+    if (!this.status) this.root.innerHTML = loading("正在读取本地设置…");
+    const status = await api("/api/control/status").catch(() => null);
+    if (request !== this.request) return;
+    this.status = status;
     this.render();
+    reveal(this.root, ".am-page-title");
+    reveal(this.root, ".playback-card .toggle-row", { step: 58, delay: 55, limit: 3 });
+    reveal(this.root, ".config-card", { from: { opacity: .35, translate: "0 10px" }, delay: 105 });
   }
 
   render() {
     const st = this.status;
-    const cfg = st?.settings || { directory: "", proxy: "", rpm: "—" };
+    const cfg = st?.settings;
 
     this.root.innerHTML = `
       <div class="container settings-wrap">
@@ -89,7 +94,9 @@ export class SettingsView {
           <h2 class="settings-title">音乐目录与分析</h2>
           <p class="dim">扫描、搜索歌名和播放都可以离线使用。选择本机目录后，前往曲库管理扫描。在线打标与向量分析按需开启。</p>
 
-          <div class="env-pills">
+          ${!st ? `<div role="alert" class="settings-unavailable">
+            暂时无法读取目录与分析设置 <button class="btn sm" data-retry>重新读取</button>
+          </div>` : `<div class="env-pills">
             <span class="chip ${st?.ffmpeg ? "env-ok" : "env-bad"}">FFmpeg：${st?.ffmpeg ? "已就绪" : "未找到"}</span>
             <span class="chip">打标方式：${st?.cli ? "gemini-api" : "内置接口"}</span>
             <span class="chip ${st?.key_source ? "env-ok" : "env-bad"}">API 密钥：${st?.key_source === "local" ? "本地加密保存" : st?.key_source === "environment" ? "环境变量" : "未配置"}</span>
@@ -125,7 +132,7 @@ export class SettingsView {
           </details>
           <div class="config-save">
             ${!st ? `<span>无法读取当前设置，请稍后重试</span>` : ""}
-            <button class="btn primary sm" id="cfg-save-btn" ${st ? "" : "disabled"}>保存目录与参数</button>
+            <button class="btn primary sm" id="cfg-save-btn">保存目录与参数</button>
           </div>
 
           <details class="key-box" ${!st?.key_source ? "open" : ""}>
@@ -136,7 +143,7 @@ export class SettingsView {
               <button class="btn sm" id="cfg-key-save" ${st?.can_save_key ? "" : "disabled"}>加密保存</button>
               <button class="btn ghost sm" id="cfg-key-del" ${st?.key_source === "local" ? "" : "disabled"}>清除本地密钥</button>
             </div>
-          </details>
+          </details>`}
         </section>
       </div>
     `;
@@ -158,6 +165,10 @@ export class SettingsView {
       toast(e.target.checked ? "已开启自动连播" : "已关闭自动连播");
     });
 
+    if (!this.status) {
+      this.root.querySelector("[data-retry]").onclick = () => this.ensureLoaded();
+      return;
+    }
     const advanced = this.root.querySelector(".config-advanced");
     advanced.ontoggle = () => { if (advanced.isConnected) this.advancedOpen = advanced.open; };
     bindDirectoryPicker(this.root.querySelector("[data-pick]"), this.root.querySelector("#cfg-dir"), this.status?.can_pick_directory);

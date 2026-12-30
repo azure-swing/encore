@@ -41,7 +41,7 @@ from viewer.control import get_api_key_value, load_settings, router as control_r
 from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
 from viewer.guide import render_guide
 from viewer.media import MediaCache, guess_audio_mime
-from viewer.user_store import UserStore
+from viewer.user_store import UserStore, annotated_ids
 
 STATIC_DIR = WORKSPACE_DIR / "frontend"
 CACHE_DIR = DEFAULT_CACHE_DIR
@@ -190,6 +190,7 @@ def api_meta():
     data["library_id"] = getattr(app.state, "library_id", "")
     data["default_library"] = getattr(app.state, "default_library", False)
     data["revision"] = getattr(eng, "revision", "")
+    data["result_scope"] = True
     data["index_error"] = getattr(app.state, "index_error", "")
     data["user_error"] = getattr(app.state, "user_error", "")
     data["task_active"] = task_active()
@@ -252,10 +253,11 @@ def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
 
 
 @app.get("/api/search")
-def api_search(q: str = "", limit: int = Query(24, ge=1, le=80)):
-    eng = _get_engine()
-    notes = _get_store().get_all_notes()
-    items = [_attach_note(t, notes) for t in eng.search_tracks(q, limit=limit)]
+def api_search(q: str = "", limit: int = Query(24, ge=1, le=80), playlist_id: int | None = None):
+    eng, store = _get_engine(), _get_store()
+    allowed = _resolve_playlist_ids(store, playlist_id)
+    notes = store.get_all_notes()
+    items = [_attach_note(t, notes) for t in eng.search_tracks(q, limit=limit, allowed_ids=allowed)]
     return {"items": items}
 
 
@@ -485,6 +487,31 @@ def api_facet_catalog(playlist_id: int | None = None):
     return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
 
 
+class ResultScope(BaseModel):
+    """Optional subset from the current library view, evaluated only on this server."""
+
+    playlist_id: int | None = None
+    track_ids: set[int] | None = None
+    revision: str | None = None
+
+    def resolve(self, eng: MusicEngine, store: UserStore) -> set[int] | None:
+        if self.revision is not None and self.revision != eng.revision:
+            raise HTTPException(409, "曲库已更新，请返回曲库刷新后再找歌")
+        allowed = _resolve_playlist_ids(store, self.playlist_id)
+        if self.track_ids is None:
+            return allowed
+        # An empty selection must stay empty, even if a playlist was deleted.
+        ids = self.track_ids.intersection(eng.id_to_idx)
+        return ids if allowed is None else allowed & ids
+
+
+@app.post("/api/facets/catalog")
+def api_facet_subset(scope: ResultScope):
+    eng = _get_engine()
+    allowed = scope.resolve(eng, _get_store())
+    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
+
+
 @app.get("/api/facets/values")
 def api_facet_values(kind: str, key: str):
     eng = _get_engine()
@@ -548,14 +575,13 @@ def api_query_counts(req: QueryCountsRequest):
     return {"counts": counts}
 
 
-class EmbedQueryRequest(BaseModel):
+class EmbedQueryRequest(ResultScope):
     calibrate_image: bool = True
     local_only: bool = False
     compact: bool = False
     text: str = Field(default="", max_length=4000)
     image_data_url: str | None = None
     limit: int = Field(default=30, ge=1, le=100)
-    playlist_id: int | None = None
 
 
 _ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
@@ -599,7 +625,7 @@ async def api_query_embed(req: EmbedQueryRequest):
     if not eng.n:
         raise HTTPException(400, "请先扫描本地音乐目录")
     store = _get_store()
-    allowed = _resolve_playlist_ids(store, req.playlist_id)
+    allowed = req.resolve(eng, store)
 
     def local_result(reason: str) -> dict:
         if not text:
@@ -785,13 +811,17 @@ def api_update_note(track_id: int, req: NoteUpdate):
     eng = _get_engine()
     if track_id not in eng.id_to_idx:
         raise HTTPException(404, "Track not found")
-    updated = _get_store().update_track_note(
+    store = _get_store()
+    updated = store.update_track_note(
         track_id=track_id,
         favorite=req.favorite,
         important=req.important,
         note=req.note,
     )
-    return {"track_id": track_id, "user": updated}
+    return {
+        "track_id": track_id, "user": updated,
+        "annotated_count": len(annotated_ids(store.get_all_notes(), eng.id_to_idx)),
+    }
 
 
 class FeedbackRequest(BaseModel):
@@ -823,15 +853,16 @@ def api_log_roam(req: RoamLogRequest):
 
 
 @app.get("/api/user/favorites")
-def api_user_favorites():
+def api_user_favorites(ids_only: bool = False):
     eng = _get_engine()
     notes = _get_store().get_all_notes()
+    if ids_only:
+        return {"ids": [tid for tid, note in notes.items() if note["favorite"] and tid in eng.id_to_idx]}
     items = []
-    for tid, n in notes.items():
-        if (n["favorite"] or n["important"] or n["note"].strip()) and tid in eng.id_to_idx:
-            t = eng.brief_track(eng.id_to_idx[tid])
-            t["user"] = n
-            items.append(t)
+    for tid in annotated_ids(notes, eng.id_to_idx):
+        t = eng.brief_track(eng.id_to_idx[tid])
+        t["user"] = notes[tid]
+        items.append(t)
     items.sort(key=lambda x: x["user"]["updated_at"] or "", reverse=True)
     return {"items": items}
 

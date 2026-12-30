@@ -1,3 +1,4 @@
+import { loading, reveal } from "./motion.js";
 import { api, esc, fmtTime, setAmbientColor } from "./utils.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
@@ -69,7 +70,7 @@ export class ArtistView {
     const { mode, name, artistHint = "", scroll = 0 } = route;
     const artist = mode === "artist";
     const path = artist ? `/api/artist/${encodeURIComponent(name)}` : `/api/album?${new URLSearchParams({ name, artist: artistHint })}`;
-    this.root.innerHTML = `<div class="lib-wrap muted">${back}<p>正在载入${artist ? "艺人" : "专辑"}…</p></div>`;
+    this.root.innerHTML = `<div class="lib-wrap muted">${back}${loading(artist ? "正在读取艺人作品…" : "正在读取专辑…", "record")}</div>`;
     try {
       const data = await api(path);
       if (this.route !== route || !this.root.classList.contains("active")) return;
@@ -77,6 +78,17 @@ export class ArtistView {
       setAmbientColor(data.accent_color || "#2f5be8");
       this._render(artist);
       this.scroller.scrollTop = scroll;
+      if (!scroll) {
+        reveal(this.root, ".artist-hero-info > *", { step: 38, limit: 5 });
+        reveal(this.root, ".album-hero-cover", {
+          from: (_, i) => ({
+            opacity: .2, rotate: ["5deg", "-12deg", "17deg"][i],
+            translate: ["0 6%", "-22% 0", "24% 0"][i],
+          }), duration: 590, step: 32, limit: 3,
+        });
+        reveal(this.root, ".artist-sample", { delay: 170 });
+        reveal(this.root, ".artist-track-row", { delay: 110, step: 23, limit: 6 });
+      }
       const first = this.root.querySelector(".artist-hero-covers img");
       const tint = await extractSoftGalleryTint(first?.src, data.accent_color);
       if (this.route === route) this.root.querySelector(".artist-page")?.style.setProperty("--hero-accent", tint);
@@ -225,7 +237,7 @@ export class ArtistView {
             <span class="lib-play-ov"><i class="sample-glyph"></i></span>
           </button>
           <div class="lib-song-meta">
-            <button class="lib-song-title" data-inspect-id="${t.id}">${esc(t.title)}</button>
+            <button class="lib-song-title" title="${esc(t.title)}" data-inspect-id="${t.id}">${esc(t.title)}</button>
             <div class="lib-song-artist">
               ${artist && t.album
                 ? `<button class="inline-link" data-album-name="${esc(t.album)}" data-album-artist="${esc(this.data.name)}">${esc(t.album)}</button>`

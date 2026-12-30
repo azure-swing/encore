@@ -91,10 +91,14 @@ def _mine_contrast_pairs(
         anchors.extend(lst[: max(2, 36 // max(1, len(fam_keys)))])
     anchors = anchors[:42]
 
-    v_col = eng.score_id_to_col.get("axis_valence") or eng.score_id_to_col.get("emotional_valence")
-    e_col = eng.score_id_to_col.get("energy_intensity")
-    v_pool = eng.score_mat[pool_arr, v_col] if v_col is not None else np.full(len(pool), 2.5, dtype=np.float32)
-    e_pool = eng.score_mat[pool_arr, e_col] if e_col is not None else np.full(len(pool), 2.5, dtype=np.float32)
+    v_pool = np.array(
+        [v if (v := eng._display_valence(i)) is not None else 2.5 for i in pool],
+        dtype=np.float32,
+    )
+    e_pool = np.array(
+        [e if (e := eng._display_score(i, "energy_intensity")) is not None else 2.5 for i in pool],
+        dtype=np.float32,
+    )
 
     best_soul: tuple[float, int, int] | None = None  # same_mood_diff_genre
     best_coat: tuple[float, int, int] | None = None  # same_genre_diff_mood
@@ -360,10 +364,12 @@ def build_showcase_payload(
             if not q["is_genre"] or q["is_generic"] or eng.is_common_tag(q):
                 continue
             col = q["col"]
-            hits = int((eng.noul_mat[pool_arr, col] >= 0.55).sum())
+            present = eng.noul_present[pool_arr, col]
+            hits = int(((eng.noul_mat[pool_arr, col] >= 0.55) & present).sum())
             if hits <= 0:
                 continue
-            g_cands.append((hits, float(eng.noul_mat[pool_arr, col].mean()), q))
+            mean_val = float(eng.noul_mat[pool_arr[present], col].mean()) if present.any() else 0.0
+            g_cands.append((hits, mean_val, q))
         g_cands.sort(key=lambda x: (-x[0], -x[1]))
         top_genres = [
             {
@@ -376,6 +382,16 @@ def build_showcase_payload(
             for cnt, _, q in g_cands[:8]
         ]
 
+    def _scores(col: int) -> np.ndarray:
+        return eng.score_mat[pool_arr[eng.score_present[pool_arr, col]], col]
+
+    def _mean_score(qid: str) -> float | None:
+        col = eng.score_id_to_col.get(qid)
+        if col is None:
+            return None
+        vals = _scores(col)
+        return float(vals.mean()) if vals.size else None
+
     # 5 Bipolar Mood Axes across whole scope (strictly 1-4 display range)
     avg_axes: list[dict[str, Any]] = []
     axis_leans: list[tuple[float, str]] = []
@@ -383,13 +399,15 @@ def build_showcase_payload(
         col = eng.score_id_to_col.get(qid)
         if col is None:
             continue
-        vals = eng.score_mat[pool_arr, col]
-        gvals = eng.score_mat[:, col]
-        mean_v = float(vals.mean()) if vals.size else 2.5
-        glob_v = float(gvals.mean()) if gvals.size else 2.5
-        std_v = float(vals.std()) if vals.size else 0.0
-        left_pct = round(float((vals < 2.2).sum()) * 100.0 / n_scope, 1)
-        right_pct = round(float((vals > 2.8).sum()) * 100.0 / n_scope, 1)
+        vals = _scores(col)
+        if not vals.size:
+            continue
+        gvals = eng.score_mat[eng.score_present[:, col], col]
+        mean_v = float(vals.mean())
+        glob_v = float(gvals.mean()) if gvals.size else mean_v
+        std_v = float(vals.std())
+        left_pct = round(float((vals < 2.2).sum()) * 100.0 / vals.size, 1)
+        right_pct = round(float((vals > 2.8).sum()) * 100.0 / vals.size, 1)
         avg_axes.append(
             {
                 "id": qid,
@@ -409,12 +427,13 @@ def build_showcase_payload(
     axis_leans.sort(key=lambda x: -x[0])
 
     # Acoustic texture persona
-    elec_col = eng.score_id_to_col.get("electronic_ratio")
     vint_col = eng.score_id_to_col.get("vintage_texture")
-    elec_mean = float(eng.score_mat[pool_arr, elec_col].mean()) if elec_col is not None else 2.5
-    vint_mean = float(eng.score_mat[pool_arr, vint_col].mean()) if vint_col is not None else 2.0
-    if vint_mean >= 2.65:
+    elec_mean = _mean_score("electronic_ratio")
+    vint_mean = _mean_score("vintage_texture")
+    if vint_mean is not None and vint_mean >= 2.65:
         tex_word = "复古模拟系"
+    elif elec_mean is None:
+        tex_word = ""
     elif elec_mean >= 3.25:
         tex_word = "都市电子派"
     elif elec_mean <= 1.85:
@@ -422,49 +441,50 @@ def build_showcase_payload(
     else:
         tex_word = "原声与电子交融"
 
+    mood_word = ""
     if len(axis_leans) >= 2 and axis_leans[0][0] >= 0.22:
-        persona_title = f"{axis_leans[0][1]}{axis_leans[1][1]} · {tex_word}"
+        mood_word = f"{axis_leans[0][1]}{axis_leans[1][1]}"
     elif axis_leans and axis_leans[0][0] >= 0.14:
-        persona_title = f"偏{axis_leans[0][1]} · {tex_word}"
-    else:
-        persona_title = f"全谱均衡 · {tex_word}"
+        mood_word = f"偏{axis_leans[0][1]}"
+    elif axis_leans:
+        mood_word = "全谱均衡"
+    persona_title = " · ".join(x for x in (mood_word, tex_word) if x) or "曲库声景"
 
-    # Mood Quadrants + Energy x Valence scatter sample
-    v_col = eng.score_id_to_col.get("axis_valence") or eng.score_id_to_col.get("emotional_valence")
-    e_col = eng.score_id_to_col.get("energy_intensity")
+    # Mood Quadrants + Energy x Valence scatter sample (matching library compass)
     quad_counts = {k: 0 for k, _, _ in _QUAD_DEFS}
+    quad_members: dict[str, list[int]] = {k: [] for k, _, _ in _QUAD_DEFS}
     ev_points: list[dict[str, Any]] = []
+    pool_val: list[float | None] = []
+    pool_ene: list[float | None] = []
     for i in pool:
-        vv = float(eng.score_mat[i, v_col]) if v_col is not None else 2.5
-        ee = float(eng.score_mat[i, e_col]) if e_col is not None else 2.75
+        vv = eng._display_valence(i)
+        ee = eng._display_score(i, "energy_intensity")
+        pool_val.append(vv)
+        pool_ene.append(ee)
+        if vv is None or ee is None:
+            continue
         qkey = _classify_quadrant(vv, ee)
         quad_counts[qkey] += 1
+        quad_members[qkey].append(i)
         ev_points.append({"v": round(vv, 2), "e": round(ee, 2), "c": eng.tracks[i]["cluster_color"]})
     if len(ev_points) > 260:
         ev_points = rng.sample(ev_points, 260)
 
+    quad_total = sum(quad_counts.values())
     quadrants = [
         {
             "key": k,
             "color": col,
             "desc": desc,
             "count": quad_counts[k],
-            "pct": round(quad_counts[k] * 100.0 / n_scope, 1),
+            "pct": round(quad_counts[k] * 100.0 / quad_total, 1) if quad_total else 0.0,
         }
         for k, col, desc in _QUAD_DEFS
     ]
     dominant_quad = max(quadrants, key=lambda x: x["count"])
 
     # Pick the most quintessential representative track inside the dominant quadrant
-    dom_members = [
-        i
-        for i in pool
-        if _classify_quadrant(
-            float(eng.score_mat[i, v_col]) if v_col is not None else 2.5,
-            float(eng.score_mat[i, e_col]) if e_col is not None else 2.75,
-        )
-        == dominant_quad["key"]
-    ]
+    dom_members = quad_members.get(dominant_quad["key"], [])
     dom_rep_idx = dom_members[0] if dom_members else pool[0]
     if dom_members and feat_space.shape[1] > 0 and len(dom_members) > 1:
         sub_dom = feat_space[dom_members]
@@ -487,34 +507,40 @@ def build_showcase_payload(
     # Chapter 04: 最热烈 × 最沉静 (Emotional Duel)
     # ------------------------------------------------------------------
     used_featured: set[int] = set()
-    # Hottest: highest combined energy + brightness (axis_valence / emotional_valence)
-    if e_col is not None and v_col is not None:
-        heat_scores = 0.62 * eng.score_mat[pool_arr, e_col] + 0.38 * eng.score_mat[pool_arr, v_col]
-    elif e_col is not None:
-        heat_scores = eng.score_mat[pool_arr, e_col]
+    # Hottest: highest combined energy + brightness (only among measured tracks)
+    heat_cands: list[tuple[float, int, float | None, float | None]] = []
+    for i, vv, ee in zip(pool, pool_val, pool_ene):
+        if ee is not None and vv is not None:
+            heat_cands.append((0.62 * ee + 0.38 * vv, i, ee, vv))
+        elif ee is not None:
+            heat_cands.append((ee, i, ee, None))
+    if heat_cands:
+        heat_cands.sort(key=lambda x: -x[0])
+        _, hottest_idx, hot_e, hot_v = heat_cands[0]
     else:
-        heat_scores = np.zeros(n_scope, dtype=np.float32)
-
-    hottest_idx = int(pool_arr[int(np.argmax(heat_scores))])
+        hottest_idx, hot_e, hot_v = pool[0], None, None
     used_featured.add(hottest_idx)
-    hot_e = float(eng.score_mat[hottest_idx, e_col]) if e_col is not None else 0.0
-    hot_v = float(eng.score_mat[hottest_idx, v_col]) if v_col is not None else 0.0
+    hot_bits = []
+    if hot_e is not None:
+        hot_bits.append(f"能量 {hot_e:.1f}")
+    if hot_v is not None:
+        hot_bits.append(f"明朗 {hot_v:.1f}")
     hottest_card = {
         "role": "hottest",
         "kicker": "最热烈燃点",
-        "badge": f"能量 {hot_e:.1f} · 明朗 {hot_v:.1f}",
+        "badge": " · ".join(hot_bits) if hot_bits else "核心代表",
         "desc": "能量与明朗度双双推到顶格，是你整片曲库里最炙热的声波核心。",
         "track": _track_card(eng, hottest_idx, notes_map),
     }
 
-    # Darkest: lowest positive axis_valence (excluding hottest if n >= 2)
+    # Darkest: lowest measured valence (a measured 0.0 is valid; missing is excluded)
     darkest_card = None
-    if n_scope >= 2 and v_col is not None:
-        v_vals = eng.score_mat[pool_arr, v_col]
-        order_dark = np.argsort(np.where(v_vals > 0.0, v_vals, 99.0))
-        dark_idx = next((int(pool_arr[int(k)]) for k in order_dark if int(pool_arr[int(k)]) not in used_featured), hottest_idx)
+    dark_cands = [(vv, i) for i, vv in zip(pool, pool_val) if vv is not None]
+    if n_scope >= 2 and dark_cands:
+        dark_cands.sort(key=lambda x: x[0])
+        chosen_dark = next(((vv, i) for vv, i in dark_cands if i not in used_featured), dark_cands[0])
+        dv, dark_idx = chosen_dark
         used_featured.add(dark_idx)
-        dv = float(eng.score_mat[dark_idx, v_col])
         darkest_card = {
             "role": "darkest",
             "kicker": "最沉静低谷",
@@ -533,13 +559,15 @@ def build_showcase_payload(
     def _pick_extreme(col: int | None, high: bool, kicker: str, desc: str, fmt_fn, color: str) -> None:
         if col is None:
             return
-        vals = eng.score_mat[pool_arr, col]
-        if float(vals.max()) <= 0.0:
+        valid = eng.score_present[pool_arr, col]
+        if not valid.any():
             return
-        order = np.argsort(-vals) if high else np.argsort(np.where(vals > 0.0, vals, 99.0))
-        chosen = next((int(pool_arr[int(k)]) for k in order if int(pool_arr[int(k)]) not in used_featured), None)
-        if chosen is None:
-            chosen = int(pool_arr[int(order[0])])
+        vals = eng.score_mat[pool_arr, col]
+        order = np.argsort(np.where(valid, -vals if high else vals, np.inf))
+        valid_indices = [int(pool_arr[int(k)]) for k in order if valid[int(k)]]
+        if not valid_indices:
+            return
+        chosen = next((idx for idx in valid_indices if idx not in used_featured), valid_indices[0])
         used_featured.add(chosen)
         val = float(eng.score_mat[chosen, col])
         extremes.append(
@@ -640,18 +668,23 @@ def build_showcase_payload(
             if eng.is_common_tag(q) or q["is_generic"]:
                 continue
             col = q["col"]
-            hits_mask = sub_noul[:, col] >= 0.55
+            present_pool = eng.noul_present[pool_arr, col]
+            hits_mask = (sub_noul[:, col] >= 0.55) & present_pool
             hits = int(hits_mask.sum())
             min_hits = 1 if n_scope < 30 else max(3, int(n_scope * 0.008))
             if hits < min_hits:
                 continue
-            hit_rate = hits / n_scope
-            glob_rate = float((eng.noul_mat[:, col] >= 0.55).sum()) / max(1, eng.n)
+            pool_denom = max(1, int(present_pool.sum()))
+            glob_present = eng.noul_present[:, col]
+            glob_denom = max(1, int(glob_present.sum()))
+            hit_rate = hits / pool_denom
+            glob_rate = float(((eng.noul_mat[:, col] >= 0.55) & glob_present).sum()) / glob_denom
             lift = (hit_rate + 0.01) / (glob_rate + 0.01) if n_scope < eng.n else 1.0
             score = math.sqrt(hit_rate) * (0.65 + 0.35 * lift) * min(2.6, q["idf"] / 1.6) * q["explain_penalty"]
             # Pick top 2 sample tracks for this signature
-            top_local = np.argsort(-sub_noul[:, col])[:2]
-            samples = [eng.brief_track(int(pool_arr[int(k)])) for k in top_local if float(sub_noul[int(k), col]) >= 0.5]
+            masked_vals = np.where(present_pool, sub_noul[:, col], -1.0)
+            top_local = np.argsort(-masked_vals)[:2]
+            samples = [eng.brief_track(int(pool_arr[int(k)])) for k in top_local if float(masked_vals[int(k)]) >= 0.5]
             sig_cands.append(
                 (
                     score,
@@ -660,7 +693,7 @@ def build_showcase_payload(
                         "name": q["name"],
                         "category": q["category_zh"],
                         "count": hits,
-                        "pct": round(hits * 100.0 / n_scope, 1),
+                        "pct": round(hits * 100.0 / pool_denom, 1),
                         "idf": round(float(q["idf"]), 2),
                         "samples": samples,
                     },
@@ -672,18 +705,25 @@ def build_showcase_payload(
     top_scenes: list[dict[str, Any]] = []
     if eng.scene_cols:
         s_mat = eng.score_mat[pool_arr][:, eng.scene_cols]
-        s_means = s_mat.mean(axis=0)
-        for local_k in np.argsort(-s_means)[:4]:
-            col = eng.scene_cols[int(local_k)]
+        s_present = eng.score_present[pool_arr][:, eng.scene_cols]
+        scene_cands: list[tuple[float, int, np.ndarray, np.ndarray]] = []
+        for local_k, col in enumerate(eng.scene_cols):
+            present_k = s_present[:, local_k]
+            if not present_k.any():
+                continue
+            col_vals = s_mat[:, local_k]
+            scene_cands.append((float(col_vals[present_k].mean()), col, col_vals, present_k))
+        scene_cands.sort(key=lambda x: -x[0])
+        for mean_s, col, col_vals, present_k in scene_cands[:4]:
             q = eng.score_qs[col]
-            best_pos = int(np.argmax(s_mat[:, int(local_k)]))
+            best_pos = int(np.argmax(np.where(present_k, col_vals, -np.inf)))
             best_idx = int(pool_arr[best_pos])
-            strong_cnt = int((s_mat[:, int(local_k)] >= 3.3).sum())
+            strong_cnt = int(((col_vals >= 3.3) & present_k).sum())
             top_scenes.append(
                 {
                     "id": q["id"],
                     "name": q["name"],
-                    "avg_score": round(float(s_means[int(local_k)]), 2),
+                    "avg_score": round(mean_s, 2),
                     "strong_count": strong_cnt,
                     "rep_track": eng.brief_track(best_idx),
                 }

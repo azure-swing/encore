@@ -10,6 +10,14 @@
   :root { --paper: #151515; --ink: #f9f4e9; --muted: #c2b8aa; --accent: #ff9672; --line: #fff2d52b; --wash: #fff2d50c; }
 }
 body { margin: 0 auto; max-width: 1160px; padding: 0 5% 7%; background: var(--paper); color: var(--ink); font: 16px/1.85 system-ui, sans-serif; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  header a { animation: guide-in 370ms ease-out; }
+  nav ul { animation: guide-in 410ms 55ms ease-out backwards; }
+  main > :first-child { animation: guide-in 420ms 90ms ease-out backwards; }
+  h2:target { animation: guide-mark .85s ease-out; }
+  @keyframes guide-in { from { opacity: .25; translate: 0 8px; } }
+  @keyframes guide-mark { from { background: var(--wash); } }
+}
 header, .page { display: flex; align-items: baseline; }
 header { gap: 22px; border-bottom: 1px solid var(--line); padding: 36px 0 24px; }
 header a { font: italic 64px/.96 Instrument, serif; letter-spacing: -.04em; color: inherit; text-decoration: none; }

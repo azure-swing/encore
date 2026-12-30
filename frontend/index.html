@@ -112,6 +112,7 @@
 
   <!-- Main workspace -->
   <main id="app-main" class="app-main">
+    <section id="view-empty" class="view"></section>
     <section id="view-library" class="view"></section>
     <section id="view-home" class="view active"></section>
     <section id="view-showcase" class="view"></section>
@@ -130,6 +131,7 @@
   <aside id="right-inspector" class="right-inspector" aria-label="歌曲详情">
     <div class="ri-head">
       <span>曲目档案</span>
+      <button type="button" id="ri-back" class="inline-link" hidden></button>
       <button class="icon-btn" id="right-inspector-close" type="button" title="收起详情" style="width:28px;height:28px;">×</button>
     </div>
     <div id="right-inspector-body" class="ri-body">
@@ -199,20 +201,17 @@
   </footer>
 
   <!-- Spotlight Command Palette -->
-  <div id="spotlight-modal" class="modal-backdrop hidden" aria-hidden="true">
-    <div class="spotlight-dialog" role="dialog" aria-label="快速搜索">
-      <div class="spotlight-input-row">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="spotlight-input" type="text" placeholder="搜索歌名、艺人、专辑或情绪…" autocomplete="off" />
-        <button class="kbd-close" id="spotlight-close" type="button">Esc</button>
-      </div>
-      <div id="spotlight-results" class="spotlight-results"></div>
-      <div id="spotlight-foot" class="spotlight-foot">
-        <span>点击曲目立即试听 · Enter 播放首项</span>
-        <span>右侧可查看详情或开启漫游</span>
-      </div>
+  <dialog id="spotlight-modal" class="spotlight-dialog" aria-label="快速搜索">
+    <div class="spotlight-input-row">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="spotlight-input" type="text" role="combobox" aria-haspopup="grid" aria-controls="spotlight-results"
+        aria-expanded="true" aria-describedby="spotlight-foot" aria-label="搜索曲库" autocomplete="off" autofocus />
+      <button class="kbd-close" id="spotlight-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
-  </div>
+    <div id="spotlight-results" class="spotlight-results" role="grid" aria-label="匹配曲目"></div>
+    <div id="spotlight-status" class="sp-status" role="status" hidden></div>
+    <div id="spotlight-foot" class="spotlight-foot"></div>
+  </dialog>
 
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

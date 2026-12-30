@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from viewer.engine import MusicEngine, seed_int
+from viewer.user_store import annotated_ids
 
 _NATIVE_AXIS_DEFS = (
     ("axis_valence", "低沉", "明朗", "#5d87c9", "#d9a85c"),
@@ -25,22 +26,26 @@ _NATIVE_AXIS_DEFS = (
 
 
 def _track_mood_axes(eng: MusicEngine, idx: int) -> list[dict[str, Any]]:
+    if not eng.has_tags[idx]:
+        return []
     has_native = any(
-        qid in eng.score_id_to_col and float(eng.score_mat[idx, eng.score_id_to_col[qid]]) > 0.0
+        qid in eng.score_id_to_col and eng.score_present[idx, eng.score_id_to_col[qid]]
         for qid, *_ in _NATIVE_AXIS_DEFS
     )
     if has_native:
         axes: list[dict[str, Any]] = []
         for qid, left_lbl, right_lbl, lc, rc in _NATIVE_AXIS_DEFS:
             col = eng.score_id_to_col.get(qid)
-            val = float(eng.score_mat[idx, col]) if col is not None else 2.5
+            if col is None or not eng.score_present[idx, col]:
+                continue
+            val = float(eng.score_mat[idx, col])
             axes.append(
                 {
                     "id": qid,
                     "left": left_lbl,
                     "right": right_lbl,
                     "value": round(val, 2),
-                    "pos": round(max(0.0, min(1.0, (val - 1.0) / 3.0)), 3),
+                    "pos": round(max(0.04, min(0.96, val / 5.0)), 3),
                     "left_color": lc,
                     "right_color": rc,
                 }
@@ -89,6 +94,8 @@ def _track_rare_tags(eng: MusicEngine, idx: int, limit: int = 4) -> list[dict[st
 def _compose_liner_note(eng: MusicEngine, idx: int, axes: list[dict[str, Any]], rare_tags: list[dict[str, Any]]) -> str:
     """Compose a concise, restrained editorial liner sentence from MIR dimensions."""
     t = eng.tracks[idx]
+    if not t["has_tags"]:
+        return ""
     phrases: list[str] = []
 
     # Strongest bipolar mood lean
@@ -186,6 +193,10 @@ def _compute_scope_summary(
     bpms = [eng.tracks[i]["bpm"] for i in indices if eng.tracks[i]["bpm"] and 45 <= eng.tracks[i]["bpm"] <= 230]
     avg_bpm = round(float(np.median(bpms)), 0) if bpms else None
 
+    # Match the actual layout of each tagged track. A measured zero is a value.
+    def scores(col: int) -> np.ndarray:
+        return eng.score_mat[idx_arr[eng.score_present[idx_arr, col]], col]
+
     # Average 5 mood axes + global reference
     avg_axes: list[dict[str, Any]] = []
     axis_leans: list[tuple[float, str, str]] = []
@@ -193,10 +204,11 @@ def _compute_scope_summary(
         col = eng.score_id_to_col.get(qid)
         if col is None:
             continue
-        sub_vals = eng.score_mat[idx_arr, col]
-        glob_vals = eng.score_mat[:, col]
-        val = float(sub_vals.mean()) if sub_vals.size else 2.5
-        gval = float(glob_vals.mean()) if glob_vals.size else 2.5
+        sub_vals = scores(col)
+        if not sub_vals.size:
+            continue
+        val = float(sub_vals.mean())
+        gval = float(eng.score_mat[eng.score_present[:, col], col].mean())
         avg_axes.append(
             {
                 "id": qid,
@@ -214,13 +226,19 @@ def _compute_scope_summary(
     axis_leans.sort(key=lambda x: -x[0])
 
     # Acoustic texture lean (electronic vs acoustic / vintage)
-    elec_col = eng.score_id_to_col.get("electronic_ratio")
-    vint_col = eng.score_id_to_col.get("vintage_texture")
-    elec_mean = float(eng.score_mat[idx_arr, elec_col].mean()) if elec_col is not None else 2.5
-    vint_mean = float(eng.score_mat[idx_arr, vint_col].mean()) if vint_col is not None else 2.0
+    def mean_score(qid: str) -> float | None:
+        col = eng.score_id_to_col.get(qid)
+        if col is None:
+            return None
+        values = scores(col)
+        return float(values.mean()) if values.size else None
 
-    if vint_mean >= 2.65:
+    elec_mean = mean_score("electronic_ratio")
+    vint_mean = mean_score("vintage_texture")
+    if vint_mean is not None and vint_mean >= 2.65:
         texture_word = "复古模拟质感"
+    elif elec_mean is None:
+        texture_word = ""
     elif elec_mean >= 3.25:
         texture_word = "都市电子风味"
     elif elec_mean <= 1.85:
@@ -228,25 +246,29 @@ def _compute_scope_summary(
     else:
         texture_word = "原声与电子交融"
 
+    mood = ""
     if len(axis_leans) >= 2 and axis_leans[0][0] >= 0.25:
-        mood_pair = f"{axis_leans[0][1]}{axis_leans[1][1]}"
-        persona_title = f"{mood_pair} · {texture_word}"
+        mood = axis_leans[0][1] + axis_leans[1][1]
     elif axis_leans and axis_leans[0][0] >= 0.15:
-        persona_title = f"偏{axis_leans[0][1]} · {texture_word}"
-    else:
-        persona_title = f"平衡游移 · {texture_word}"
+        mood = f"偏{axis_leans[0][1]}"
+    elif axis_leans:
+        mood = "平衡游移"
+    persona_title = " · ".join(x for x in (mood, texture_word) if x)
 
     # Family spread / dispersion
     fam_counts: dict[int, int] = {}
     for i in indices:
+        if not (eng.has_tags[i] or eng.has_emb_mask[i]):
+            continue
         cid = eng.tracks[i]["cluster_id"]
         fam_counts[cid] = fam_counts.get(cid, 0) + 1
     fam_n = len(fam_counts)
-    dispersion_label = "纯血聚焦"
+    dispersion_label = ""
     if fam_n >= 2:
-        probs = np.array(list(fam_counts.values()), dtype=np.float64) / len(indices)
+        analyzed = sum(fam_counts.values())
+        probs = np.array(list(fam_counts.values()), dtype=np.float64) / analyzed
         entropy = float(-np.sum(probs * np.log(probs + 1e-12)))
-        norm_ent = entropy / max(math.log(min(len(eng.clusters) or 2, len(indices))), 1e-6)
+        norm_ent = entropy / max(math.log(min(len(eng.clusters) or 2, analyzed)), 1e-6)
         if norm_ent >= 0.78:
             dispersion_label = "广域漫游"
         elif norm_ent >= 0.50:
@@ -257,8 +279,8 @@ def _compute_scope_summary(
     # Rare signatures in this scope
     rare_sigs: list[dict[str, Any]] = []
     if eng.noul_mat.shape[1] > 0:
-        sub_noul = eng.noul_mat[idx_arr].mean(axis=0)
-        glob_noul = eng.noul_mat.mean(axis=0)
+        sub_noul = eng.noul_mat[idx_arr].sum(axis=0) / np.maximum(1, eng.noul_present[idx_arr].sum(axis=0))
+        glob_noul = eng.noul_mat.sum(axis=0) / np.maximum(1, eng.noul_present.sum(axis=0))
         scored_sigs: list[tuple[float, dict[str, Any]]] = []
         for q in eng.noul_qs:
             if q["is_generic"] or q.get("category") == "mood_tag" or eng.is_common_tag(q):
@@ -282,7 +304,7 @@ def _compute_scope_summary(
         bits.append("高频出现「" + "」「".join(x["name"] for x in rare_sigs[:2]) + "」")
     if fam_n > 1:
         bits.append(f"横跨 {fam_n} 个声音家族（{dispersion_label}）")
-    persona_line = "，".join(bits) + "。" if bits else "翻动封套，听见这箱唱片的声学轮廓。"
+    persona_line = "，".join(bits) + "。" if bits else ""
 
     # Compact 2D star points for miniature archive-card constellation stamp
     mini_points = [
@@ -570,24 +592,19 @@ def build_crate_payload(
     effective_seed = (seed or "").strip() or str(random.randrange(100_000, 9_999_999))
 
     # Shelf catalog (dividers shown along the top rail)
-    fav_ids = [
-        tid
-        for tid, n in notes_map.items()
-        if (n.get("favorite") or n.get("important") or (n.get("note") or "").strip()) and tid in eng.id_to_idx
-    ]
-    top_clusters = sorted(eng.clusters, key=lambda c: -c["count"])[:12]
+    fav_ids = annotated_ids(notes_map, eng.id_to_idx)
+    top_clusters = sorted((c for c in eng.clusters if c["sound_count"]), key=lambda c: -c["sound_count"])[:12]
     shelves: list[dict[str, Any]] = [
         {"kind": "all", "id": "all", "label": "全库翻箱", "count": eng.n, "color": "#d9a85c"},
+        {"kind": "favorites", "id": "favorites", "label": "收藏与手记", "count": len(fav_ids), "color": "#cf7d6e"},
     ]
-    if fav_ids:
-        shelves.append({"kind": "favorites", "id": "favorites", "label": "收藏与手记", "count": len(fav_ids), "color": "#cf7d6e"})
     for c in top_clusters:
         shelves.append(
             {
                 "kind": "cluster",
                 "id": str(c["id"]),
                 "label": c["name"],
-                "count": int(c["count"]),
+                "count": c["sound_count"],
                 "color": c["color"],
             }
         )
@@ -649,7 +666,10 @@ def build_crate_payload(
     elif shelf == "cluster" and shelf_id.isdigit():
         cid = int(shelf_id)
         cluster_meta = next((c for c in eng.clusters if c["id"] == cid), None)
-        members = [i for i in range(eng.n) if eng.tracks[i]["cluster_id"] == cid]
+        members = [
+            i for i, t in enumerate(eng.tracks)
+            if t["cluster_id"] == cid and (t["has_tags"] or t["has_embedding"])
+        ]
         if seed and len(members) > 1:
             rng = random.Random(seed_int(effective_seed, salt=f"cluster:{cid}"))
             rng.shuffle(members)
@@ -712,8 +732,8 @@ def build_crate_payload(
             title = f"全箱翻听 · {scoped_pl['name']}"
             subtitle = f"共 {total_in_shelf} 张 · 歌单无限翻箱"
         else:
-            title = "全库翻箱 · 随手听歌"
-            subtitle = f"全库 {total_in_shelf} 张 · 跨家族洗牌无限翻阅"
+            title = "全库翻箱"
+            subtitle = f"共 {total_in_shelf} 张" + (" · 随机翻阅" if total_in_shelf > 1 else "")
 
     next_offset = offset + len(records)
     has_more = next_offset < total_in_shelf
@@ -788,9 +808,10 @@ def build_related_sleeves(
             continue
         seen.add(tid)
         rec = _serialize_record(eng, idx, notes_map=notes_map)
+        basis = nb["explain"].get("basis")
         rec["relation"] = {
             "lens": lens,
-            "label": angle_label,
+            "label": {"local": "本地曲库", "vector": "音频向量"}.get(basis, angle_label),
             "short_reason": nb["explain"].get("short_reason", ""),
             "summary": nb["explain"].get("summary", ""),
             "affinity": nb.get("affinity", 0),

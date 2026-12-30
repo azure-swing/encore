@@ -1,4 +1,5 @@
 import { api, downloadExport, esc, toast } from "./utils.js";
+import { loading } from "./motion.js";
 import { audition } from "./audition.js";
 import { connection, listeningCue, routePoints } from "./listening.js";
 import { player } from "./player.js";
@@ -43,16 +44,13 @@ export class BridgeView {
   }
 
   setPlaylistScope(pl) {
-    const prevId = this.activePlaylist?.id || null;
-    this.activePlaylist = pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0 ? pl : null;
-    const nextId = this.activePlaylist?.id || null;
-    if (prevId !== nextId) {
-      this.request++;
-      this.src = null;
-      this.dst = null;
-      this.result = null;
-      this.alt = 0;
-    }
+    if (this.activePlaylist === pl) return;
+    this.activePlaylist = pl;
+    this.request++;
+    this.src = null;
+    this.dst = null;
+    this.result = null;
+    this.alt = 0;
   }
 
   _plQuery() {
@@ -85,7 +83,7 @@ export class BridgeView {
   _loading() {
     if (this.root.classList.contains("active")) audition.stop(false);
     this.result = null;
-    this.render("正在寻找两首歌之间的路线…");
+    this.render();
   }
 
   async compute() {
@@ -170,7 +168,8 @@ export class BridgeView {
         ${this._endpoint("dst", "终点", this.dst)}
         <button id="bridge-artist-toggle" aria-pressed="${this.avoidSameArtist}">避开同歌手</button>
       </div>
-      ${r ? this._route() : `<p class="bridge-empty" role="status">${esc(message)}</p>`}
+      ${r ? this._route() : message ? `<p class="bridge-empty" role="status">${esc(message)}</p>`
+        : loading("正在寻找两首歌之间的路线…", "bridge")}
       ${r ? `<footer class="bridge-tools">
         <button id="bridge-map">在星图查看 ↗</button>
         <button id="bridge-export-png">导出分享卡片</button>

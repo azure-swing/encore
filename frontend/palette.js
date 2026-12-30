@@ -13,6 +13,18 @@ export const QUAD_ORDER = ["热烈", "激荡", "忧郁", "惬意", "平和"];
 export const QUAD_COLOR = Object.fromEntries(QUAD_META.map((q) => [q.key, q.color]));
 export const QUAD_DESC = Object.fromEntries(QUAD_META.map((q) => [q.key, q.desc]));
 
+export const VAL_ANCHOR = 2.5;
+export const ENG_ANCHOR = 2.75;
+
+export function moodQuadrant(point) {
+  const valence = point.mood_axes?.[0] ?? point.valence;
+  if (point.has_tags === false || !Number.isFinite(valence) || !Number.isFinite(point.energy)) return "";
+  const dv = valence - VAL_ANCHOR, de = point.energy - ENG_ANCHOR;
+  if (Math.abs(dv) < .3 && Math.abs(de) < .3) return "平和";
+  if (dv >= 0) return de >= 0 ? "热烈" : "惬意";
+  return de >= 0 ? "激荡" : "忧郁";
+}
+
 // Cool-balanced data pigments for Galaxy Map & Family dots
 export const CLUSTER_PALETTE = [
   "#3867d6", // 0 cobalt

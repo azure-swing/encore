@@ -1,0 +1,83 @@
+import { reveal } from "./motion.js";
+import { updateTrack } from "./track-notes.js";
+import { api, toast } from "./utils.js";
+
+// Buttons in the player, the library and a detail pane can refer to the same
+// track through different objects. Only a confirmed user-store write changes it.
+export const favoriteIds = new Set();
+const changes = new EventTarget();
+const pending = new Set();
+let loaded = false;
+let loading = null;
+let version = 0;
+
+export function onFavoritesChange(listener) {
+  changes.addEventListener("change", event => listener(event.detail));
+}
+
+function paint(button) {
+  const id = Number(button.dataset.favId);
+  const active = favoriteIds.has(id);
+  button.title = active ? "取消收藏" : "收藏";
+  button.setAttribute("aria-pressed", String(active));
+  button.setAttribute("aria-busy", String(pending.has(id)));
+  button.classList.toggle("active-heart", active);
+  button.querySelector("svg")?.setAttribute("fill", active ? "currentColor" : "none");
+}
+
+function notify(id) {
+  document.querySelectorAll(id == null ? "[data-fav-id]" : `[data-fav-id="${id}"]`).forEach(paint);
+  changes.dispatchEvent(new CustomEvent("change", { detail: id }));
+}
+
+export function refreshFavorites() {
+  if (loading) return loading;
+  const stamp = version;
+  loading = api("/api/user/favorites?ids_only=true").then(({ ids, items }) => {
+    if (stamp !== version) return;
+    const next = ids ?? items.filter(t => t.user?.favorite).map(t => t.id);
+    loaded = true;
+    if (next.length === favoriteIds.size && next.every(id => favoriteIds.has(id))) return;
+    favoriteIds.clear();
+    next.forEach(id => favoriteIds.add(id));
+    notify();
+  }).finally(() => { loading = null; });
+  return loading;
+}
+
+export function bindFavorite(button, id) {
+  if (!button) return;
+  button.dataset.favId = id;
+  paint(button);
+  button.onclick = event => {
+    event.stopPropagation();
+    toggleFavorite(id);
+  };
+}
+
+export async function toggleFavorite(id) {
+  if (pending.has(id)) return;
+  pending.add(id);
+  const buttons = () => document.querySelectorAll(`[data-fav-id="${id}"]`);
+  buttons().forEach(paint);
+  let saved;
+  try {
+    if (!loaded) await refreshFavorites();
+    const user = await updateTrack(id, { favorite: !favoriteIds.has(id) });
+    saved = user.favorite;
+  } catch (err) {
+    toast(err.message || "收藏失败，请重试");
+    return;
+  } finally {
+    pending.delete(id);
+    buttons().forEach(paint);
+  }
+  version++;
+  if (saved) favoriteIds.add(id);
+  else favoriteIds.delete(id);
+  notify(id);
+  if (saved) buttons().forEach(button => reveal(button, "svg", {
+    from: [{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], duration: 310, easing: "ease-out",
+  }));
+  toast(saved ? "已加入收藏" : "已取消收藏");
+}

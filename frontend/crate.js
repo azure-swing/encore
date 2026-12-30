@@ -1,3 +1,6 @@
+import { loading, reducedMotion, reveal } from "./motion.js";
+import { bindFavorite, toggleFavorite } from "./favorites.js";
+import { onTrackSaved } from "./track-notes.js";
 /**
  * Editorial Record Crate (唱片架) — Tactile dark-gallery vinyl browsing for Encore.
  *
@@ -21,8 +24,9 @@ const VISIBLE_BEHIND = 5;
 const FLIP_COOLDOWN_MS = 190;
 
 export class CrateView {
-  constructor(rootEl, { selection, onRoam, onBridge, onArtist, onAlbum, onJumpToQuery, onOpenManage, onOpenSettings, onOpenShowcase }) {
+  constructor(rootEl, { selection, onScope, onRoam, onBridge, onArtist, onAlbum, onJumpToQuery, onOpenManage, onOpenSettings, onOpenShowcase }) {
     this.root = rootEl;
+    this.onScope = onScope;
     this.onRoam = onRoam;
     this.onBridge = onBridge;
     this.onArtist = onArtist;
@@ -37,6 +41,7 @@ export class CrateView {
     this.playlistScope = null;
     this.seed = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     this.payload = null;
+    this.fetchId = 0;
     this.records = [];
     this.totalInShelf = 0;
     this.hasMore = false;
@@ -68,6 +73,22 @@ export class CrateView {
   }
 
   _bindGlobalListeners() {
+    onTrackSaved(({ id, fields, count }) => {
+      if (!this.payload) return;
+      for (const rec of this.records) {
+        if (rec.id === id) rec.user = { ...rec.user, ...fields };
+      }
+      if (Number.isInteger(count)) {
+        const label = this.root.querySelector('[data-shelf-kind="favorites"] .crate-div-cnt');
+        if (label) label.textContent = count;
+      }
+      if (this.shelf === "favorites") {
+        // Keep the sleeve under the needle. Re-read membership on the next visit.
+        if (!this._isVisible()) this.invalidate();
+        else this.refreshSavedShelf = true;
+      }
+      if (fields.note != null && this.currentRecord()?.id === id) this._renderNotes();
+    });
     player.onChange(() => {
       if (this._isVisible()) {
         this._syncPlaybackVisuals();
@@ -124,30 +145,51 @@ export class CrateView {
   }
 
   setPlaylistScope(pl) {
-    const prevId = this.playlistScope?.id || null;
-    this.playlistScope = pl || null;
-    if (prevId !== (this.playlistScope?.id || null) && this.payload) {
-      if (this.shelf === "all" || this.shelf === "curated") {
-        this.payload = null;
-        if (this._isVisible()) this.ensureLoaded(true);
-      }
-    }
+    if (this.playlistScope === pl) return;
+    this.playlistScope = pl;
+    // The sidebar opens a shuffled crate, even after browsing a different shelf.
+    // Fetch on entry: selecting a sidebar playlist navigates to Library first.
+    this.shelf = this.shelfId = "all";
+    this.seed = "";
+    this.invalidate();
   }
 
   async ensureLoaded(force = false) {
     if (!force && this.payload) {
       this._syncPlaybackVisuals();
+      this._enter();
       return;
     }
     await this._fetchCrate();
   }
 
+  _enter() {
+    reveal(this.root, ".crate-deck-wrap", {
+      from: { translate: "0 22px", rotate: "-2deg", opacity: .25 }, duration: 460,
+    });
+    reveal(this.root, ".crate-vinyl-wrap", {
+      from: { translate: "-49% 0", rotate: "-38deg" }, duration: 640, delay: 85,
+    });
+    reveal(this.root, ".crate-notes-inner", {
+      from: { translate: "15px 0", opacity: .25 }, duration: 430, delay: 95,
+    });
+  }
+
   invalidate() {
+    this.fetchId++;
+    clearTimeout(this.relatedTimer);
+    clearTimeout(this.autoNeedleTimer);
     this.payload = null;
     this.relatedCache.clear();
   }
 
   async _fetchCrate() {
+    const request = ++this.fetchId;
+    this.refreshSavedShelf = false;
+    clearTimeout(this.autoNeedleTimer);
+    clearTimeout(this.relatedTimer);
+    this.railObserver?.disconnect();
+    if (!this.payload) this.root.innerHTML = loading("正在挑选唱片…", "record");
     const params = new URLSearchParams({ shelf: this.shelf, offset: "0", limit: "32" });
     if (this.shelfId) params.set("shelf_id", this.shelfId);
     if (this.playlistScope && (this.shelf === "all" || this.shelf === "curated")) {
@@ -157,9 +199,13 @@ export class CrateView {
 
     this.loadingMore = false;
     try {
-      this.payload = await api(`/api/crate?${params.toString()}`);
+      const payload = await api(`/api/crate?${params.toString()}`);
+      if (request !== this.fetchId) return;
+      this.payload = payload;
       this.records = Array.isArray(this.payload.records) ? this.payload.records : [];
-      this.seed = this.payload.seed || this.seed;
+      // Only the infinite shelf starts shuffled. Sending the server-generated
+      // seed on page two of an ordered playlist would duplicate or skip tracks.
+      if (this.shelf === "all") this.seed = payload.seed || this.seed;
       this.totalInShelf = Number(this.payload.total_in_shelf ?? this.records.length);
       this.hasMore = Boolean(this.payload.has_more);
       this.nextOffset = Number(this.payload.next_offset ?? this.records.length);
@@ -167,11 +213,16 @@ export class CrateView {
       this.exitingRecord = null;
       this.relatedItems = [];
       this._renderFull();
+      this._enter();
       this._scheduleRelatedLoad();
       this._updateBackdropTint();
       this._preloadNeighborCovers();
     } catch (err) {
-      console.error(err);
+      if (request !== this.fetchId) return;
+      this.payload = null;
+      this.records = [];
+      this.root.innerHTML = '<div class="empty-folio" role="alert"><h2 class="empty-folio-title">暂时无法打开唱片架</h2><button class="btn sm">重试</button></div>';
+      this.root.querySelector("button").onclick = () => this._fetchCrate();
       toast("加载唱片架失败：" + err.message);
     }
   }
@@ -192,19 +243,21 @@ export class CrateView {
     }
 
     this.loadingMore = true;
+    const request = this.fetchId;
     const params = new URLSearchParams({
       shelf: this.shelf,
       offset: String(reqOffset),
       limit: "32",
-      seed: reqSeed,
     });
+    if (reqSeed) params.set("seed", reqSeed);
     if (this.shelfId) params.set("shelf_id", this.shelfId);
-    if (this.playlistScope && this.shelf === "all") {
+    if (this.playlistScope && (this.shelf === "all" || this.shelf === "curated")) {
       params.set("playlist_id", String(this.playlistScope.id));
     }
 
     try {
       const more = await api(`/api/crate?${params.toString()}`);
+      if (request !== this.fetchId) return;
       const incoming = Array.isArray(more.records) ? more.records : [];
       if (incoming.length > 0) {
         if (isFreshCycle) {
@@ -220,7 +273,7 @@ export class CrateView {
     } catch {
       // silent retry on next flip
     } finally {
-      this.loadingMore = false;
+      if (request === this.fetchId) this.loadingMore = false;
     }
   }
 
@@ -231,6 +284,7 @@ export class CrateView {
   onLeave() {
     clearTimeout(this.autoNeedleTimer);
     player.stopAmbientPreview({ fade: true });
+    if (this.refreshSavedShelf) this.invalidate();
   }
 
   isCurrentPlayingTrack() {
@@ -372,6 +426,7 @@ export class CrateView {
     const rec = this.currentRecord();
     if (!rec) return;
 
+    const request = this.fetchId;
     const cacheKey = `${rec.id}:${this.playlistScope?.id || ""}`;
     if (this.relatedCache.has(cacheKey)) {
       this.relatedItems = this.relatedCache.get(cacheKey);
@@ -388,6 +443,7 @@ export class CrateView {
       const plParam = this.playlistScope ? `?playlist_id=${encodeURIComponent(this.playlistScope.id)}` : "";
       try {
         const res = await api(`/api/crate/related/${rec.id}${plParam}`);
+        if (request !== this.fetchId) return;
         const items = Array.isArray(res?.items) ? res.items : [];
         this.relatedCache.set(cacheKey, items);
         if (this.currentRecord()?.id === rec.id) {
@@ -396,7 +452,7 @@ export class CrateView {
           this._renderRelatedStrip();
         }
       } catch {
-        if (this.currentRecord()?.id === rec.id) {
+        if (request === this.fetchId && this.currentRecord()?.id === rec.id) {
           this.relatedLoading = false;
           this._renderRelatedStrip();
         }
@@ -404,25 +460,9 @@ export class CrateView {
     }, 220);
   }
 
-  async _toggleFavoriteCurrent() {
+  _toggleFavoriteCurrent() {
     const rec = this.currentRecord();
-    if (!rec) return;
-    const nextFav = !rec.user?.favorite;
-    try {
-      const res = await api(`/api/user/track/${rec.id}`, {
-        method: "POST",
-        body: JSON.stringify({ favorite: nextFav }),
-      });
-      rec.user = res.user;
-      if (player.current?.id === rec.id) {
-        player.current.user = res.user;
-        player._updateFavBtn?.();
-      }
-      this._renderNotes();
-      toast(nextFav ? "已加入收藏" : "已取消收藏");
-    } catch {
-      toast("收藏状态更新失败");
-    }
+    if (rec) toggleFavorite(rec.id);
   }
 
   _toggleBagCurrent() {
@@ -440,7 +480,7 @@ export class CrateView {
             <p class="crate-empty-desc">
               ${
                 d?.shelf === "favorites"
-                  ? "翻到心动的唱片时点亮红心或写一句手记，它们就会出现在这里。"
+                  ? "点亮红心、标记重要或写一句手记，唱片就会出现在这里。"
                   : "先扫描本地音乐文件夹，唱片架就会显示你的音乐。分析听感标签后，还能按风格翻找。"
               }
             </p>
@@ -467,23 +507,33 @@ export class CrateView {
     }
 
     const s = d.summary || {};
-    const shelves = d.shelves || [];
+    const scope = this.playlistScope;
+    const shelves = (d.shelves || []).filter(sh => sh.kind !== "playlist" || sh.id !== String(scope?.id));
+    // The server lists a limited number of playlists. Always include the one
+    // selected in the sidebar and use the count of playable records.
+    if (scope) shelves.splice(1, 0, {
+      kind: "playlist", id: String(scope.id), label: scope.name, count: d.total_in_shelf,
+    });
 
     this.root.innerHTML = `
       <div class="crate-page" id="crate-page">
 
         <!-- Top Minimal Shelf Dividers Rail -->
         <header class="crate-topbar">
+          <div class="crate-shelves">
+          <button class="crate-rail-step" type="button" aria-label="向前浏览分类" hidden>‹</button>
           <div class="crate-rail" id="crate-rail" role="tablist" aria-label="唱片分类箱">
             ${shelves
               .map((sh) => {
-                const active = sh.kind === d.shelf && (sh.kind === "all" || sh.kind === "favorites" || sh.id === d.shelf_id);
+                const active = scope ? sh.kind === "playlist" && sh.id === String(scope.id)
+                  : sh.kind === d.shelf && sh.id === d.shelf_id;
                 return `
                   <button
                     class="crate-divider ${active ? "active" : ""}"
                     type="button"
                     role="tab"
                     aria-selected="${active}"
+                    title="${esc(sh.label)}"
                     data-shelf-kind="${esc(sh.kind)}"
                     data-shelf-id="${esc(sh.id)}"
                   >
@@ -494,6 +544,8 @@ export class CrateView {
                 `;
               })
               .join("")}
+          </div>
+          <button class="crate-rail-step" type="button" aria-label="向后浏览分类" hidden>›</button>
           </div>
 
           <div class="crate-top-actions">
@@ -544,11 +596,43 @@ export class CrateView {
   }
 
   _bindTopBar() {
-    this.root.querySelectorAll(".crate-divider").forEach((btn) => {
+    const rail = this.root.querySelector("#crate-rail");
+    const [prev, next] = this.root.querySelectorAll(".crate-rail-step");
+    const active = rail.querySelector(".active");
+    const syncRail = () => {
+      if (!rail.clientWidth) return;
+      const overflow = rail.scrollWidth > rail.parentElement.clientWidth + 1;
+      prev.hidden = next.hidden = !overflow;
+      prev.disabled = rail.scrollLeft <= 1;
+      next.disabled = rail.scrollWidth - rail.scrollLeft <= rail.clientWidth + 1;
+    };
+    this.railObserver = new ResizeObserver(syncRail);
+    this.railObserver.observe(rail.parentElement);
+    rail.addEventListener("scroll", syncRail, { passive: true });
+    [prev, next].forEach((btn, i) => {
+      btn.onclick = () => rail.scrollBy({
+        left: (i ? 1 : -1) * rail.clientWidth * .8,
+        behavior: reducedMotion.matches ? "instant" : "smooth",
+      });
+    });
+    syncRail();
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const tabs = Array.from(rail.querySelectorAll(".crate-divider"));
+    rail.onkeydown = e => {
+      const index = tabs.indexOf(e.target);
+      if (index === -1) return;
+      const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (target == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tabs[(target + tabs.length) % tabs.length]?.focus();
+    };
+    tabs.forEach((btn) => {
       btn.addEventListener("click", () => {
         const kind = btn.dataset.shelfKind;
         const id = btn.dataset.shelfId || "";
-        if (kind === this.shelf && id === this.shelfId) return;
+        if (btn === active) return;
+        this.onScope(kind === "playlist" ? Number(id) : null);
         this.shelf = kind;
         this.shelfId = id;
         // Keep representative/chronological order strict on non-shuffle shelves;
@@ -896,9 +980,9 @@ export class CrateView {
     const playing = this.isCurrentPlayingTrack();
     const hasChorus = Boolean(rec.chorus_start_sec && rec.chorus_start_sec > 2);
 
-    const isFav = Boolean(rec.user?.favorite);
 
     const specParts = [];
+    if (rec.duration_sec > 0) specParts.push(fmtTime(rec.duration_sec));
     if (rec.bpm) specParts.push(`${Math.round(rec.bpm)} BPM`);
     if (rec.language_zh) specParts.push(rec.language_zh);
     if (rec.era_zh) specParts.push(rec.era_zh);
@@ -933,7 +1017,7 @@ export class CrateView {
 
         <!-- Editorial Liner Note & Optional Personal Hand-Note -->
         <div class="crate-liner-block">
-          <p class="crate-liner-text">${esc(rec.liner_note || "")}</p>
+          ${rec.liner_note ? `<p class="crate-liner-text">${esc(rec.liner_note)}</p>` : ""}
           ${
             rec.user?.note?.trim()
               ? `<div class="crate-hand-note"><span class="crate-hand-label">手记</span>${esc(rec.user.note.trim())}</div>`
@@ -964,8 +1048,8 @@ export class CrateView {
           </button>
           ${hasChorus ? `<button class="crate-btn-ghost" id="crate-play-start" type="button">从头播</button>` : ""}
           ${this.selection.button(rec, true)}
-          <button class="crate-btn-icon ${isFav ? "active-heart" : ""}" id="crate-fav-btn" type="button" title="${isFav ? "取消收藏" : "收藏"}">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="${isFav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
+          <button class="crate-btn-icon" id="crate-fav-btn" type="button" title="收藏">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
           </button>
         </div>
 
@@ -1024,7 +1108,7 @@ export class CrateView {
     el.querySelector("#crate-album-btn")?.addEventListener("click", () => this.onAlbum?.(rec.album, rec.artist));
     el.querySelector("#crate-play-primary")?.addEventListener("click", () => this.toggleCurrentPlayback());
     el.querySelector("#crate-play-start")?.addEventListener("click", () => this.playCurrent({ chorus: false }));
-    el.querySelector("#crate-fav-btn")?.addEventListener("click", () => this._toggleFavoriteCurrent());
+    bindFavorite(el.querySelector("#crate-fav-btn"), rec.id);
     el.querySelector("#crate-roam-btn")?.addEventListener("click", () => this.onRoam?.(rec.id));
     el.querySelector("#crate-bridge-btn")?.addEventListener("click", () => this.onBridge?.(rec));
 

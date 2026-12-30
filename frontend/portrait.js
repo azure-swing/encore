@@ -1,3 +1,5 @@
+import { audition } from "./audition.js";
+import { loading, reveal } from "./motion.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 import { adaptPigment, getCanvasTheme, onThemeChange } from "./theme.js";
@@ -11,28 +13,57 @@ export class PortraitView {
     this.data = null;
     this.quiz = null;
     this.quizAnswered = null;
+    this.request = 0;
+    this.resize = new ResizeObserver(() => {
+      if (this.root.classList.contains("active")) this._drawEVScatter();
+    });
     onThemeChange(() => {
       if (this.data && this.root.classList.contains("active")) this._drawEVScatter();
     });
   }
 
   async ensureLoaded() {
-    if (!this.data) {
-      this.data = await api("/api/portrait");
+    const request = ++this.request;
+    if (!this.data) this.root.innerHTML = loading("正在整理曲库画像…");
+    try {
+      const [data, quiz] = await Promise.all([
+        this.data || api("/api/portrait"),
+        this.quiz || api("/api/quiz/scene").catch(() => null),
+      ]);
+      if (request !== this.request) return;
+      if (this.quiz !== quiz) this.quizAnswered = null;
+      this.data = data;
+      this.quiz = quiz;
+      this.render();
+      reveal(this.root, ".section-head");
+      reveal(this.root, "#ev-scatter", { from: { opacity: .1, clipPath: "inset(0 46%)" }, duration: 540 });
+      reveal(this.root, ".bar-fill", { from: { scale: "0 1" }, step: 32, limit: 8 });
+      reveal(this.root, ".hist-bar", { from: { scale: "1 0" }, step: 20, delay: 110, limit: 20 });
+    } catch (err) {
+      if (request !== this.request) return;
+      this.root.innerHTML = `<div class="empty-folio" role="alert"><p>${esc(err.message)}</p><button class="btn sm">重新读取</button></div>`;
+      this.root.querySelector("button").onclick = () => this.ensureLoaded();
     }
-    if (!this.quiz) {
-      this.quiz = await api("/api/quiz/scene");
-    }
-    this.render();
   }
 
   async nextQuiz() {
-    this.quiz = await api("/api/quiz/scene");
-    this.quizAnswered = null;
-    this.render();
+    const request = ++this.request;
+    try {
+      const quiz = await api("/api/quiz/scene");
+      if (request !== this.request || !this.root.classList.contains("active")) return;
+      if (audition.track?.id === this.quiz?.track?.id) audition.stop();
+      this.quiz = quiz;
+      this.quizAnswered = null;
+      this.render();
+      reveal(this.root, ".quiz-opt", { step: 38, limit: 4 });
+      this.root.querySelector("#quiz-next-btn")?.focus({ preventScroll: true });
+    } catch (err) {
+      toast(err.message);
+    }
   }
 
   render() {
+    this.resize.disconnect();
     const d = this.data;
     const q = this.quiz;
     if (!d || !d.stats || d.stats.tagged_count === 0) {
@@ -54,10 +85,9 @@ export class PortraitView {
       <div class="container">
         <div class="section-head">
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-            <h2 class="section-title">声音年鉴</h2>
-            <div class="lib-seg" role="tablist" aria-label="年鉴与统计切换">
-              <button class="lib-seg-btn" id="pt-goto-almanac" type="button">动态年鉴</button>
-              <button class="lib-seg-btn active" type="button">全库统计与猜歌</button>
+            <h1 class="portrait-title"><i lang="en">Portrait</i> 全库统计与猜歌</h1>
+            <div class="lib-seg">
+              <button class="lib-seg-btn" id="pt-goto-almanac" type="button">← 声音年鉴</button>
             </div>
           </div>
           <div class="portrait-stats tnum">
@@ -71,7 +101,11 @@ export class PortraitView {
         <div class="portrait-charts-grid">
           <div class="chart-card">
             <h3 style="font-size:16px;margin:0 0 12px;font-weight:500;">情绪明朗度与能量分布</h3>
-            <canvas id="ev-scatter" style="width:100%;height:260px;display:block;cursor:pointer;"></canvas>
+            <div class="portrait-plot">
+              <canvas id="ev-scatter" aria-label="情绪分布，点击曲目试听十二秒"></canvas>
+              <i hidden></i>
+            </div>
+            <div id="ev-caption" class="dim">移动指针查看曲名，点击圆点试听 12 秒</div>
           </div>
 
           <div class="chart-card">
@@ -161,10 +195,10 @@ export class PortraitView {
           <div>
             <h3 style="font-size:18px;margin:0 0 14px;font-weight:500;">猜场景 · 这首歌最适合哪里？</h3>
             <div style="display:flex;align-items:center;gap:14px;">
-              <div class="mini-cover" style="width:62px;height:62px;border-radius:12px;" id="quiz-play-btn" title="试听唤起记忆">
+              <button class="mini-cover" id="quiz-play-btn" data-audition="${q.track.id}" aria-pressed="false" title="试听 12 秒" aria-label="试听《${esc(q.track.title)}》">
                 <img src="${esc(q.track.cover_url)}" alt=""/>
-                <div class="play-ov" style="opacity:0.85"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>
-              </div>
+                <span class="play-ov"><i class="sample-glyph"></i></span>
+              </button>
               <div style="min-width:0;flex:1;">
                 <div style="font-weight:500;font-size:15.5px;">${esc(q.track.title)}</div>
                 <div class="muted" style="font-size:12.5px;">${esc(q.track.artist)}</div>
@@ -209,7 +243,9 @@ export class PortraitView {
     `;
 
     this._drawEVScatter();
+    this.resize.observe(this.root.querySelector("#ev-scatter"));
     this._bindEvents();
+    audition.sync();
   }
 
   _drawEVScatter() {
@@ -226,8 +262,8 @@ export class PortraitView {
 
     const pad = 26;
     const ct = getCanvasTheme();
-    const mapX = (v) => pad + ((v - 0.5) / 4.2) * (w - pad * 2);
-    const mapY = (e) => h - pad - ((e - 0.5) / 4.2) * (h - pad * 2);
+    const mapX = (v) => pad + (v / 5) * (w - pad * 2);
+    const mapY = (e) => h - pad - (e / 5) * (h - pad * 2);
 
     ctx.clearRect(0, 0, w, h);
 
@@ -236,8 +272,8 @@ export class PortraitView {
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
-    ctx.moveTo(mapX(2.6), pad); ctx.lineTo(mapX(2.6), h - pad);
-    ctx.moveTo(pad, mapY(2.6)); ctx.lineTo(w - pad, mapY(2.6));
+    ctx.moveTo(mapX(2.5), pad); ctx.lineTo(mapX(2.5), h - pad);
+    ctx.moveTo(pad, mapY(2.75)); ctx.lineTo(w - pad, mapY(2.75));
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -260,7 +296,9 @@ export class PortraitView {
     }
     ctx.globalAlpha = 1;
 
-    canvas.onclick = (e) => {
+    const caption = this.root.querySelector("#ev-caption");
+    const marker = canvas.nextElementSibling;
+    const pick = e => {
       const r = canvas.getBoundingClientRect();
       const mx = e.clientX - r.left;
       const my = e.clientY - r.top;
@@ -269,17 +307,25 @@ export class PortraitView {
         const dx = mapX(p.v) - mx, dy = mapY(p.e) - my;
         if (dx * dx + dy * dy < bd2) { bd2 = dx * dx + dy * dy; best = p; }
       }
-      if (best) {
-        player.play({ id: best.id, title: best.title, artist: best.artist, cover_url: `/api/cover/${best.id}`, audio_url: `/api/audio/${best.id}` });
-        toast(`试听：${best.title} — ${best.artist}`);
-      }
+      return best;
+    };
+    const update = p => {
+      marker.hidden = !p;
+      caption.textContent = p ? `${p.title} · ${p.artist}` : "移动指针查看曲名，点击圆点试听 12 秒";
+      if (p) marker.style.transform = `translate(${mapX(p.v)}px,${mapY(p.e)}px)`;
+    };
+    canvas.onpointermove = e => update(pick(e));
+    canvas.onpointerleave = () => update(null);
+    canvas.onclick = e => {
+      const p = pick(e);
+      if (p) audition.toggle({ ...p, cover_url: `/api/cover/${p.id}`, audio_url: `/api/audio/${p.id}` });
     };
   }
 
   _bindEvents() {
     this.root.querySelector("#pt-goto-almanac")?.addEventListener("click", () => this.onSwitchAlmanac?.());
     this.root.querySelector("#quiz-play-btn")?.addEventListener("click", () => {
-      if (this.quiz) player.play(this.quiz.track);
+      if (this.quiz) audition.toggle(this.quiz.track);
     });
     this.root.querySelector("#quiz-next-btn")?.addEventListener("click", () => this.nextQuiz());
     this.root.querySelector("#quiz-roam-btn")?.addEventListener("click", () => {
@@ -289,6 +335,8 @@ export class PortraitView {
       btn.addEventListener("click", () => {
         this.quizAnswered = btn.dataset.optId;
         this.render();
+        reveal(this.root, ".quiz-opt.correct", { from: { scale: ".96" }, duration: 260 });
+        this.root.querySelector("#quiz-next-btn")?.focus({ preventScroll: true });
       });
     });
 

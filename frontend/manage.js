@@ -1,9 +1,11 @@
+import { loading, reducedMotion, reveal } from "./motion.js";
 import { api, downloadExport, esc, toast } from "./utils.js";
 
 export class ManageView {
-  constructor(rootEl, { getMeta, onReloadLibrary, onOpenSettings, onPlaylistsChanged, onOpenPlaylistLibrary, onOpenPlaylistMap }) {
+  constructor(rootEl, { getMeta, onReloadLibrary, onOpenLibrary, onOpenSettings, onPlaylistsChanged, onOpenPlaylistLibrary, onOpenPlaylistMap }) {
     this.root = rootEl;
     this.onReloadLibrary = onReloadLibrary;
+    this.onOpenLibrary = onOpenLibrary;
     this.getMeta = getMeta;
     this.metadataOnly = false;
     this.starting = false;
@@ -12,6 +14,7 @@ export class ManageView {
     this.onOpenPlaylistLibrary = onOpenPlaylistLibrary;
     this.onOpenPlaylistMap = onOpenPlaylistMap;
     this.status = null;
+    this.refreshId = 0;
     this.userStats = null;
     this.loadedCount = null;
     this.optionsOpen = false;
@@ -33,41 +36,54 @@ export class ManageView {
     this.auditExpanded = false;
   }
 
-  async ensureLoaded() {
-    await this.refresh();
+  async ensureLoaded({ focusImport = false } = {}) {
+    if (!this.status) this.root.innerHTML = loading("正在核对曲库状态…");
+    if (!await this.refresh()) return;
     this._startPolling();
+    reveal(this.root, ".am-page-title");
+    reveal(this.root, ".mgr-meter", {
+      from: { clipPath: "inset(0 100% 0 0)" }, duration: 460, step: 65, delay: 65, limit: 4,
+    });
+    reveal(this.root, ".mgr-wrap > .settings-card:not(.mgr-runner)", { step: 32, delay: 90, limit: 3 });
+    if (focusImport && this.root.classList.contains("active")) this.focusPlaylistInput();
   }
 
   async refresh() {
+    const request = ++this.refreshId;
     try {
       const [st, meta] = await Promise.all([api("/api/control/status"), api("/api/meta")]);
+      if (request !== this.refreshId) return false;
       await this._applyStatus(st);
+      if (request !== this.refreshId) return false;
       this.userStats = meta.user_stats || {};
     } catch (err) {
+      if (request !== this.refreshId) return false;
       this.status = null;
       toast("读取曲库状态失败：" + err.message);
     }
     try {
       const plRes = await api("/api/playlists");
+      if (request !== this.refreshId) return false;
       this.playlists = Array.isArray(plRes?.items) ? plRes.items : [];
       this.playlistApiMissing = false;
       this.onPlaylistsChanged?.(this.playlists);
     } catch (err) {
+      if (request !== this.refreshId) return false;
       if (err.status === 404) {
         this.playlistApiMissing = true;
       }
-      this.playlists = [];
-      this.onPlaylistsChanged?.([]);
+      // An unavailable endpoint gives no evidence that the current playlist was deleted.
+      if (this.playlistApiMissing) this.playlists = [];
     }
     this.render();
+    return true;
   }
 
   focusPlaylistInput() {
     const el = this.root.querySelector("#mgr-pl-input");
-    if (el) {
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
-      el.focus();
-    }
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "center", behavior: reducedMotion.matches ? "instant" : "smooth" });
   }
 
   async _applyStatus(status) {
@@ -115,6 +131,8 @@ export class ManageView {
       const n = inv[el.dataset.inventory];
       el.textContent = n == null ? "—" : n.toLocaleString("zh-CN");
     });
+    const pitch = this.getMeta().spectrum_ids?.length;
+    this.root.querySelector("[data-pitch-count]").textContent = pitch == null ? "—" : pitch.toLocaleString("zh-CN");
     this.root.querySelectorAll(".mgr-stage").forEach(el => {
       el.classList.toggle("running", running && el.dataset.kind === job.kind);
       const bar = el.querySelector(".mgr-meter");
@@ -126,6 +144,7 @@ export class ManageView {
       bar.title = count != null && total ? `完成度  ${(part * 100).toFixed(1)}%` : "";
     });
     this.root.querySelectorAll("[data-job-control]").forEach(el => el.disabled = running || this.starting || !this.status);
+    this.root.querySelector("#mgr-open-library").disabled = !this.loadedCount;
     const stop = this.root.querySelector("#mgr-stop-btn");
     stop.hidden = !running;
     stop.disabled = job.state === "stopping";
@@ -160,7 +179,7 @@ export class ManageView {
       ["scan", "已扫描", "total", "扫描新文件", "mgr-scan-btn"],
       ["run", "已打标", "done", "分析听感标签", "mgr-tag-btn"],
       ["embed", "已向量化", "embed_done", "生成音频向量", "mgr-embed-btn"],
-      ["browse", "当前可浏览", null, "重载曲库", "mgr-reload-idx"],
+      ["browse", "当前可浏览", null, "打开曲库 →", "mgr-open-library"],
     ];
     const st = this.status;
     const needSetup = st && (!st.directory_ready || !st.ffmpeg || !st.key_source);
@@ -178,6 +197,7 @@ export class ManageView {
           <div class="mgr-directory">
             <h2 class="settings-title">本地曲库</h2>
             <span>${esc(this.status?.settings?.directory || "尚未设置目录")}</span>
+            <button type="button" class="inline-link" id="mgr-reload-idx" title="重新读取本地数据库，不扫描文件">重载索引</button>
           </div>
           <div class="mgr-guide">
             <p>${!st ? "读取任务状态失败，请重新连接。" :
@@ -202,6 +222,7 @@ export class ManageView {
           <div class="mgr-inventory">
             <span>可入库 <b data-inventory="eligible"></b></span>
             <span>副歌定位 <b data-inventory="chorus_done"></b></span>
+            <span title="当前可浏览曲目中已有音高线的首数。正常扫描可在本机补全，快速扫描会跳过。">音高线 <b data-pitch-count></b></span>
             <span>重复文件 <b data-inventory="duplicates"></b></span>
             <span>不足 60 秒 <b data-inventory="short"></b></span>
             <span>文件缺失 <b data-inventory="missing"></b></span>
@@ -444,6 +465,7 @@ export class ManageView {
       showOptions();
     };
     this.root.querySelector("#mgr-open-settings")?.addEventListener("click", () => this.onOpenSettings());
+    this.root.querySelector("#mgr-open-library").onclick = this.onOpenLibrary;
     this.root.querySelector("#mgr-reload-idx")?.addEventListener("click", async () => {
       toast("正在重新加载索引…");
       try {

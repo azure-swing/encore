@@ -1,0 +1,57 @@
+/* Async reads. Framing stays still, only the part that carries the rhythm moves. */
+.encore-loading {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  min-height: 94px; color: var(--ink-2); font-size: 13px;
+}
+.view > .encore-loading { min-height: min(60vh, 520px); }
+.encore-loading > span {
+  display: flex; justify-content: center; align-items: center; gap: 3px;
+  position: relative; width: 32px; height: 32px; color: var(--accent);
+}
+.encore-loading i { display: block; border-radius: 4px; }
+.encore-loading i:nth-child(1) { --beat: -240ms; }
+.encore-loading i:nth-child(2) { --beat: -120ms; }
+.encore-loading i:nth-child(3) { --beat: 0ms; }
+.encore-loading i:nth-child(4) { --beat: 120ms; }
+.encore-loading i:nth-child(5) { --beat: 240ms; }
+.bridge-page > .encore-loading { margin-block: auto; flex-direction: column; }
+.encore-loading .load-bridge { width: 96px; gap: 11px; }
+.load-bridge i { width: 7px; height: 7px; background: var(--accent); }
+.load-bridge i:nth-child(2) { translate: 0 -7px; background: #ff9b92; }
+.load-bridge i:nth-child(3) { translate: 0 -10px; background: #dc96d9; }
+.load-bridge i:nth-child(4) { translate: 0 -7px; background: #a599ef; }
+.load-bridge i:nth-child(5) { background: #89d4fe; }
+.load-levels i { height: 8px; width: 2px; background: currentColor; }
+.load-levels i:nth-child(even) { height: 17px; }
+.load-levels i:nth-child(3) { height: 23px; }
+.load-orbit i { position: absolute; width: 5px; height: 5px; background: currentColor; }
+.load-orbit i:nth-child(1) { translate: -12px 5px; }
+.load-orbit i:nth-child(2) { translate: -9px -7px; }
+.load-orbit i:nth-child(3) { width: 8px; height: 8px; }
+.load-orbit i:nth-child(4) { translate: 9px -9px; }
+.load-orbit i:nth-child(5) { translate: 12px 6px; }
+.load-record {
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--ink) 0 1px, var(--accent) 1.5px 5px, transparent 5.5px),
+              repeating-radial-gradient(circle, transparent 0 2px, var(--ink) 2px 3px), var(--ink-2);
+}
+.load-record::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: conic-gradient(from 40deg, transparent 0deg, #fff6 28deg, transparent 48deg 176deg, #fff5 211deg, transparent 234deg);
+  mask-image: radial-gradient(circle, transparent 0 5px, black 6px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .encore-loading { animation: load-in 160ms 140ms both; }
+  .load-levels i { animation: level .68s var(--beat) ease-in-out infinite alternate; }
+  .load-record::after { animation: spin-record 2s linear infinite; }
+  .load-bridge i, .load-orbit i { animation: glint 1.25s var(--beat) ease-in-out infinite; }
+  @keyframes load-in { from { opacity: 0; } }
+  @keyframes level { from { scale: 1 .36; } to { scale: 1 1.12; } }
+  @keyframes spin-record { to { rotate: 1turn; } }
+  @keyframes glint { 0%,100% { opacity: .3; scale: .62; } 48% { opacity: 1; scale: 1.05; } }
+
+  .spotlight-dialog[open] { animation: settle .22s var(--ease); }
+  .spotlight-dialog[open]::backdrop { animation: load-in .2s ease-out; }
+  @keyframes settle { from { translate: 0 7px; opacity: .2; } }
+}

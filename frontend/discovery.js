@@ -1,5 +1,7 @@
+import { extractSoftGalleryTint } from "./cover-tint.js";
+import { loading, reveal } from "./motion.js";
 import { showImport } from "./onboarding.js";
-import { applyCoverAmbient, esc } from "./utils.js";
+import { applyCoverAmbient, esc, fmtTime } from "./utils.js";
 import { player } from "./player.js";
 import { CLUSTER_PALETTE } from "./palette.js";
 import { adaptPigment, getCanvasTheme, onThemeChange } from "./theme.js";
@@ -108,12 +110,26 @@ export class DiscoveryView {
     if (!this.data) return;
     this.data.shelf = shelfItems || [];
     const grid = this.root.querySelector("#disc-shelf-grid");
-    if (grid) {
+    if (grid && this.data.features?.length) {
       grid.innerHTML = this._renderShelfCards(this.data.shelf);
       this._bindShelfEvents(grid);
+      this._dealShelf(grid);
     } else {
       this.render();
     }
+  }
+
+  _dealShelf(grid) {
+    reveal(grid, ".disc-shelf-item", {
+      from: (_, i) => ({ translate: "0 15px", rotate: i % 2 ? "1deg" : "-1deg", opacity: .2 }),
+      step: 32, duration: 410, limit: 10,
+    });
+  }
+
+  arrive() {
+    reveal(this.root, ".disc-feat-lead, .disc-local-art, .first-copy", {
+      from: { opacity: .6, translate: "0 6px" }, duration: 260,
+    });
   }
 
   renderEmpty() {
@@ -128,7 +144,11 @@ export class DiscoveryView {
     this.miniMapCanvas = this.miniMapTooltip = this.miniMapHover = this._highlight = null;
     this.miniMapHits = [];
 
-    if (!this.data || this.data.empty) {
+    if (!this.data) {
+      this.root.innerHTML = loading("正在挑选唱片…", "record");
+      return;
+    }
+    if (this.data.empty) {
       if (this.playlist) {
         this.root.innerHTML = `
           <div class="disc-page">
@@ -150,10 +170,11 @@ export class DiscoveryView {
 
     const { features = [], shelf = [], insights = [] } = this.data;
     const hasFeature = features.length > 0;
+    const lead = !hasFeature && shelf[0];
     const stats = this.cb.getMeta().stats;
     const localNote = this.data.offline ? "暂时无法加载推荐专题，仍可浏览和播放本地歌曲。" :
       !stats.tagged_count ? (stats.embedded_count ? "已开启听感漫游。分析标签后，还能按情绪和乐器找歌。" :
-        "现在就能听歌、搜索和收藏。想按听感漫游或生成声音年鉴，可以在曲库管理里选择分析方式。") : "";
+        "现在就能听歌、搜索和收藏。想按情绪和乐器找歌，可以在曲库管理里分析听感。") : "";
     const hasInsights = insights.length > 0;
 
     this.root.innerHTML = `
@@ -169,20 +190,37 @@ export class DiscoveryView {
                </header>`
             : ""
         }
-        ${localNote ? `<div class="collection-note">
-          <div><strong>${(this.data.scope?.count || 0).toLocaleString("zh-CN")} 首歌</strong>
-          <p>${localNote}</p></div>
-          <button class="btn primary sm" data-local-library>打开曲库</button>
-          <button class="btn sm" data-local-manage>曲库管理</button>
-        </div>` : ""}
+        ${lead ? `<section class="disc-feature-band disc-local">
+          <div class="disc-local-art">
+            <span class="disc-local-vinyl" aria-hidden="true"></span>
+            <button type="button" class="disc-sleeve ${trackStateClass(lead.id)}" data-track-id="${lead.id}"
+              data-shelf-play="0" data-preview-id="${lead.id}" aria-label="播放或暂停《${esc(lead.title)}》">
+              <img src="${esc(lead.cover_url)}" alt="">
+              ${playBadgeHtml(lead.id)}
+            </button>
+          </div>
+          <div class="disc-local-info">
+            <span class="disc-sec-kicker">本地曲库 · ${(this.data.scope?.count || shelf.length).toLocaleString("zh-CN")} 首</span>
+            <h1><button class="inline-link" data-inspect-id="${lead.id}" title="查看《${esc(lead.title)}》的档案">${esc(lead.title)}</button></h1>
+            <div class="disc-local-byline">
+              <button class="inline-link" data-artist-name="${esc(lead.artist)}">${esc(lead.artist)}</button>
+              ${lead.duration_sec ? `<span class="mono">${fmtTime(lead.duration_sec)}</span>` : ""}
+            </div>
+            <div class="disc-local-actions">
+              <button class="btn primary" data-shelf-play="0" data-track-id="${lead.id}" data-local-play></button>
+              <button class="btn" data-local-library>打开曲库</button>
+            </div>
+            ${localNote ? `<p>${localNote} <button class="inline-link" data-local-manage>曲库管理 ↗</button></p>` : ""}
+          </div>
+        </section>` : ""}
         ${hasFeature ? `<section class="disc-section disc-feature-band" id="disc-feature-band"></section>` : ""}
-        <section class="disc-section disc-shelf-band" id="disc-shelf-band">
+        ${shelf.length > (lead ? 1 : 0) ? `<section class="disc-section disc-shelf-band" id="disc-shelf-band">
           <div class="disc-sec-head">
             <h2 class="disc-sec-title">随手翻翻</h2>
-            <button class="disc-subtle-btn" id="disc-shelf-shuffle" type="button">${SHUFFLE_SVG}<span>换一批</span></button>
+            ${shelf.length > 1 ? `<button class="disc-subtle-btn" id="disc-shelf-shuffle" type="button">${SHUFFLE_SVG}<span>换一批</span></button>` : ""}
           </div>
-          <div class="disc-shelf-grid" id="disc-shelf-grid">${this._renderShelfCards(shelf)}</div>
-        </section>
+          <div class="disc-shelf-grid" id="disc-shelf-grid">${this._renderShelfCards(shelf, lead ? 1 : 0)}</div>
+        </section>` : ""}
         ${hasInsights ? `<section class="disc-section disc-insight-band" id="disc-insight-band"></section>` : ""}
       </div>
     `;
@@ -198,11 +236,23 @@ export class DiscoveryView {
     if (shelfGrid) this._bindShelfEvents(shelfGrid);
 
     if (hasFeature) this._renderFeatureSection();
+    else if (lead) {
+      const band = this.root.querySelector(".disc-local");
+      this._bindShelfEvents(band);
+      this._syncPlaybackStates();
+      extractSoftGalleryTint(lead.cover_url).then(color => {
+        if (band.isConnected) band.style.setProperty("--feature-color", color);
+      });
+      reveal(band, ".disc-sleeve", { from: { translate: "0 16px", rotate: "-4deg", opacity: .25 } });
+      reveal(band, ".disc-local-vinyl", { from: { translate: "-36% 0", rotate: "-65deg" }, duration: 680, delay: 90 });
+      reveal(band, ".disc-local-info > *", { step: 34, limit: 5 });
+      if (shelfGrid) this._dealShelf(shelfGrid);
+    }
     if (hasInsights) this._renderInsightSection();
   }
 
   /* ==================== LAYER 1: SOUND FEATURE ==================== */
-  _renderFeatureSection() {
+  _renderFeatureSection(direction = 1) {
     const band = this.root.querySelector("#disc-feature-band");
     const features = this.data?.features || [];
     if (!band || !features.length) return;
@@ -213,7 +263,14 @@ export class DiscoveryView {
     const companions = tracks.slice(1, 4);
     if (!lead) return;
 
-    // Gently tint the feature wash from the lead sleeve when no main track overrides ambient
+    // Keep this issue's paper tied to its sleeve even while another song is playing.
+    if (lead.cover_url) {
+      extractSoftGalleryTint(lead.cover_url).then(color => {
+        if (band.isConnected && this.data?.features?.[this.featureIdx] === feat) {
+          band.style.setProperty("--feature-color", color);
+        }
+      });
+    }
     if (!player.current && lead.cover_url) {
       applyCoverAmbient(lead.cover_url);
     }
@@ -308,11 +365,24 @@ export class DiscoveryView {
       </div>
     `;
 
+    reveal(band, ".disc-feat-lead", {
+      from: { translate: `${direction * 24}px 4px`, rotate: `${direction * 2.5}deg`, opacity: .2 },
+      duration: 490,
+    });
+    reveal(band, ".disc-feat-meta, .disc-feat-title, .disc-feat-cue, .disc-feat-acts", {
+      step: 34, limit: 4, duration: 380,
+    });
+    reveal(band, ".disc-comp-item", {
+      from: { translate: `${direction * 22}px 0`, opacity: .1 },
+      delay: 90, step: 52, limit: 3, duration: 440,
+    });
+
     band.querySelectorAll("[data-feat-step]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const step = Number(btn.dataset.featStep);
         this.featureIdx = (this.featureIdx + step + features.length) % features.length;
-        this._renderFeatureSection();
+        this._renderFeatureSection(step);
+        band.querySelector(`[data-feat-step="${step}"]`)?.focus({ preventScroll: true });
       });
     });
 
@@ -334,15 +404,15 @@ export class DiscoveryView {
   }
 
   /* ==================== LAYER 2: CASUAL SHELF ==================== */
-  _renderShelfCards(shelf) {
-    return (shelf || [])
+  _renderShelfCards(shelf, offset = 0) {
+    return (shelf || []).slice(offset)
       .map(
         (t, idx) => `
       <article class="disc-shelf-item">
         <button
           class="disc-sleeve disc-shelf-sleeve ${trackStateClass(t.id)}"
           type="button"
-          data-shelf-play="${idx}"
+          data-shelf-play="${idx + offset}"
           data-track-id="${t.id}"
           data-preview-id="${t.id}"
           aria-label="播放《${esc(t.title)}》"
@@ -365,7 +435,9 @@ export class DiscoveryView {
     grid.querySelectorAll("[data-shelf-play]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const t = shelf[Number(btn.dataset.shelfPlay)];
-        if (t) player.play(t, { queue: shelf });
+        if (!t) return;
+        if (player.current?.id === t.id) player.toggle();
+        else player.play(t, { queue: shelf });
       });
     });
     this._bindCommonTrackLinks(grid);
@@ -500,6 +572,8 @@ export class DiscoveryView {
         const step = Number(btn.dataset.insStep);
         this.insightIdx = (this.insightIdx + step + insights.length) % insights.length;
         this._renderInsightSection();
+        reveal(band, ".disc-insight-visual, .disc-insight-body", { step: 60, limit: 2 });
+        band.querySelector(`[data-ins-step="${step}"]`)?.focus({ preventScroll: true });
       });
     });
 
@@ -821,6 +895,9 @@ export class DiscoveryView {
       const isCur = curId !== null && tid === curId;
       el.classList.toggle("is-current", isCur);
       el.classList.toggle("is-playing", isCur && isPlaying);
+      if (el.hasAttribute("data-local-play")) {
+        el.innerHTML = isCur && isPlaying ? PAUSE_SVG + "暂停" : PLAY_SVG + (isCur ? "继续播放" : "播放这首");
+      }
       const ic = el.querySelector(".disc-play-ic");
       if (ic) ic.innerHTML = isCur && isPlaying ? PAUSE_SVG : PLAY_SVG;
     });

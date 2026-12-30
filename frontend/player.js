@@ -1,4 +1,5 @@
-import { api, applyCoverAmbient, fmtTime, toast } from "./utils.js";
+import { bindFavorite } from "./favorites.js";
+import { applyCoverAmbient, fmtTime, toast } from "./utils.js";
 
 const PREFS_KEY = "encore_prefs_v3";
 
@@ -208,23 +209,6 @@ class PlayerController {
       toast(this.autoNext ? "开启连续播放轨迹" : "单曲播放后停止");
     });
 
-    this.favBtn?.addEventListener("click", async () => {
-      if (!this.current) return;
-      const nextFav = !(this.current.user?.favorite);
-      try {
-        const res = await api(`/api/user/track/${this.current.id}`, {
-          method: "POST",
-          body: JSON.stringify({ favorite: nextFav }),
-        });
-        this.current.user = res.user;
-        this._updateFavBtn();
-        toast(nextFav ? "已加入收藏" : "已取消收藏");
-        this._emit();
-      } catch (err) {
-        toast(err.message || "收藏操作失败");
-      }
-    });
-
     this.roamBtn?.addEventListener("click", () => {
       if (this.current && this.onRoamClick) this.onRoamClick(this.current.id);
     });
@@ -327,13 +311,6 @@ class PlayerController {
     this.chorusMarker.style.left = `${pct.toFixed(2)}%`;
     this.chorusMarker.title = `副歌落点 ${fmtTime(ch)} · 点击直达`;
     this.chorusMarker.classList.remove("hidden");
-  }
-
-  _updateFavBtn() {
-    const isFav = Boolean(this.current?.user?.favorite);
-    this.favBtn?.classList.toggle("active-heart", isFav);
-    const svg = this.favBtn?.querySelector("svg");
-    if (svg) svg.setAttribute("fill", isFav ? "currentColor" : "none");
   }
 
   isMainPlaying() {
@@ -698,7 +675,7 @@ class PlayerController {
     this.durEl.textContent = fmtTime(track.duration_sec);
     this.favBtn.disabled = false;
     this.roamBtn.disabled = false;
-    this._updateFavBtn();
+    bindFavorite(this.favBtn, track.id);
     this._updateChorusMarker();
 
     const usePreview = forcePreview !== null ? forcePreview : (!startAtStart && this.previewChorus);

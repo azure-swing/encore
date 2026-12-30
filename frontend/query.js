@@ -1,3 +1,6 @@
+import { loading, reveal } from "./motion.js";
+import { onFavoritesChange } from "./favorites.js";
+import { sampleCovers } from "./cover-tint.js";
 import { SoundFilters } from "./sound-filters.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
@@ -34,10 +37,12 @@ function fileToResizedDataUrl(file, maxEdge = 1280) {
 }
 
 export class QueryView {
-  constructor(rootEl, { onRoam, onInspect, selection, getCovers, getTracks, getMeta }) {
+  constructor(rootEl, { onRoam, onInspect, onReturnLibrary, selection, getCovers, getTracks, getMeta }) {
     this.root = rootEl;
     this.onRoam = onRoam;
     this.getCovers = getCovers;
+    this.onReturnLibrary = onReturnLibrary;
+    this.source = null;
     this.mode = "facets";
     this.getTracks = getTracks;
     this.sort = "default";
@@ -45,6 +50,7 @@ export class QueryView {
     this.limit = 50;
     this.sound = new SoundFilters({
       getMeta, getPlaylist: () => this.activePlaylist, getTracks: () => this.scope(),
+      getResultIds: () => this.source?.ids,
       onChange: live => {
         this.cursor = 0;
         if (live) this.updateResults();
@@ -52,7 +58,7 @@ export class QueryView {
           this.dismissed.clear();
           this.sort = "default";
           this.limit = 50;
-          if (this.mode === "facets") this.render();
+          if (this.mode === "facets") this._refreshRules();
         }
       },
     });
@@ -70,36 +76,49 @@ export class QueryView {
 
     this.selection = selection;
     this.onInspect = onInspect;
-    this.queryRequest = 0;
     this.embedRequest = 0;
     this.dismissed = new Set();
     this.cursor = 0;
     this.imageRequest = 0;
     window.addEventListener("keydown", e => this._onKey(e));
     this.activePlaylist = null;
+    onFavoritesChange(() => {
+      if (this.mode === "facets" && this.root.classList.contains("active") &&
+          this.sound.entries.some(c => c.type === "favorite")) this.updateResults();
+    });
   }
 
   setPlaylistScope(pl) {
-    const prevId = this.activePlaylist?.id || null;
-    this.activePlaylist = pl && Array.isArray(pl.track_ids) && pl.track_ids.length > 0 ? pl : null;
-    const nextId = this.activePlaylist?.id || null;
-    if (prevId !== nextId) {
-      this.resetIndex();
-    }
+    if (pl === this.activePlaylist) return;
+    this.activePlaylist = pl;
+    this.resetIndex();
   }
 
-  resetIndex() {
-    this.queryRequest++;
-    this.embedRequest++;
-    this.embedLoading = false;
-    this.embedRes = null;
+  resetIndex(render = true) {
+    this.imageRequest++;
+    this.clearMatch();
+    this.source = null;
     this.sound.reset();
-    this.dismissed.clear();
-    this.cursor = 0;
-    if (this.root.classList.contains("active")) this.render();
+    this.limit = 50;
+    this.sort = "default";
+    this.text = "";
+    if (render && this.root.classList.contains("active")) this.render();
+  }
+
+  // A snapshot keeps the user's order, including alternate sorts and ties.
+  // Switching tabs is local. Neither tab needs to re-run the library filters.
+  openLibraryResults(ids) {
+    this.resetIndex(false);
+    const available = new Map(this.scope().map(t => [t.id, t]));
+    const tracks = ids.map(id => available.get(id)).filter(Boolean);
+    this.source = { tracks, ids: tracks.map(t => t.id) };
+    this.sound.collapsed = true;
+    this.mode = "facets";
+    this.render(true);
   }
 
   scope() {
+    if (this.source) return this.source.tracks;
     if (!this.activePlaylist) return this.getTracks();
     const ids = new Set(this.activePlaylist.track_ids);
     return this.getTracks().filter(t => ids.has(t.id));
@@ -111,28 +130,48 @@ export class QueryView {
 
   async openWithQuery(query) {
     this.mode = "facets";
-    this.resetIndex();
+    this.resetIndex(false);
     this.text = query?.text || "";
-    this.sort = "default";
-    this.root.innerHTML = '<p class="container" role="status">正在读取本地条件…</p>';
+    this.root.innerHTML = loading("正在读取本地条件…");
     try {
-      if (await this.sound.replace(query?.conditions || [])) this.render();
+      if (await this.sound.replace(query?.conditions || [])) this.render(true);
     } catch (err) { this.render(); toast(err.message); }
   }
 
-  ensureLoaded() { this.render(); }
+  ensureLoaded() { this.render(true); }
+
+  _refreshRules() {
+    const panel = this.root.querySelector(".tag-browser");
+    if (!panel) return;
+    const rules = this.root.querySelector("#query-sound");
+    const active = document.activeElement;
+    const index = active?.closest("#query-sound [data-rule]")?.dataset.rule;
+    this.sound.syncTags(panel);
+    this.root.querySelector("[data-reset]").hidden = !this.sound.size;
+    this.sound.mountRules(rules);
+    if (index != null) {
+      const target = rules.querySelector(`[data-rule="${Math.min(index, this.sound.size - 1)}"]`);
+      const control = active.matches("[data-invert]") ? "[data-invert]" : "[data-remove]";
+      (target?.querySelector(control) || this.root.querySelector("[data-condition]")).focus({ preventScroll: true });
+    }
+    this.updateResults();
+  }
 
   updateResults() {
     const box = this.root.querySelector("#find-results");
     if (!box) return;
     const list = this._visibleItems();
+    this.cursor = Math.max(0, Math.min(this.cursor, list.length - 1));
+    const filtered = this.text.trim() || this.sound.size || this.dismissed.size;
+    this.root.querySelector("#find-count").textContent = `${filtered ? "匹配 " : ""}${list.length.toLocaleString("zh-CN")} 首`;
     const byVector = this.sound.vector && this.sort === "default";
     const ranked = this.sound.ranked;
     const order = byVector ? "按参考曲相似度排序" : !ranked.length ? "按曲库顺序" :
       ranked.length === 1 && ranked[0].type === "score" ? "按得分从高到低" : "按符合度从高到低";
-    box.innerHTML = `<div class="sf-count" role="status">${list.length.toLocaleString()} 首
-      ${this.sound.size ? " · " + order : ""}
+    box.innerHTML = `<div class="sf-count">
+      ${list.length ? order : ""}
       ${this.sound.vector && ranked.length ? `<button class="inline-link" id="switch-rank">${byVector ? "按标签符合度排序" : "按参考曲相似度排序"}</button>` : ""}
+      ${this._resultsTools(list)}
     </div>${this._renderResultRows(list.slice(0,this.limit),false)}
     ${list.length > this.limit ? '<button class="btn sm" id="more-hits">显示更多</button>' : ""}`;
     box.querySelector("#more-hits")?.addEventListener("click", () => { this.limit += 50; this.updateResults(); });
@@ -167,10 +206,14 @@ export class QueryView {
           image_data_url: this.localOnly ? null : this.embedImageUrl || null,
           calibrate_image: this.calibrateImage,
           limit: this.embedLimit,
-          playlist_id: this.activePlaylist ? this.activePlaylist.id : null,
+          ...this.sound.requestScope(),
         }),
       });
       if (request !== this.embedRequest) return;
+      if (this.source) {
+        const allowed = new Set(this.source.ids);
+        result.items = result.items.filter(t => allowed.has(t.id));
+      }
       this.embedRes = result;
       this.cursor = 0;
     } catch (err) {
@@ -182,6 +225,7 @@ export class QueryView {
         if (this.mode === "embed") {
           this.render();
           if (this.root.classList.contains("active") && this.embedRes) {
+            this._showMatches();
             const first = this.root.querySelector(".query-results > :first-child");
             first?.scrollIntoView({ block: "nearest" });
           }
@@ -228,10 +272,12 @@ export class QueryView {
   _onKey(e) {
     if (!this.root.classList.contains("active")) return;
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-    if (document.querySelector("dialog[open], .crate-card-modal, #spotlight-modal:not(.hidden)")) return;
+    if (document.querySelector("dialog[open], .crate-card-modal")) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
     if (document.activeElement?.closest("#right-inspector, .tag-browser")) return;
-    if (e.key === " " && document.activeElement?.matches("button, summary")) return;
+    if (document.activeElement?.isContentEditable) return;
+    if (e.key === " " && document.activeElement?.matches("button, summary, a")) return;
+    if (!["ArrowDown", "ArrowUp", "ArrowRight", " ", "n", "N", "y", "Y"].includes(e.key)) return;
     const list = this._visibleItems();
     if (list.length === 0) return;
 
@@ -250,12 +296,17 @@ export class QueryView {
       e.preventDefault();
       player.seekRelative(10);
     } else if (e.key.toLowerCase() === "y") {
+      e.preventDefault();
       const t = list[this.cursor];
       if (t && !this.selection.has(t.id)) this.selection.toggle(t);
     } else if (e.key.toLowerCase() === "n") {
+      e.preventDefault();
       this.dismissed.add(list[this.cursor].id);
-      this.cursor = Math.max(0, Math.min(this._visibleItems().length - 1, this.cursor));
-      this.render();
+      this.cursor = Math.max(0, Math.min(list.length - 2, this.cursor));
+      if (this.mode === "facets") this.updateResults();
+      else this.render();
+      if (list.length > 1) this._updateCursor(true);
+      else this.root.querySelector("#q-restore")?.focus();
     }
   }
 
@@ -270,9 +321,20 @@ export class QueryView {
     });
   }
 
+  _resultsTools(list) {
+    if (this.dismissed.size) {
+      return `<button id="q-restore" class="inline-link">恢复略过的 ${this.dismissed.size} 首</button>`;
+    }
+    return list.length ? '<span class="q-shortcuts"><kbd>↑↓</kbd> 选曲　<kbd>空格</kbd> 播放　<kbd>Y</kbd> 加入选曲篮　<kbd>N</kbd> 略过</span>' : "";
+  }
+
+  _showMatches() {
+    reveal(this.root, ".q-row", { from: { opacity: .35, translate: "0 6px" }, duration: 270, step: 26, delay: 75, limit: 6 });
+  }
+
   _renderResultRows(list, isEmbed) {
     if (!list.length) {
-      if (this.dismissed.size) return `<div class="q-empty">没有可显示的歌曲 <button class="btn sm" id="q-restore">恢复略过的歌曲</button></div>`;
+      if (this.dismissed.size) return '<p class="q-empty">没有可显示的歌曲</p>';
       return `<p class="q-empty">没有匹配的歌曲，试试减少条件或切换歌单。</p>`;
     }
     return list.map((t, idx) => {
@@ -301,7 +363,7 @@ export class QueryView {
   }
 
   _renderCovers() {
-    const covers = this.getCovers();
+    const covers = this.source ? sampleCovers(this.source.tracks) : this.getCovers();
     if (!covers.length) return "";
     return `<div class="find-fan" role="group" aria-label="查看曲库中的唱片">
       ${covers.map((track, i) => {
@@ -382,13 +444,14 @@ export class QueryView {
 
       ${
         this.embedLoading
-          ? `<div class="dim" style="padding:28px 0;text-align:center;font-size:13px;">${this.localOnly ? "正在检索本地曲库…" : "正在匹配曲库…"}</div>`
+          ? loading(this.localOnly ? "正在检索本地曲库…" : "正在匹配曲库…")
           : this.embedRes
             ? `
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
                 <div class="muted tnum" style="font-size:13px;">
                   ${esc(modeLabel[this.embedRes.mode] || "语义")}匹配 · <strong style="color:var(--text)">${list.length}</strong> 首
                 </div>
+                ${this._resultsTools(list)}
               </div>
               ${this.embedRes.notice ? `<p class="query-local-note" role="status">${esc(this.embedRes.notice)}</p>` : ""}
               <div class="query-results">${this._renderResultRows(list, this.embedRes.mode !== "local")}</div>
@@ -405,19 +468,24 @@ export class QueryView {
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="在当前范围内搜索歌名、艺人或专辑" aria-label="筛选关键词">
         </div>
-        <div class="find-search-acts" id="query-sound-tools"></div>
+        <div class="find-search-acts">
+          <span id="find-count" class="tnum" role="status"></span>
+          <button type="button" class="btn sm" data-condition aria-controls="query-tags"></button>
+          <button type="button" class="btn sm ghost" data-reset hidden>清除条件</button>
+        </div>
       </div>
+      <div class="tag-browser" id="query-tags"></div>
       <div class="sf-controls" id="query-sound"></div>
       <div id="find-results"></div>
     </div>`;
   }
 
-  render() {
+  render(enter = false) {
     const list = this._visibleItems();
     const landing = this.mode === "embed";
 
     this.root.innerHTML = `
-      <div class="container query-page${landing ? " query-landing" : ""}">
+      <div class="container query-page${landing ? " query-landing" : ""}${enter ? " query-arrival" : ""}">
         <header class="query-toolbar">
           <h1 class="section-title"><i lang="en">Find</i> 找歌</h1>
           <div class="lib-seg" role="group" aria-label="找歌方式">
@@ -426,17 +494,35 @@ export class QueryView {
           </div>
           ${this.selection.trigger("query-selection")}
         </header>
-        ${this.activePlaylist ? `<p class="q-scope">当前歌单 · ${esc(this.activePlaylist.name)}　${this.activePlaylist.matched_count} 首</p>` : ""}
+        ${this.source ? `<div class="q-scope q-library-scope">
+          <button class="inline-link" id="q-back-library">← 返回曲库</button>
+          <span>在${this.activePlaylist ? `「${esc(this.activePlaylist.name)}」的` : "曲库的"} <strong class="tnum">${this.source.ids.length} 首</strong> 结果中找歌</span>
+          <button class="inline-link" id="q-release">${this.activePlaylist ? "扩至整份歌单" : "扩至全部曲库"}</button>
+        </div>` : this.activePlaylist ? `<p class="q-scope">当前歌单 · ${esc(this.activePlaylist.name)}　${this.scope().length} 首</p>` : ""}
         <div class="query-layout${landing && (this.embedImageUrl || this.embedLoading || this.embedRes || this.embedError) ? " has-query" : ""}">
-          ${this.dismissed.size && list.length ? `<button id="q-restore" class="am-text-btn">恢复略过的 ${this.dismissed.size} 首</button>` : ""}
           ${this.mode === "embed" ? this._renderEmbedMain(list) : this._renderFacetsMain(list)}
         </div>
       </div>
     `;
     this._bindEvents(list);
+    if (enter) {
+      reveal(this.root, ".query-toolbar h1", { from: { opacity: .1, translate: "-12px 0" } });
+      reveal(this.root, landing ? ".embed-card" : ".find-search-row", { delay: 50, duration: 320 });
+      reveal(this.root, ".tag-browser", { from: { opacity: .3, clipPath: "inset(0 0 65% 0)" }, delay: 75 });
+      this._showMatches();
+    }
   }
 
   _bindEvents(list) {
+    this.root.querySelector("#q-back-library")?.addEventListener("click", () => this.onReturnLibrary());
+    this.root.querySelector("#q-release")?.addEventListener("click", () => {
+      this.source = null;
+      this.clearMatch();
+      this.sound.catalog = null;
+      this.limit = 50;
+      this.render();
+      this.root.querySelector("#query-facet-input, #embed-text-input")?.focus({ preventScroll: true });
+    });
     this.root.querySelectorAll("[data-qmode]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const next = btn.dataset.qmode;
@@ -445,7 +531,8 @@ export class QueryView {
         this.cursor = 0;
         this.dismissed.clear();
         this.root.closest("main").scrollTop = 0;
-        this.render();
+        this.render(true);
+        this.root.querySelector(`[data-qmode="${next}"]`).focus({ preventScroll: true });
       });
     });
 
@@ -461,8 +548,7 @@ export class QueryView {
           this.imageRequest++;
           this.embedImageUrl = null;
         }
-        this.embedRes = null;
-        this.embedError = "";
+        this.clearMatch();
         this.render();
       });
       this.root.querySelector("#embed-calibrate")?.addEventListener("change", (e) => {
@@ -539,18 +625,35 @@ export class QueryView {
         this.runEmbed();
       });
     } else {
-      this.sound.mount(this.root.querySelector("#query-sound"), {
-        browse: true,
-        toolsHost: this.root.querySelector("#query-sound-tools"),
-      });
+      const panel = this.root.querySelector("#query-tags");
+      const toggle = this.root.querySelector("[data-condition]");
+      const syncBrowser = () => {
+        panel.hidden = this.sound.collapsed;
+        toggle.setAttribute("aria-expanded", String(!panel.hidden));
+        toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
+        if (!panel.hidden && !panel.hasChildNodes()) this.sound.browseTags(panel, () => {
+          toggle.hidden = true;
+          panel.hidden = false;
+        });
+      };
+      toggle.onclick = () => { this.sound.collapsed = !this.sound.collapsed; syncBrowser(); };
+      this.root.querySelector("[data-reset]").onclick = () => {
+        this.sound.clearRules();
+        toggle.focus({ preventScroll: true });
+      };
+      syncBrowser();
       const input = this.root.querySelector("#query-facet-input");
-      input.oninput = () => {
+      input.oninput = e => {
+        if (e.isComposing) return;
         this.text = input.value;
         this.cursor = 0;
         this.limit = 50;
         this.updateResults();
       };
-      this.updateResults();
+      input.oncompositionend = () => {
+        if (this.text !== input.value) input.oninput({ isComposing: false });
+      };
+      this._refreshRules();
       return;
     }
     this._bindRows(this.root, list);
@@ -586,7 +689,12 @@ export class QueryView {
       };
     });
     const restore = this.root.querySelector("#q-restore");
-    if (restore) restore.onclick = () => { this.dismissed.clear(); this.render(); };
+    if (restore) restore.onclick = () => {
+      this.dismissed.clear();
+      if (this.mode === "facets") this.updateResults();
+      else this.render();
+      this._updateCursor(true);
+    };
     box.querySelectorAll("[data-roam-id]").forEach((el) => {
       el.addEventListener("click", () => this.onRoam(Number(el.dataset.roamId)));
     });

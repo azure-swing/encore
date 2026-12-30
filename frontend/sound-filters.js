@@ -1,3 +1,4 @@
+import { favoriteIds, refreshFavorites } from "./favorites.js";
 import { api, esc, fmtTime, toast } from "./utils.js";
 import { player } from "./player.js";
 
@@ -63,13 +64,13 @@ function metric(c, id) {
 }
 
 function accepts(c, id) {
+  if (c.type === "favorite") return favoriteIds.has(id);
   const row = metric(c, id);
   if (!row) return false;
   const [, value, confidence] = row;
   if (c.confidence > 0 && (confidence == null || confidence < c.confidence / 100)) return false;
   if (c.type === "tag") return c.negate ? value < c.cutoff : value >= c.cutoff;
   if (c.type === "choice") return value === c.value;
-  if (c.type === "cluster" || c.type === "favorite") return Boolean(value);
   if (isVector(c)) return c.threshold == null || value >= c.threshold;
   return value >= c.min && value <= c.max;
 }
@@ -88,11 +89,21 @@ function condition(raw, rows) {
   return c;
 }
 
-function shortLabel(c) {
-  if (isVector(c)) return `${c.label}${c.threshold == null ? "" : " ≥ " + decimal(c.threshold)}`;
-  const label = c.negate ? "排除 " + c.label : c.label;
-  const range = ["score", "bpm"].includes(c.type) ? ` ${c.min}–${c.max}` : "";
-  return label + range + (c.confidence ? ` · ≥ ${c.confidence}%` : "");
+export function conditionLabel(c) {
+  if (c.type === "bpm") {
+    if (c.min === 0 && c.max === 999) return "已知速度";
+    return (c.min === 0 ? `≤ ${c.max}` : c.max === 999 ? `≥ ${c.min}` : `${c.min}–${c.max}`) + " BPM";
+  }
+  const prefix = c.type === "reference" ? "参考：" : c.type === "cluster" ? "家族：" : "";
+  const label = prefix + c.label;
+  if (isVector(c)) return label + (c.threshold == null ? "" : " ≥ " + decimal(c.threshold));
+  const confidence = c.confidence ? ` · 置信度 ≥ ${c.confidence}%` : "";
+  if (c.type === "tag") {
+    const cut = c.cutoff === .5 ? "" : ` 成立概率 ${c.negate ? "<" : "≥"} ${percent(c.cutoff)}`;
+    return (c.negate && !cut ? "排除 " : "") + label + cut + confidence;
+  }
+  const range = c.type === "score" ? ` ${c.min}–${c.max} 分` : "";
+  return label + range + confidence;
 }
 
 function valueLabel(c, row) {
@@ -113,13 +124,14 @@ function evidenceText(c, row) {
 
 // Distribution of the values that can actually be selected. Only the slider thumb
 // uses this domain. Comparisons and labels always use the original cosine.
-function slider(c, tracks) {
+function distribution(c, tracks) {
   const vector = isVector(c);
+  const rule = { ...c, confidence: 0 };
   const values = [];
   let low = 1, high = -1;
   for (const t of tracks) {
     const row = metric(c, t.id);
-    if (!row || (!vector && !accepts({ ...c, confidence: 0 }, t.id))) continue;
+    if (!row || (!vector && !accepts(rule, t.id))) continue;
     const value = row[vector ? 1 : 2];
     if (value == null) continue;
     values.push(value);
@@ -131,6 +143,12 @@ function slider(c, tracks) {
   const bins = new Array(36).fill(0);
   for (const v of values) bins[Math.min(35, Math.floor(36 * (v - min) / (max - min)))]++;
   const peak = Math.max(1, ...bins);
+  return { min, max, bars: bins.map(n => `<i style="height:${n ? Math.max(9, Math.sqrt(n / peak) * 100) : 0}%"></i>`).join("") };
+}
+
+function slider(c, tracks) {
+  const vector = isVector(c);
+  const { min, max, bars } = distribution(c, tracks);
   const label = vector ? "相似度" : "置信度";
   const selection = vector ? c.threshold ?? min : c.confidence / 100;
   const tip = vector ? "Embedding 余弦相似度，越接近 1 越相似。分布来自当前范围内的实际曲目。" :
@@ -138,7 +156,7 @@ function slider(c, tracks) {
   return `<label class="sf-slider" title="${tip}">
     <span>${label}</span>
     <span class="sf-plot" style="--cut:${100 * (selection - min) / (max - min)}%">
-      <span class="sf-bins" aria-hidden="true">${bins.map(n => `<i style="height:${n ? Math.max(9, Math.sqrt(n / peak) * 100) : 0}%"></i>`).join("")}</span>
+      <span class="sf-bins" aria-hidden="true">${bars}</span>
       <input type="range" data-metric="${vector ? "threshold" : "confidence"}" aria-label="${esc(c.label)}最低${label}"
         min="${vector ? min : 0}" max="${vector ? max : 100}" step="${vector ? .001 : 1}"
         value="${vector ? selection : c.confidence}">
@@ -177,10 +195,11 @@ function editor(c, i, tracks) {
 }
 
 export class SoundFilters {
-  constructor({ getTracks, getMeta, getPlaylist, onChange }) {
+  constructor({ getTracks, getMeta, getPlaylist, getResultIds, onChange }) {
     this.getTracks = getTracks;
     this.getMeta = getMeta;
     this.getPlaylist = getPlaylist;
+    this.getResultIds = getResultIds;
     this.onChange = onChange;
     this.generation = 0;
     this.reset();
@@ -196,6 +215,7 @@ export class SoundFilters {
     this.entries = [];
     this.tagScroll = 0;
     this.catalog = null;
+    this.browseOptions = [];
     this.category = "";
     this.tagQuery = "";
     this.collapsed = false;
@@ -204,19 +224,27 @@ export class SoundFilters {
     this.dialog?.close();
   }
 
+  clearRules() {
+    this.generation++;
+    this.entries = [];
+    this.onChange();
+  }
+
   async _resolve(raw) {
     let rows;
     if (raw.type === "favorite") {
-      rows = (await api("/api/user/favorites")).items.map(t => [t.id, 1]);
+      await refreshFavorites();
+      rows = [];
     } else if (raw.type === "cluster") {
-      rows = this.getTracks().filter(t => t.c === Number(raw.cluster_id)).map(t => [t.id, 1]);
+      // Cluster membership is a property of each row. It must follow scope changes.
+      rows = [];
     } else {
       const params = new URLSearchParams({ kind: raw.type, key: raw.choice_id || raw.id });
       const result = await api(`/api/facets/values?${params}`, { timeout: 90000 });
       if (result.revision !== this.getMeta().revision) throw new Error("曲库已更新，请刷新后再筛选");
       rows = result.rows;
     }
-    return condition({ ...raw, label: raw.label || raw.id }, rows);
+    return condition({ ...raw, label: raw.type === "bpm" ? "速度" : raw.label || raw.id }, rows);
   }
 
   async replace(conditions) {
@@ -256,7 +284,8 @@ export class SoundFilters {
 
   filter(tracks, sort = "default") {
     if (!this.size) return tracks;
-    const matches = tracks.filter(t => this.entries.every(c => accepts(c, t.id)));
+    const matches = tracks.filter(t => this.entries.every(c =>
+      c.type === "cluster" ? (t.has_tags || t.has_embedding) && t.c === Number(c.cluster_id) : accepts(c, t.id)));
     const vector = this.vector;
     const ranked = this.ranked;
     if (vector && sort === "default") {
@@ -274,6 +303,7 @@ export class SoundFilters {
 
   summary(t) {
     return this.entries.map(c => {
+      if (c.type === "cluster" || c.type === "favorite") return `<span title="${esc(c.label)}">${esc(c.label)}</span>`;
       const row = c.data.get(t.id);
       if (!row) return "";
       const name = isVector(c) ? "相似度" : (c.negate ? "排除 " : "") + c.label;
@@ -282,10 +312,27 @@ export class SoundFilters {
     }).join("");
   }
 
+  requestScope() {
+    const scope = { playlist_id: this.getPlaylist()?.id ?? null };
+    const ids = this.getResultIds?.();
+    if (ids) {
+      const meta = this.getMeta();
+      if (!meta.result_scope) throw new Error("请重新启动 Encore 并刷新页面，以便只在当前结果里找歌");
+      scope.track_ids = ids;
+      scope.revision = meta.revision;
+    }
+    return scope;
+  }
+
   async catalogue() {
-    if (!this.catalog) {
-      const id = this.getPlaylist()?.id;
-      const pending = api("/api/facets/catalog" + (id ? "?playlist_id=" + id : "")).then(data => {
+    const playlist = this.getPlaylist();
+    if (!this.catalog || playlist !== this.catalogPlaylist) {
+      this.catalogPlaylist = playlist;
+      const scope = this.requestScope();
+      const request = scope.track_ids
+        ? api("/api/facets/catalog", { method: "POST", body: JSON.stringify(scope) })
+        : api("/api/facets/catalog" + (playlist ? "?playlist_id=" + playlist.id : ""));
+      const pending = request.then(data => {
         if (data.revision !== this.getMeta().revision) throw new Error("曲库已更新，请刷新后再筛选");
         return data.items.sort((a,b) => a.category.localeCompare(b.category, "zh-CN") || b.count - a.count);
       });
@@ -295,11 +342,27 @@ export class SoundFilters {
     return this.catalog;
   }
 
-  async browseTags(root) {
+  syncTags(root) {
+    const chosen = new Set(this.entries.map(c => `${c.type}:${c.id}`));
+    for (const button of root.querySelectorAll("[data-tag]")) {
+      const t = this.browseOptions[button.dataset.tag];
+      const selected = String(chosen.has(`${t.type}:${t.id}`));
+      if (button.getAttribute("aria-pressed") !== selected) button.setAttribute("aria-pressed", selected);
+    }
+  }
+
+  async browseTags(root, onEmpty) {
+    root.innerHTML = '<small role="status">正在读取标签…</small> <button class="btn sm" hidden>重试</button>';
     const status = root.querySelector("[role=status]");
     try {
       const options = await this.catalogue();
       if (!root.isConnected) return;
+      this.browseOptions = options;
+      if (!options.length) {
+        status.textContent = "当前范围还没有标签或速度数据，可以直接搜索歌名、艺人或专辑。";
+        onEmpty?.();
+        return;
+      }
       const categories = [...new Set(options.map(t => t.category))];
       root.innerHTML = `<div class="tag-nav">
         <select class="lib-select" aria-label="标签分类"><option value="">全部分类</option>
@@ -332,11 +395,11 @@ export class SoundFilters {
         const sections = new Map();
         for (const { t, i, active } of visible) {
           if (!sections.has(t.category)) sections.set(t.category, []);
-          const zeroCls = t.count === 0 && !active ? ' class="is-zero"' : "";
+          const zeroCls = t.count === 0 ? ' class="is-zero"' : "";
           sections.get(t.category).push(`<button type="button"${zeroCls} data-tag="${i}" aria-pressed="${active}" title="${esc(t.en || t.label)}">${esc(t.label)} <span>${t.count}</span></button>`);
         }
         info.textContent = fallbackZero
-          ? `${visible.length} 项（当前曲库为 0 首）`
+          ? `${visible.length} 项 · 当前范围均为 0 首`
           : `${visible.length} 项 · 数字为默认匹配曲目数`;
         if (zeroCount > 0 && !fallbackZero) {
           zeroBtn.hidden = false;
@@ -346,75 +409,59 @@ export class SoundFilters {
         }
         groups.innerHTML = [...sections].map(([name,buttons]) =>
           `<section><h3>${esc(name)}</h3><div>${buttons.join("")}</div></section>`).join("") ||
-          (options.length ? "没有符合的标签，试试全部分类或清空关键词。" : "当前范围还没有可用的标签或速度数据。");
+          "没有符合的标签，试试全部分类或清空关键词。";
         groups.scrollTop = 0;
       };
-      input.oninput = select.onchange = draw;
+      input.oninput = e => { if (!e.isComposing) draw(); };
+      input.oncompositionend = () => { if (input.value !== this.tagQuery) draw(); };
+      select.onchange = draw;
       zeroBtn.onclick = () => { this.browseHideZero = !this.browseHideZero; draw(); };
       groups.onscroll = () => { if (groups.isConnected) this.tagScroll = groups.scrollTop; };
       groups.onclick = async event => {
         const button = event.target.closest("[data-tag]");
-        if (!button || groups.inert) return;
+        if (!button || groups.hasAttribute("aria-busy")) return;
         const t = options[button.dataset.tag];
         if (button.getAttribute("aria-pressed") === "true") {
           this.entries = this.entries.filter(c => c.type !== t.type || c.id !== t.id);
           this.onChange();
           return;
         }
-        groups.inert = true;
-        info.textContent = "正在读取本地数据…";
+        groups.setAttribute("aria-busy", "true");
+        button.setAttribute("aria-busy", "true");
         try { await this.add(t); }
-        catch (err) { info.textContent = err.message; }
-        finally { groups.inert = false; }
+        catch (err) { toast(err.message); }
+        finally {
+          groups.removeAttribute("aria-busy");
+          button.removeAttribute("aria-busy");
+        }
       };
       draw();
       groups.scrollTop = this.tagScroll || 0;
     } catch (err) {
       status.textContent = err.message;
       root.querySelector("button").hidden = false;
-      root.querySelector("button").onclick = () => this.browseTags(root);
+      root.querySelector("button").onclick = () => this.browseTags(root, onEmpty);
     }
   }
 
-  mount(root, { browse = false, toolsHost = null, rulesOnly = false } = {}) {
+  mountRules(root) {
     const tracks = this.getTracks();
-    const toolsHtml = rulesOnly ? "" : `<div class="sf-tools">
-      <button type="button" class="btn sm" data-condition>${browse ? (this.collapsed ? "展开标签" : "收起标签") : "＋ 添加条件 · Decision"}</button>
-      ${this.size ? '<button type="button" class="btn ghost sm" data-reset>重置听感</button>' : ""}
-      <small role="status"></small>
-    </div>`;
-    if (toolsHost) {
-      toolsHost.innerHTML = toolsHtml;
-      root.innerHTML = this.entries.map((c,i) => editor(c,i,tracks)).join("");
-    } else {
-      root.innerHTML = `${toolsHtml}${this.entries.map((c,i) => editor(c,i,tracks)).join("")}`;
-    }
-    const toolRoot = toolsHost || root;
-    const toggle = toolRoot.querySelector("[data-condition]");
-    if (toggle) {
-      if (browse) {
-        const panel = document.createElement("div");
-        panel.className = "tag-browser";
-        panel.innerHTML = '<small role="status">正在读取标签…</small> <button class="btn sm" hidden>重试</button>';
-        root.append(panel);
-        const sync = () => {
-          panel.hidden = !!this.collapsed;
-          toggle.setAttribute("aria-expanded", String(!panel.hidden));
-          toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
-        };
-        toggle.onclick = () => { this.collapsed = !this.collapsed; sync(); };
-        sync();
-        this.browseTags(panel);
-      } else toggle.onclick = () => this.pick(false);
-    }
-    toolRoot.querySelector("[data-reset]")?.addEventListener("click", () => { this.reset(); this.onChange(); });
+    root.innerHTML = this.entries.map((c, i) => editor(c, i, tracks)).join("");
     root.querySelectorAll("[data-rule]").forEach((el,i) => {
       const c = this.entries[i];
       el.querySelector("[data-remove]").onclick = () => { this.entries.splice(i,1); this.onChange(); };
-      el.querySelector("[data-invert]")?.addEventListener("click", () => {
+      const update = () => {
+        const histogram = el.querySelector(".sf-bins");
+        if (histogram) histogram.innerHTML = distribution(c, tracks).bars;
+        this.onChange(true);
+      };
+      el.querySelector("[data-invert]")?.addEventListener("click", e => {
         c.negate = !c.negate;
         c.cutoff = .5;
-        this.onChange();
+        e.currentTarget.setAttribute("aria-pressed", String(c.negate));
+        e.currentTarget.textContent = c.negate ? "排除 ⇄" : "包含 ⇄";
+        el.querySelector(".sf-polarity small")?.remove();
+        update();
       });
       for (const input of el.querySelectorAll("[data-bound]")) input.onchange = () => {
         const value = input.valueAsNumber;
@@ -424,7 +471,7 @@ export class SoundFilters {
           return toast("请检查上下限");
         }
         c[field] = value;
-        this.onChange();
+        update();
       };
       const range = el.querySelector("[data-metric]");
       if (range) {
@@ -498,6 +545,7 @@ export class SoundFilters {
 
   async pickConditions() {
     this.dialog?.close();
+    const scopeName = this.getPlaylist?.() ? "当前歌单" : "当前曲库";
     const dialog = this.dialog = document.createElement("dialog");
     dialog.className = "sf-dialog sf-picker";
     dialog.setAttribute("aria-label", "添加筛选条件");
@@ -756,7 +804,7 @@ export class SoundFilters {
       }).join("");
       let footNote = "";
       if (forceZeroNote) {
-        footNote = `<p class="sfp-zero-bar">以下匹配项在当前曲库为 0 首</p>`;
+        footNote = `<p class="sfp-zero-bar">以下匹配项在${scopeName}为 0 首</p>`;
         return footNote + html;
       }
       if (hiddenZeroCount > 0) {
@@ -815,14 +863,14 @@ export class SoundFilters {
         }
       } else {
         const activeCount = options.filter(i => i.count > 0).length;
-        metaEl.textContent = `当前曲库 ${activeCount} 项有数据`;
+        metaEl.textContent = `${scopeName} ${activeCount} 项有匹配`;
         renderRail();
 
         if (activeScope === "featured") {
           const featured = buildFeaturedSections();
           main.innerHTML = featured.length
             ? renderSectionsHtml(featured, 0)
-            : `<div class="sfp-empty"><strong>当前曲库暂无常用条件</strong><p>可从左侧切换分类查看全部条件。</p></div>`;
+            : `<div class="sfp-empty"><strong>${scopeName}暂无常用条件</strong><p>可从左侧切换分类查看全部条件。</p></div>`;
         } else {
           const targetGroups = activeScope === "choice" || activeScope === "score"
             ? allGroups.filter(g => g.section === activeScope)
@@ -837,7 +885,7 @@ export class SoundFilters {
           if (sections.length) {
             main.innerHTML = renderSectionsHtml(sections, hiddenZero);
           } else {
-            main.innerHTML = `<div class="sfp-empty"><strong>当前分类下没有有数据的条件</strong><p>当前曲库中有 ${hiddenZero} 项匹配为 0 首。</p>
+            main.innerHTML = `<div class="sfp-empty"><strong>当前分类下没有匹配的条件</strong><p>${scopeName}中有 ${hiddenZero} 项匹配为 0 首。</p>
               ${hiddenZero ? `<button type="button" class="btn sm" data-toggle-zero>显示全部 ${hiddenZero} 项</button>` : ""}
             </div>`;
           }
@@ -870,9 +918,9 @@ export class SoundFilters {
         const scopeTracks = this.getTracks();
         const clusterCounts = new Map();
         for (const t of scopeTracks) {
-          if (t.c != null) clusterCounts.set(t.c, (clusterCounts.get(t.c) || 0) + 1);
+          if (t.c != null && (t.has_tags || t.has_embedding)) clusterCounts.set(t.c, (clusterCounts.get(t.c) || 0) + 1);
         }
-        const clusterItems = clusters.map(c => ({
+        const clusterItems = clusters.filter(c => clusterCounts.has(c.id)).map(c => ({
           type: "cluster",
           id: `cluster:${c.id}`,
           cluster_id: c.id,
@@ -915,12 +963,13 @@ export class SoundFilters {
         if (request !== this.generation || !dialog.isConnected) return;
         const addedBpm = pending.some(raw => raw.type === "bpm");
         this.entries = [...keptOthers, ...kept, ...resolved];
-        this.onChange(false, { addedBpm });
         dialog.close();
+        this.onChange(false, { applied: true, addedBpm });
       } catch (err) {
         busy = false;
-        statusEl.textContent = `应用失败：${err.message}`;
         updateFooter();
+        statusEl.textContent = `应用失败：${err.message}`;
+        applyBtn.focus();
       }
     };
 
@@ -945,16 +994,19 @@ export class SoundFilters {
       renderContent(false);
     };
 
-    searchInput.oninput = () => {
+    searchInput.oninput = e => {
+      if (e.isComposing || searchQuery === searchInput.value) return;
       searchQuery = searchInput.value;
       renderContent(true);
     };
+    searchInput.oncompositionend = () => searchInput.oninput({ isComposing: false });
 
     rail.onclick = e => {
       const btn = e.target.closest("[data-scope]");
       if (!btn || busy) return;
       activeScope = btn.dataset.scope;
       renderContent(true);
+      rail.querySelector(`[data-scope="${CSS.escape(activeScope)}"]`)?.focus({ preventScroll: true });
     };
 
     main.onclick = e => {

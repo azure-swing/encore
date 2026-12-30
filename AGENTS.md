@@ -70,14 +70,15 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、模块化样式清单、路由、Spotlight 搜索与视图协调 |
-| `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |
+| `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、模块化样式清单、路由与视图协调 |
+| `frontend/spotlight.js` / `favorites.js` / `track-notes.js` / `motion.js` | 全库搜索与范围选歌、收藏同步、备注草稿与评分、入场动画及加载提示 |
+| `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `motion` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |
 | `frontend/utils.js` / `palette.js` / `theme.js` / `cover-tint.js` | API 封装、导出/Toast、调色板、明暗主题切换与封面环境取色 |
 | `frontend/player.js` / `audition.js` / `listening.js` / `pitch-line.js` / `press-art.js` | 全局播放器（队列/副歌跳转/悬浮试听）、对比试听控制器、听感线索、音高走势线与装饰绘景 |
 | `frontend/charts.js` / `inspector.js` / `selection.js` | 情绪轴、十维雷达图、右侧曲目详情面板与唱片袋多选暂存 |
 | `frontend/discovery.js` / `crate.js` / `crate-card.js` / `poster-utils.js` | 发现首页、黑胶翻箱视图、档案卡与展报共享 Canvas 绘制工具 |
 | `frontend/showcase.js` / `showcase-{art,details,poster,score,ui}.js` | 声音年鉴剧场视图、分章编排、详情页、视觉舞台与年鉴展报导出 |
-| `frontend/library.js` / `library-{display,viewport}.js` | 曲库罗盘、虚拟滚动视口与展示格式化 |
+| `frontend/library.js` / `library-{display,results,viewport}.js` | 曲库罗盘、展示格式化、范围与筛选计数、虚拟滚动视口 |
 | `frontend/roam.js` / `bridge.js` / `map.js` / `query.js` / `portrait.js` / `artist.js` | 星座漫游、连连看桥梁、2D/3D 星图、语义与标签筛选、曲库画像、艺人/专辑页 |
 | `frontend/manage.js` / `settings.js` / `onboarding.js` | 曲库管理（扫描/打标/向量化、日志、歌单导入）、设置页与初次引导 |
 

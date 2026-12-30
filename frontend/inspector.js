@@ -1,4 +1,7 @@
-import { api, esc, toast } from "./utils.js";
+import { loading, reveal } from "./motion.js";
+import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
+import { bindFavorite } from "./favorites.js";
+import { api, esc } from "./utils.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
 import { renderMoodAxes, renderMoodTags, renderRadar10, renderSpecStrip, renderTopScenesBlock } from "./charts.js";
@@ -13,6 +16,12 @@ export class RightInspector {
     this.request = 0;
     this.body = panelEl.querySelector("#right-inspector-body");
     this.closeBtn = panelEl.querySelector("#right-inspector-close");
+    this.backBtn = panelEl.querySelector("#ri-back");
+    this.trail = [];
+    this.backBtn.onclick = () => {
+      const previous = this.trail.pop();
+      if (previous) this.loadTrack(previous.id, { restore: previous });
+    };
     this.onRoam = onRoam;
     this.onBridge = onBridge;
     this.onArtist = onArtist;
@@ -39,22 +48,43 @@ export class RightInspector {
     this.setOpen(!this.isOpen);
   }
 
-  async loadTrack(trackId, { autoOpen = false } = {}) {
+  async loadTrack(trackId, { autoOpen = false, via, restore } = {}) {
     if (!trackId) return;
     if (autoOpen) this.setOpen(true);
     if (this.currentId === trackId && this.profile) return;
+    if (via && this.profile) {
+      this.trail.push({
+        id: this.currentId, title: this.profile.title, scroll: this.body.scrollTop,
+        expanded: this.body.querySelector(".acoustic-fold")?.open, via,
+      });
+      if (this.trail.length > 24) this.trail.shift();
+    } else if (!restore) this.trail = [];
+    const previous = this.trail.at(-1);
+    this.backBtn.hidden = !previous;
+    this.backBtn.textContent = previous ? `← ${previous.title}` : "";
+    this.backBtn.title = previous ? `返回《${previous.title}》` : "";
     if (this.body.querySelector('[data-audition][aria-pressed="true"]')) audition.stop();
     const request = ++this.request;
     this.currentId = trackId;
     if (this.isOpen) this.onInspected?.(trackId);
     this.profile = null;
     this.body.scrollTop = 0;
-    this.body.innerHTML = '<div class="dim ri-status">正在读取曲目…</div>';
+    this.body.innerHTML = loading("正在读取曲目…", "record");
     try {
       const profile = await api(`/api/track/${trackId}`);
       if (request !== this.request) return;
       this.profile = profile;
       this.render();
+      if (restore) {
+        const fold = this.body.querySelector(".acoustic-fold");
+        if (fold) fold.open = Boolean(restore.expanded);
+        this.body.scrollTop = restore.scroll;
+        if (this.isOpen) this.body.querySelector(`[data-ri-track="${restore.via}"]`)?.focus({ preventScroll: true });
+      } else if (this.isOpen) {
+        if (via) this.backBtn.focus({ preventScroll: true });
+        reveal(this.body, ".ri-cover-wrap", { from: { scale: ".93", rotate: "-3deg", opacity: .35 }, duration: 300 });
+        reveal(this.body, ".ri-info", { from: { translate: "10px 0", opacity: .25 }, duration: 260 });
+      }
     } catch {
       if (request === this.request) this.body.innerHTML = '<div class="dim ri-status">曲目暂时不可用</div>';
     }
@@ -93,8 +123,8 @@ export class RightInspector {
           <button class="btn primary sm" id="ri-sample" data-audition="${p.id}" title="试听约 12 秒"><span data-audition-label>试听</span></button>
           <button class="btn ghost sm" id="ri-roam-btn">漫游</button>
           ${this.selection.button(p)}
-          <button class="icon-btn ${p.user?.favorite ? "active-heart" : ""}" id="ri-fav-btn" title="收藏">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="${p.user?.favorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
+          <button class="icon-btn" id="ri-fav-btn" title="收藏">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
           </button>
           <button class="icon-btn ${p.user?.important ? "active-star" : ""}" id="ri-imp-btn" title="标记重要">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="${p.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
@@ -131,8 +161,7 @@ export class RightInspector {
         </details>`}
 
         <div class="ri-section" style="margin-bottom:0;">
-          <h4 class="profile-block-title">备注</h4>
-          <textarea class="note-textarea" id="ri-note-input" placeholder="记一句与这首歌有关的记忆…">${esc(p.user?.note || "")}</textarea>
+          ${noteEditor("ri-note-input", p, "记一句与这首歌有关的记忆…")}
         </div>
       </div>
     `;
@@ -150,59 +179,18 @@ export class RightInspector {
       btn.onclick = () => audition.toggle(next[Number(btn.dataset.riListen)]);
     });
     this.body.querySelectorAll("[data-ri-track]").forEach(btn => {
-      btn.onclick = () => this.loadTrack(next[Number(btn.dataset.riTrack)]?.id);
+      btn.onclick = () => this.loadTrack(next[Number(btn.dataset.riTrack)]?.id, { via: btn.dataset.riTrack });
     });
     this.body.querySelector("#ri-bridge")?.addEventListener("click", () => this.onBridge(p));
     this.body.querySelector("#ri-roam-btn")?.addEventListener("click", () => this.onRoam(p.id));
-    this.body.querySelector("#ri-fav-btn")?.addEventListener("click", async () => {
-      const nextFav = !p.user?.favorite;
-      try {
-        const res = await api(`/api/user/track/${p.id}`, { method: "POST", body: JSON.stringify({ favorite: nextFav }) });
-        p.user = res.user;
-        toast(nextFav ? "已收藏" : "已取消收藏");
-        const btn = this.body.querySelector("#ri-fav-btn");
-        if (this.profile === p && btn) {
-          btn.classList.toggle("active-heart", nextFav);
-          btn.querySelector("svg").setAttribute("fill", nextFav ? "currentColor" : "none");
-        }
-      } catch (err) {
-        toast(err.message || "保存失败");
-      }
-    });
-    this.body.querySelector("#ri-imp-btn")?.addEventListener("click", async () => {
-      const nextImp = !p.user?.important;
-      try {
-        const res = await api(`/api/user/track/${p.id}`, { method: "POST", body: JSON.stringify({ important: nextImp }) });
-        p.user = res.user;
-        toast(nextImp ? "已标记重要" : "已取消标记");
-        const btn = this.body.querySelector("#ri-imp-btn");
-        if (this.profile === p && btn) {
-          btn.classList.toggle("active-star", nextImp);
-          btn.querySelector("svg").setAttribute("fill", nextImp ? "currentColor" : "none");
-        }
-      } catch (err) {
-        toast(err.message || "保存失败");
-      }
-    });
+    bindFavorite(this.body.querySelector("#ri-fav-btn"), p.id);
+    bindImportant(this.body.querySelector("#ri-imp-btn"), p);
     this.body.querySelectorAll("[data-ri-tag]").forEach((el) => {
       el.addEventListener("click", () => {
         this.onJumpToQuery({ type: "tag", id: el.dataset.riTag, label: el.dataset.riTagLbl, mode: "loose" });
       });
     });
 
-    const noteEl = this.body.querySelector("#ri-note-input");
-    let timer = null;
-    noteEl?.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        try {
-          const res = await api(`/api/user/track/${p.id}`, { method: "POST", body: JSON.stringify({ note: noteEl.value }) });
-          p.user = res.user;
-          toast("备注已保存");
-        } catch (err) {
-          toast(err.message || "备注保存失败");
-        }
-      }, 550);
-    });
+    bindNote(this.body, p.id);
   }
 }

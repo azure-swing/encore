@@ -6,6 +6,7 @@ import contextlib
 import json
 import sqlite3
 import threading
+from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -67,6 +68,14 @@ CREATE TABLE IF NOT EXISTS user_playlist_tracks (
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def annotated_ids(notes: dict[int, dict[str, Any]], available: Collection[int]) -> list[int]:
+    """The crate's 收藏与手记 also includes stars and non-blank notes."""
+    return [
+        tid for tid, n in notes.items()
+        if tid in available and (n.get("favorite") or n.get("important") or (n.get("note") or "").strip())
+    ]
 
 
 def _pair_key(a: int, b: int) -> tuple[int, int]:
