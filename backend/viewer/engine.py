@@ -360,15 +360,9 @@ class MusicEngine:
 
         # Keep taxonomy entries referenced by any stored decision layout alongside the active taxonomy.
         if active_qids:
-            extra_qids = {q["question_id"] for q in q_rows} - active_qids
-            if extra_qids and layout_rows:
-                for s_qids, n_qids in layout_rows.values():
-                    for qid in s_qids:
-                        if qid in extra_qids:
-                            active_qids.add(qid)
-                    for qid in n_qids:
-                        if qid in extra_qids:
-                            active_qids.add(qid)
+            for score_ids, noul_ids in layout_rows.values():
+                active_qids.update(score_ids)
+                active_qids.update(noul_ids)
             q_rows = [q for q in q_rows if q["question_id"] in active_qids]
 
         self.tracks: list[dict[str, Any]] = []
@@ -553,31 +547,26 @@ class MusicEngine:
                             continue
                         val_s = str(val)
                         self.choices[idx][qid] = val_s
-                        choice_df.setdefault(qid, {})
-                        choice_df[qid][val_s] = choice_df[qid].get(val_s, 0) + 1
+                        counts = choice_df.setdefault(qid, {})
+                        counts[val_s] = counts.get(val_s, 0) + 1
 
         if self.tagged_count and self.score_qs:
             tagged_scores = self.score_mat[self.has_tags]
-            self.score_mean = tagged_scores.mean(axis=0)
             raw_std = tagged_scores.std(axis=0)
-            self.score_std = np.where(raw_std > 1e-4, raw_std, 1.0)
-            self.score_z = (self.score_mat - self.score_mean) / self.score_std
+            self.score_z = (self.score_mat - tagged_scores.mean(axis=0)) / np.where(raw_std > 1e-4, raw_std, 1.0)
             self.score_z[~self.has_tags] = 0
         else:
-            self.score_mean = np.zeros(len(self.score_qs), dtype=np.float32)
-            self.score_std = np.ones(len(self.score_qs), dtype=np.float32)
-            self.score_z = np.zeros((self.n, len(self.score_qs)), dtype=np.float32)
+            self.score_z = np.zeros_like(self.score_mat)
 
         # IDF rarity weights & dynamic corpus-specific common-tag detection
-        df = (self.noul_mat >= 0.55).sum(axis=0).astype(np.float32) if self.n > 0 else np.zeros(len(self.noul_qs), dtype=np.float32)
-        self.noul_df = df
-        self.noul_idf = (np.log((self.tagged_count + 1.0) / (df + 2.0)) + 0.35).astype(np.float32)
+        df = np.count_nonzero(self.noul_mat >= 0.55, axis=0).astype(np.float32)
+        self.noul_idf = np.log((self.tagged_count + 1.0) / (df + 2.0)) + 0.35
         self.common_explain_tag_ids: set[str] = set()
         self.common_explain_tag_names: set[str] = set()
         for q in self.noul_qs:
             col = q["col"]
             q_df = float(df[col])
-            rate = q_df / max(1, self.tagged_count) if self.tagged_count > 0 else 0.0
+            rate = q_df / max(1, self.tagged_count)
             q["df"] = int(q_df)
             q["idf"] = round(float(self.noul_idf[col]), 3)
             is_high_freq = self.tagged_count >= 10 and rate >= 0.45
@@ -596,18 +585,13 @@ class MusicEngine:
         self.facets = FacetIndex(self, conn)
 
         # Attach quick choice labels to track objects
-        for idx, t in enumerate(self.tracks):
-            ch = self.choices[idx]
-            t["language"] = ch.get("vocal_language", "")
-            t["language_zh"] = self.choice_label("vocal_language", t["language"])
-            t["era"] = ch.get("era_sonic_feel", "")
-            t["era_zh"] = self.choice_label("era_sonic_feel", t["era"])
-            t["tonality"] = ch.get("tonality_mode", "")
-            t["tonality_zh"] = self.choice_label("tonality_mode", t["tonality"])
-            t["meter"] = ch.get("meter_groove", "")
-            t["meter_zh"] = self.choice_label("meter_groove", t["meter"])
-            t["recording"] = ch.get("recording_context", "")
-            t["recording_zh"] = self.choice_label("recording_context", t["recording"])
+        for track, choices in zip(self.tracks, self.choices):
+            for key, qid in (
+                ("language", "vocal_language"), ("era", "era_sonic_feel"), ("tonality", "tonality_mode"),
+                ("meter", "meter_groove"), ("recording", "recording_context"),
+            ):
+                track[key] = choices.get(qid, "")
+                track[key + "_zh"] = self.choice_label(qid, track[key])
 
     def _load(self, empty: bool) -> None:
         if empty:
@@ -617,25 +601,26 @@ class MusicEngine:
                 self._read_catalogue(conn)
 
         # 7. Build compact O(N·D) normalized feature matrices (avoids 8 dense N×N matrices in RAM)
-        if self.mood_axis_cols:
-            mood_parts = [self.score_z[:, self.mood_axis_cols]]
-            if self.mood_tag_cols:
-                mood_parts.append((self.noul_mat[:, self.mood_tag_cols] * 1.4).astype(np.float32))
-            self._norm_mood = _row_normalize(np.hstack(mood_parts))
-        elif self.mood_cols:
-            self._norm_mood = _row_normalize(self.score_z[:, self.mood_cols])
-        else:
-            self._norm_mood = np.zeros((self.n, 0), dtype=np.float32)
+        mood = self.score_z[:, self.mood_axis_cols or self.mood_cols]
+        if self.mood_axis_cols and self.mood_tag_cols:
+            mood = np.hstack([mood, self.noul_mat[:, self.mood_tag_cols] * 1.4])
+        self._norm_mood = _row_normalize(mood)
+        self._norm_scene = _row_normalize(self.score_z[:, self.scene_cols])
+        self._norm_base = _row_normalize(self.score_z[:, self.base_cols])
 
-        self._norm_scene = _row_normalize(self.score_z[:, self.scene_cols]) if self.scene_cols else np.zeros((self.n, 0), dtype=np.float32)
-        self._norm_base = _row_normalize(self.score_z[:, self.base_cols]) if self.base_cols else np.zeros((self.n, 0), dtype=np.float32)
-
-        if self.n > 0 and len(self.noul_qs) > 0:
-            self._w_noul = (np.maximum(0.0, self.noul_mat - 0.30) * self.noul_idf[None, :]).astype(np.float32)
-        else:
-            self._w_noul = np.zeros((self.n, len(self.noul_qs)), dtype=np.float32)
-        self._norm_genre = _row_normalize(self._w_noul[:, self.genre_cols]) if self.genre_cols else np.zeros((self.n, 0), dtype=np.float32)
-        self._norm_timbre = _row_normalize(self._w_noul[:, self.timbre_cols]) if self.timbre_cols else np.zeros((self.n, 0), dtype=np.float32)
+        weighted = self.noul_mat - 0.30
+        np.maximum(weighted, 0, out=weighted)
+        weighted *= self.noul_idf
+        self._norm_genre = _row_normalize(weighted[:, self.genre_cols])
+        self._norm_timbre = _row_normalize(weighted[:, self.timbre_cols])
+        # Keep only the normalized tag projection when vectors do not cover the library.
+        if self.emb_count < self.n and (self.tagged_count or self.emb_count):
+            weighted *= 0.35
+            tag_features = np.hstack([self.score_z, weighted])
+            self._tag_projection = (_row_normalize(tag_features) if tag_features.shape[1]
+                                    else np.ones((self.n, 2), dtype=np.float32))
+            del tag_features
+        del weighted
 
         self._build_groove_features()
         self.similarity = Similarity(
@@ -643,14 +628,15 @@ class MusicEngine:
             self._norm_mood, self._norm_timbre, self._norm_genre,
         )
 
-        # Global centroid & outlier score (computed over embedded tracks, or tag features when unembedded)
-        if self.n > 0 and self.embed_dim > 0 and self.emb_count > 0:
-            centroid = self.emb_mat[self.has_emb_mask].mean(axis=0)
-            c_norm = float(np.linalg.norm(centroid))
-            if c_norm > 1e-8:
-                centroid /= c_norm
-            raw_out = (1.0 - (self.emb_mat @ centroid)).astype(np.float32)
-            self.outlier_scores = np.where(self.has_emb_mask, raw_out, 0.0).astype(np.float32)
+        # Global centroid & outlier score over embedded tracks
+        if self.emb_count:
+            vectors = self.emb_mat if self.emb_count == self.n else self.emb_mat[self.has_emb_mask]
+            self._audio_mean = vectors.mean(axis=0)
+            del vectors
+            norm = float(np.linalg.norm(self._audio_mean))
+            centroid = self._audio_mean / norm if norm > 1e-8 else self._audio_mean
+            self.outlier_scores = 1.0 - self.emb_mat @ centroid
+            self.outlier_scores[~self.has_emb_mask] = 0.0
         else:
             self.outlier_scores = np.zeros(self.n, dtype=np.float32)
 
@@ -667,12 +653,14 @@ class MusicEngine:
         self._build_track_summaries()
 
     def _build_groove_features(self) -> None:
-        bpms = np.array([t["bpm"] if t["bpm"] else -1.0 for t in self.tracks], dtype=np.float32)
+        # NaN excludes missing tempo from every numeric range, including a zero lower bound.
+        self._bpms = np.array([t["bpm"] for t in self.tracks], dtype=np.float64)
+        bpms = self._bpms.astype(np.float32)
         self._valid_bpm = bpms > 20.0
         self._log_bpm = np.where(self._valid_bpm, np.log2(np.maximum(bpms, 1.0)), 0.0).astype(np.float32)
         g_ids = ["danceability_groove", "energy_intensity", "arrangement_density", "electronic_ratio"]
         g_cols = [self.score_id_to_col[gid] for gid in g_ids if gid in self.score_id_to_col]
-        self._norm_groove = _row_normalize(self.score_z[:, g_cols]) if g_cols else np.zeros((self.n, 0), dtype=np.float32)
+        self._norm_groove = _row_normalize(self.score_z[:, g_cols])
         self._meters = np.array([t["meter"] for t in self.tracks])
 
     # ------------------------------------------------------------------
@@ -692,7 +680,7 @@ class MusicEngine:
     def _vec_sim_row(self, i: int) -> np.ndarray:
         if self.n == 0 or self.embed_dim == 0 or not self.has_emb_mask[i]:
             return np.zeros(self.n, dtype=np.float32)
-        return (self.emb_mat @ self.emb_mat[i]).astype(np.float32, copy=False)
+        return self.emb_mat @ self.emb_mat[i]
 
     def _vec_sim_pair(self, i: int, j: int) -> float:
         if self.embed_dim == 0 or not (self.has_emb_mask[i] and self.has_emb_mask[j]):
@@ -702,7 +690,7 @@ class MusicEngine:
     def _mood_sim_row(self, i: int) -> np.ndarray:
         if self._norm_mood.shape[1] == 0:
             return self._vec_sim_row(i)
-        return (self._norm_mood @ self._norm_mood[i]).astype(np.float32, copy=False)
+        return self._norm_mood @ self._norm_mood[i]
 
     def _mood_sim_pair(self, i: int, j: int) -> float:
         if self._norm_mood.shape[1] == 0:
@@ -710,33 +698,21 @@ class MusicEngine:
         return float(np.dot(self._norm_mood[i], self._norm_mood[j]))
 
     def _scene_sim_row(self, i: int) -> np.ndarray:
-        if self._norm_scene.shape[1] == 0:
-            return np.zeros(self.n, dtype=np.float32)
-        return (self._norm_scene @ self._norm_scene[i]).astype(np.float32, copy=False)
+        return self._norm_scene @ self._norm_scene[i]
 
     def _base_sim_row(self, i: int) -> np.ndarray:
-        if self._norm_base.shape[1] == 0:
-            return np.zeros(self.n, dtype=np.float32)
-        return (self._norm_base @ self._norm_base[i]).astype(np.float32, copy=False)
+        return self._norm_base @ self._norm_base[i]
 
     def _genre_sim_row(self, i: int) -> np.ndarray:
-        if self._norm_genre.shape[1] == 0:
-            return np.zeros(self.n, dtype=np.float32)
-        return (self._norm_genre @ self._norm_genre[i]).astype(np.float32, copy=False)
+        return self._norm_genre @ self._norm_genre[i]
 
     def _genre_sim_pair(self, i: int, j: int) -> float:
-        if self._norm_genre.shape[1] == 0:
-            return 0.0
         return float(np.dot(self._norm_genre[i], self._norm_genre[j]))
 
     def _timbre_sim_row(self, i: int) -> np.ndarray:
-        if self._norm_timbre.shape[1] == 0:
-            return np.zeros(self.n, dtype=np.float32)
-        return (self._norm_timbre @ self._norm_timbre[i]).astype(np.float32, copy=False)
+        return self._norm_timbre @ self._norm_timbre[i]
 
     def _timbre_sim_pair(self, i: int, j: int) -> float:
-        if self._norm_timbre.shape[1] == 0:
-            return 0.0
         return float(np.dot(self._norm_timbre[i], self._norm_timbre[j]))
 
     def _groove_sim_row(self, i: int) -> np.ndarray:
@@ -751,11 +727,7 @@ class MusicEngine:
             bpm_sim = np.where(self._valid_bpm, np.exp(-dmin * 7.5), 0.45)
         else:
             bpm_sim = np.full(self.n, 0.45, dtype=np.float32)
-        g_sim = (
-            (self._norm_groove @ self._norm_groove[i])
-            if self._norm_groove.shape[1] > 0
-            else np.zeros(self.n, dtype=np.float32)
-        )
+        g_sim = self._norm_groove @ self._norm_groove[i]
         meter_same = (self._meters == self._meters[i]).astype(np.float32)
         return (0.58 * bpm_sim + 0.34 * g_sim + 0.08 * meter_same).astype(np.float32)
 
@@ -766,7 +738,7 @@ class MusicEngine:
             bpm_sim = math.exp(-dmin * 7.5)
         else:
             bpm_sim = 0.45
-        g_sim = float(np.dot(self._norm_groove[i], self._norm_groove[j])) if self._norm_groove.shape[1] > 0 else 0.0
+        g_sim = float(np.dot(self._norm_groove[i], self._norm_groove[j]))
         meter_same = 1.0 if self._meters[i] == self._meters[j] else 0.0
         return float(0.58 * bpm_sim + 0.34 * g_sim + 0.08 * meter_same)
 
@@ -781,29 +753,23 @@ class MusicEngine:
             return np.zeros((self.n, 0), dtype=np.float32)
         if self.embed_dim > 0 and self.emb_count == self.n:
             return self.emb_mat
-        parts: list[np.ndarray] = []
-        if self.score_z.shape[1] > 0:
-            parts.append(self.score_z)
-        if self._w_noul.shape[1] > 0:
-            parts.append((self._w_noul * 0.35).astype(np.float32))
-        tag_feat = _row_normalize(np.hstack(parts)) if parts else np.ones((self.n, 2), dtype=np.float32)
-        if self.embed_dim > 0 and self.emb_count > 0:
-            return _row_normalize(np.hstack([self.emb_mat * 0.75, tag_feat * 0.65]))
-        return tag_feat
+        if not self.emb_count:
+            return self._tag_projection
+        return _row_normalize(np.hstack([self.emb_mat * 0.75, self._tag_projection * 0.65]))
 
     def _build_or_load_galaxy(self) -> None:
         self._proj_cache: dict[str, dict[str, Any]] = {}
+        features = self._projection_feature_matrix()
         if self.tagged_count or self.emb_count:
-            result = projections.layout("tsne", self._projection_feature_matrix(), self.tracks, self.cache_dir,
-                                        startup=True)
+            result = projections.layout("tsne", features, self.tracks, self.cache_dir, startup=True)
         else:
             result = projections.local_layout(self.tracks)
         self.map_method = result["method"]
         self.coords = coords = result["coords_2d"]
         self.coords_3d = coords_3d = result["coords_3d"]
         cluster_ids = result["labels"]
-        self.cluster_ids = cluster_ids
-        self.clusters = self._describe_clusters(cluster_ids, coords, coords_3d)
+        self.cluster_ids = np.asarray(cluster_ids, dtype=np.intp)
+        self.clusters = self._describe_clusters(cluster_ids, coords, coords_3d, features)
         for idx, t in enumerate(self.tracks):
             t["x"] = coords[idx][0]
             t["y"] = coords[idx][1]
@@ -821,29 +787,25 @@ class MusicEngine:
         self,
         cluster_ids: list[int],
         coords: list[list[float]],
-        coords_3d: list[list[float]] | None = None,
+        coords_3d: list[list[float]],
+        feat_for_rep: np.ndarray,
     ) -> list[dict[str, Any]]:
         k = max(cluster_ids) + 1 if cluster_ids else 0
-        c_arr = np.array(cluster_ids)
         xy = np.array(coords, dtype=np.float32)
-        xyz = np.array(coords_3d, dtype=np.float32) if coords_3d is not None else None
+        xyz = np.array(coords_3d, dtype=np.float32)
 
         global_noul_mean = self.noul_mat.mean(axis=0) if (self.n > 0 and self.noul_mat.shape[1] > 0) else np.zeros(self.noul_mat.shape[1], dtype=np.float32)
-        feat_for_rep = self._projection_feature_matrix()
         used_words: set[str] = set()
         clusters: list[dict[str, Any]] = []
 
         for cid in range(k):
-            mask = c_arr == cid
+            mask = self.cluster_ids == cid
             members = np.where(mask)[0]
             count = int(mask.sum())
             if count == 0:
                 continue
             cx, cy = float(xy[mask, 0].mean()), float(xy[mask, 1].mean())
-            if xyz is not None:
-                cx3, cy3, cz3 = float(xyz[mask, 0].mean()), float(xyz[mask, 1].mean()), float(xyz[mask, 2].mean())
-            else:
-                cx3, cy3, cz3 = cx, cy, 0.0
+            cx3, cy3, cz3 = float(xyz[mask, 0].mean()), float(xyz[mask, 1].mean()), float(xyz[mask, 2].mean())
 
             # Top distinctive mood/scene score (v1.6 mood_tag noul preferred, fallback to legacy mood_cols)
             top_mood_q = None
@@ -971,13 +933,13 @@ class MusicEngine:
     def _knn_cache_path(self) -> Path:
         digest = hashlib.blake2b(digest_size=12)
         digest.update(struct.pack("<I", self.n))
-        digest.update(np.asarray([t["id"] for t in self.tracks], dtype="<i8").tobytes())
-        digest.update(np.ascontiguousarray(self.has_tags, dtype=np.uint8).tobytes())
-        digest.update(np.ascontiguousarray(self.has_emb_mask, dtype=np.uint8).tobytes())
+        digest.update(np.asarray([t["id"] for t in self.tracks], dtype="<i8"))
+        digest.update(np.ascontiguousarray(self.has_tags, dtype=np.uint8))
+        digest.update(np.ascontiguousarray(self.has_emb_mask, dtype=np.uint8))
         for arr in (self.emb_mat, self._norm_mood, self._norm_timbre, self._norm_genre, self.similarity.duration):
-            digest.update(np.ascontiguousarray(arr, dtype="<f4").tobytes())
+            digest.update(np.ascontiguousarray(arr, dtype="<f4"))
         for codes, _, _ in self.similarity.fields:
-            digest.update(np.ascontiguousarray(codes, dtype="<i4").tobytes())
+            digest.update(np.ascontiguousarray(codes, dtype="<i4"))
         return self.cache_dir / f"knn_v1_{digest.hexdigest()}.bin"
 
     def _try_load_knn_cache(self, path: Path) -> bool:
@@ -1174,9 +1136,7 @@ class MusicEngine:
 
     def is_same_artist(self, i: int, j: int) -> bool:
         ti, tj = self.artist_tokens[i], self.artist_tokens[j]
-        if not ti or not tj:
-            return False
-        return bool(ti & tj)
+        return not ti.isdisjoint(tj)
 
     def brief_track(self, idx: int) -> dict[str, Any]:
         t = self.tracks[idx]
@@ -1376,11 +1336,10 @@ class MusicEngine:
         # 1. Shared rare noul tags (genres, instruments, production, vocal styles)
         p_min = np.minimum(self.noul_mat[i], self.noul_mat[j])
         tag_candidates = []
-        for q in self.noul_qs:
+        for col in np.flatnonzero(p_min >= np.float32(0.56)):
+            q = self.noul_qs[col]
+            pm = float(p_min[col])
             if q["is_generic"]:
-                continue
-            pm = float(p_min[q["col"]])
-            if pm < 0.56:
                 continue
             rarity = q["idf"]
             score = pm * (rarity ** 1.25) * q["explain_penalty"]
@@ -1417,14 +1376,12 @@ class MusicEngine:
             col = q["col"]
             a = float(self.score_mat[i, col])
             b = float(self.score_mat[j, col])
-            za = float(self.score_z[i, col])
-            zb = float(self.score_z[j, col])
             mn = min(a, b)
             gap = abs(a - b)
             if mn < 2.2 or gap > 1.15:
                 continue
             # Reward mutually unusual highs!
-            z_both = min(za, zb)
+            z_both = min(float(self.score_z[i, col]), float(self.score_z[j, col]))
             if z_both < 0.55 and mn < 3.0:
                 continue
             w = (z_both + 0.6) * (1.2 - gap * 0.4)
@@ -1434,9 +1391,8 @@ class MusicEngine:
                 w *= 1.18
             elif q["id"] in ("melodic_prominence", "vocal_prominence", "arrangement_density"):
                 w *= 0.65
-            if lens == "mood" and q["category"] in ("mood", "mood_axis", "scene"):
-                w *= 1.55
-            elif lens == "groove" and q["id"] in ("danceability_groove", "energy_intensity"):
+            if ((lens == "mood" and q["category"] in ("mood", "mood_axis", "scene"))
+                    or (lens == "groove" and q["id"] in ("danceability_groove", "energy_intensity"))):
                 w *= 1.55
             score_candidates.append((w, a, b, q))
         score_candidates.sort(key=lambda x: -x[0])
@@ -1652,22 +1608,30 @@ class MusicEngine:
         exclude_ids = exclude_ids or set()
         feedback_map = feedback_map or {}
 
-        contrast_types: dict[int, str] = {}
-        vec_row = self._vec_sim_row(i)
-        mood_row = self._mood_sim_row(i)
-        timbre_row = self._timbre_sim_row(i)
-        genre_row = self._genre_sim_row(i)
-
-        if lens == "vector":
-            scores = (vec_row if (self.embed_dim > 0 and self.has_emb_mask[i]) else self._hybrid_sim_row(i)).copy()
+        # Compute only the selected lens. The block already includes pairwise
+        # fallbacks for a missing vector or an untagged center.
+        tag_lens = self.has_tags[i] and lens in {"mood", "timbre", "groove", "contrast"}
+        same_mood = None
+        vec_row = None
+        if lens == "vector" and self.emb_count == self.n:
+            vec_row = self._vec_sim_row(i)
+            scores = vec_row.copy()
+        elif not tag_lens:
+            hybrid, sound = self.similarity.block(i, i + 1)
+            vec_row = sound[0]
+            scores = vec_row.copy() if lens == "vector" else hybrid[0]
         elif lens == "mood":
-            scores = (0.76 * mood_row + 0.24 * self._scene_sim_row(i)).copy()
-        elif lens == "timbre":
-            scores = (0.68 * timbre_row + 0.20 * self._base_sim_row(i) + 0.12 * vec_row).copy()
+            scores = 0.76 * self._mood_sim_row(i) + 0.24 * self._scene_sim_row(i)
         elif lens == "groove":
-            scores = self._groove_sim_row(i).copy()
-        elif lens == "contrast":
-            # Blend two surprise modes!
+            scores = self._groove_sim_row(i)
+        elif lens == "timbre":
+            vec_row = self._vec_sim_row(i)
+            scores = 0.68 * self._timbre_sim_row(i) + 0.20 * self._base_sim_row(i) + 0.12 * vec_row
+        else:
+            vec_row = self._vec_sim_row(i)
+            mood_row = self._mood_sim_row(i)
+            timbre_row = self._timbre_sim_row(i)
+            genre_row = self._genre_sim_row(i)
             v_col = self.score_id_to_col.get("emotional_valence")
             e_col = self.score_id_to_col.get("energy_intensity")
             same_mood_diff_genre = (
@@ -1681,45 +1645,33 @@ class MusicEngine:
                 0.70 * genre_row + 0.30 * timbre_row + 0.45 * (val_diff + ene_diff) - 0.55 * mood_row
             )
             scores = np.maximum(same_mood_diff_genre, same_genre_diff_mood)
-            for j in range(self.n):
-                contrast_types[j] = (
-                    "same_mood_diff_genre" if same_mood_diff_genre[j] >= same_genre_diff_mood[j] else "same_genre_diff_mood"
-                )
-        else:
-            scores = self._hybrid_sim_row(i).copy()
+            same_mood = same_mood_diff_genre >= same_genre_diff_mood
 
-        # A missing feature is unknown, never a zero-valued mood or a contrast.
-        if lens in {"vector", "mood", "timbre", "contrast", "groove"}:
-            have = self.has_emb_mask if lens == "vector" else self.has_tags
-            available = have & have[i]
-            if not available.all():
-                fallback = self._hybrid_sim_row(i)
-                scores[~available] = fallback[~available]
+        if tag_lens and self.tagged_count < self.n:
+            missing = ~self.has_tags
+            scores[missing] = self._hybrid_sim_row(i)[missing]
         scores[i] = -999.0
         for tid in exclude_ids:
             j = self.id_to_idx.get(tid)
             if j is not None:
                 scores[j] = -999.0
         if allowed_ids is not None:
-            for j, t in enumerate(self.tracks):
-                if t["id"] not in allowed_ids:
-                    scores[j] = -999.0
+            scores[~self._id_mask(allowed_ids)] = -999.0
 
-        # Apply artist de-biasing and user link feedback!
-        for j in range(self.n):
-            if j == i:
+        # Apply artist de-biasing and sparse feedback without a pair lookup for every song.
+        penalty = 2.0 if exclude_same_artist else 0.06
+        for j, artists in enumerate(self.artist_tokens):
+            if not self.artist_tokens[i].isdisjoint(artists):
+                scores[j] -= penalty
+        for (a, b), verdict in feedback_map.items():
+            if track_id not in (a, b):
                 continue
-            if self.is_same_artist(i, j):
-                if exclude_same_artist:
-                    scores[j] -= 2.0
-                else:
-                    scores[j] -= 0.06
-            pair = (track_id, self.tracks[j]["id"]) if track_id <= self.tracks[j]["id"] else (self.tracks[j]["id"], track_id)
-            verdict = feedback_map.get(pair, 0)
-            if verdict == -1:
-                scores[j] -= 1.5
-            elif verdict == 1:
-                scores[j] += 0.10
+            j = self.id_to_idx.get(b if track_id == a else a)
+            if j is not None:
+                if verdict == -1:
+                    scores[j] -= 1.5
+                elif verdict == 1:
+                    scores[j] += 0.10
 
         order = np.argsort(-scores)
         neighbors = []
@@ -1734,14 +1686,16 @@ class MusicEngine:
                 continue
             seen_artists[art_key] = seen_artists.get(art_key, 0) + 1
 
-            ctype = contrast_types.get(j) if lens == "contrast" else None
+            ctype = None
+            if same_mood is not None:
+                ctype = "same_mood_diff_genre" if same_mood[j] else "same_genre_diff_mood"
             exp = self.explain_pair(i, j, lens=lens, contrast_type=ctype)
-            pair = (track_id, self.tracks[j]["id"]) if track_id <= self.tracks[j]["id"] else (self.tracks[j]["id"], track_id)
-            aff_sim = (
-                float(vec_row[j])
-                if (self.embed_dim > 0 and self.has_emb_mask[i] and self.has_emb_mask[j])
-                else self._hybrid_sim_pair(i, j)
-            )
+            tid = self.tracks[j]["id"]
+            pair = (track_id, tid) if track_id <= tid else (tid, track_id)
+            if self.has_emb_mask[i] and self.has_emb_mask[j]:
+                aff_sim = float(vec_row[j]) if vec_row is not None else self._vec_sim_pair(i, j)
+            else:
+                aff_sim = self._hybrid_sim_pair(i, j)
             neighbors.append(
                 {
                     "track": self.brief_track(j),
@@ -1989,10 +1943,9 @@ class MusicEngine:
                 result = projections.layout(method, self._projection_feature_matrix(), self.tracks, self.cache_dir)
                 result.pop("labels")
                 xy, xyz = np.asarray(result["coords_2d"]), np.asarray(result["coords_3d"])
-                groups = np.asarray(self.cluster_ids)
                 centers = []
                 for cluster in self.clusters:
-                    mask = groups == cluster["id"]
+                    mask = self.cluster_ids == cluster["id"]
                     values = [*xy[mask].mean(axis=0), *xyz[mask].mean(axis=0)]
                     centers.append({"id": cluster["id"], **dict(zip(
                         ("cx", "cy", "cx3", "cy3", "cz3"), [round(float(v), 4) for v in values]
@@ -2203,6 +2156,13 @@ class MusicEngine:
     # ------------------------------------------------------------------
     # Search & Curiosity Query Engine
     # ------------------------------------------------------------------
+    def _id_mask(self, ids: set[int] | None) -> np.ndarray:
+        if ids is None:
+            return np.ones(self.n, dtype=bool)
+        mask = np.zeros(self.n, dtype=bool)
+        mask[[self.id_to_idx[tid] for tid in ids if tid in self.id_to_idx]] = True
+        return mask
+
     def search_tracks(self, q: str, limit: int = 20, allowed_ids: set[int] | None = None) -> list[dict[str, Any]]:
         q = q.strip().lower()
         tokens = [tok for tok in q.split() if tok]
@@ -2336,6 +2296,32 @@ class MusicEngine:
             )
         return out[:limit]
 
+    def _condition_mask(self, c: dict[str, Any]) -> np.ndarray:
+        kind = c.get("type")
+        if kind == "score":
+            col = self.score_id_to_col.get(c.get("id", ""))
+            if col is None:
+                return self.has_tags
+            values = self.score_mat[:, col]
+            return self.has_tags & (values >= float(c.get("min", 0))) & (values <= float(c.get("max", 5)))
+        if kind == "tag":
+            col = self.noul_id_to_col.get(c.get("id", ""))
+            if col is None:
+                return self.has_tags
+            values = self.noul_mat[:, col]
+            threshold = 0.65 if c.get("mode", "strong") == "strong" else 0.48
+            return self.has_tags & ((values < 0.35) if c.get("negate") else (values >= threshold))
+        if kind == "choice":
+            key, value = c.get("choice_id", ""), c.get("value", "")
+            return self.has_tags & np.fromiter((ch.get(key) == value for ch in self.choices), bool, self.n)
+        if kind == "bpm":
+            return (self._bpms >= float(c.get("min", 0))) & (self._bpms <= float(c.get("max", 999)))
+        if kind == "cluster":
+            return self.cluster_ids == int(c.get("cluster_id", -1))
+        if kind == "favorite":
+            return self._id_mask(set(c.get("track_ids", [])))
+        return np.ones(self.n, dtype=bool)
+
     def query_tracks(
         self,
         conditions: list[dict[str, Any]],
@@ -2346,101 +2332,56 @@ class MusicEngine:
     ) -> dict[str, Any]:
         """Filter tracks by smart chips + free text, with 0-result rescue & split hints."""
 
-        def eval_mask(conds: list[dict[str, Any]]) -> np.ndarray:
-            mask = np.ones(self.n, dtype=bool)
-            if allowed_ids is not None:
-                for i, t in enumerate(self.tracks):
-                    if t["id"] not in allowed_ids:
-                        mask[i] = False
-            txt = text.strip().lower()
-            if txt:
-                toks = [t for t in txt.split() if t]
-                for i in range(self.n):
-                    blob = self.search_blobs[i]
-                    if not all(tok in blob for tok in toks):
-                        mask[i] = False
-            for c in conds:
-                ctype = c.get("type")
-                if ctype in {"score", "tag", "choice"}:
-                    mask &= self.has_tags
-                if ctype == "score":
-                    col = self.score_id_to_col.get(c.get("id", ""))
-                    if col is None:
-                        continue
-                    lo = float(c.get("min", 0.0))
-                    hi = float(c.get("max", 5.0))
-                    mask &= (self.score_mat[:, col] >= lo) & (self.score_mat[:, col] <= hi)
-                elif ctype == "tag":
-                    col = self.noul_id_to_col.get(c.get("id", ""))
-                    if col is None:
-                        continue
-                    thresh = 0.65 if c.get("mode", "strong") == "strong" else 0.48
-                    if c.get("negate"):
-                        mask &= self.noul_mat[:, col] < 0.35
-                    else:
-                        mask &= self.noul_mat[:, col] >= thresh
-                elif ctype == "choice":
-                    qid = c.get("choice_id", "")
-                    val = c.get("value", "")
-                    for i in range(self.n):
-                        if mask[i] and self.choices[i].get(qid) != val:
-                            mask[i] = False
-                elif ctype == "bpm":
-                    lo = float(c.get("min", 0))
-                    hi = float(c.get("max", 999))
-                    for i, t in enumerate(self.tracks):
-                        if not mask[i]:
-                            continue
-                        if t["bpm"] is None or not (lo <= t["bpm"] <= hi):
-                            mask[i] = False
-                elif ctype == "cluster":
-                    cid = int(c.get("cluster_id", -1))
-                    for i, t in enumerate(self.tracks):
-                        if mask[i] and t["cluster_id"] != cid:
-                            mask[i] = False
-                elif ctype == "favorite":
-                    fav_ids = set(c.get("track_ids", []))
-                    for i, t in enumerate(self.tracks):
-                        if mask[i] and t["id"] not in fav_ids:
-                            mask[i] = False
-            return mask
+        scope = self._id_mask(allowed_ids)
+        tokens = text.lower().split()
+        if tokens:
+            scope &= np.fromiter((all(tok in blob for tok in tokens) for blob in self.search_blobs), bool, self.n)
 
-        mask = eval_mask(conditions)
-        idxs = np.where(mask)[0]
-        total = int(len(idxs))
+        if limit == 0:
+            # Count-only requests never need sorted cards, rescue hints or split suggestions.
+            for c in conditions:
+                scope &= self._condition_mask(c)
+            return {"total": int(np.count_nonzero(scope)), "items": [], "rescues": [], "split_hint": None}
 
-        # Rank results
-        if len(idxs) > 0:
-            score_conds = [c for c in conditions if c.get("type") == "score"]
-            tag_conds = [c for c in conditions if c.get("type") == "tag" and not c.get("negate")]
-            if sort == "bpm_asc":
-                ranked = sorted(idxs, key=lambda i: (self.tracks[i]["bpm"] is None, self.tracks[i]["bpm"] or 999))
-            elif sort == "bpm_desc":
-                ranked = sorted(idxs, key=lambda i: -(self.tracks[i]["bpm"] or 0))
-            elif sort == "energy":
-                col = self.score_id_to_col["energy_intensity"]
-                ranked = sorted(idxs, key=lambda i: -float(self.score_mat[i, col]))
-            elif sort == "valence":
-                col = self.score_id_to_col["emotional_valence"]
-                ranked = sorted(idxs, key=lambda i: -float(self.score_mat[i, col]))
-            else:
-                def rel_score(i: int) -> float:
-                    s = 0.0
-                    for c in score_conds:
-                        col = self.score_id_to_col.get(c.get("id", ""))
-                        if col is not None:
-                            s += float(self.score_mat[i, col])
-                    for c in tag_conds:
-                        col = self.noul_id_to_col.get(c.get("id", ""))
-                        if col is not None:
-                            s += float(self.noul_mat[i, col]) * 2.5
-                    if not score_conds and not tag_conds:
-                        col = self.score_id_to_col.get("melodic_prominence")
-                        s = float(self.score_mat[i, col]) if col is not None else 0.0
-                    return s
-                ranked = sorted(idxs, key=lambda i: -rel_score(int(i)))
+        # A track can be rescued by dropping one rule iff it failed exactly that rule.
+        # Keep two linear arrays instead of re-running the whole query for each omission.
+        failures = np.zeros(self.n, dtype=np.int32)
+        last_miss = np.zeros(self.n, dtype=np.int32)
+        for k, c in enumerate(conditions):
+            missed = ~self._condition_mask(c)
+            failures += missed
+            last_miss[missed] = k
+        idxs = np.flatnonzero(scope & (failures == 0))
+        total = len(idxs)
+        if not total:
+            counts = np.bincount(last_miss[scope & (failures == 1)], minlength=len(conditions))
+            rescues = [
+                {"drop_index": k, "label": c.get("label", c.get("id")), "would_match": int(counts[k])}
+                for k, c in enumerate(conditions) if counts[k]
+            ]
+            rescues.sort(key=lambda x: -x["would_match"])
+            return {"total": 0, "items": [], "rescues": rescues[:3], "split_hint": None}
+
+        if sort == "bpm_asc":
+            ranked = sorted(idxs, key=lambda i: (self.tracks[i]["bpm"] is None, self.tracks[i]["bpm"] or 999))
+        elif sort == "bpm_desc":
+            ranked = sorted(idxs, key=lambda i: -(self.tracks[i]["bpm"] or 0))
+        elif sort in {"energy", "valence"}:
+            key = "energy_intensity" if sort == "energy" else "emotional_valence"
+            ranked = idxs[np.argsort(-self.score_mat[idxs, self.score_id_to_col[key]], kind="stable")]
         else:
-            ranked = []
+            score_ids = [c.get("id", "") for c in conditions if c.get("type") == "score"]
+            tag_ids = [c.get("id", "") for c in conditions if c.get("type") == "tag" and not c.get("negate")]
+            if not score_ids and not tag_ids:
+                score_ids = ["melodic_prominence"]
+            relevance = np.zeros(total, dtype=np.float64)
+            for key in score_ids:
+                if key in self.score_id_to_col:
+                    relevance += self.score_mat[idxs, self.score_id_to_col[key]]
+            for key in tag_ids:
+                if key in self.noul_id_to_col:
+                    relevance += self.noul_mat[idxs, self.noul_id_to_col[key]].astype(np.float64) * 2.5
+            ranked = idxs[np.argsort(-relevance, kind="stable")]
 
         items = []
         for i_np in ranked[:limit]:
@@ -2458,16 +2399,6 @@ class MusicEngine:
                 elif c.get("type") == "choice":
                     hit_reasons.append(c.get("label", ""))
             items.append({**self.brief_track(i), "hit_reasons": hit_reasons[:4]})
-
-        # Zero-result rescue hints
-        rescues = []
-        if total == 0 and conditions:
-            for k, c in enumerate(conditions):
-                without = conditions[:k] + conditions[k + 1 :]
-                cnt = int(eval_mask(without).sum())
-                if cnt > 0:
-                    rescues.append({"drop_index": k, "label": c.get("label", c.get("id")), "would_match": cnt})
-            rescues.sort(key=lambda x: -x["would_match"])
 
         # Too-many-results split suggestion (highest variance base/mood_axis/mood dim)
         split_hint = None
@@ -2489,7 +2420,7 @@ class MusicEngine:
         return {
             "total": total,
             "items": items,
-            "rescues": rescues[:3],
+            "rescues": [],
             "split_hint": split_hint,
         }
 
@@ -2738,14 +2669,18 @@ class MusicEngine:
         if mode != "image" or self.image_mean is None or self.emb_count < 2:
             return None
         if self.emb_centered is None:
-            audio_mean = self.emb_mat[self.has_emb_mask].mean(axis=0)
-            centered = np.zeros_like(self.emb_mat)
-            sub = self.emb_mat[self.has_emb_mask] - audio_mean
+            sub = self.emb_mat[self.has_emb_mask]
+            sub -= self._audio_mean
             norms = np.linalg.norm(sub, axis=1, keepdims=True)
             if np.any(norms < 1e-8):
                 return None
-            centered[self.has_emb_mask] = sub / norms
-            self.emb_centered = centered
+            sub /= norms
+            if self.emb_count == self.n:
+                self.emb_centered = sub
+            else:
+                centered = np.zeros_like(self.emb_mat)
+                centered[self.has_emb_mask] = sub
+                self.emb_centered = centered
         return self.image_mean
 
     def has_modality_centroid(self, mode: str = "text", query: np.ndarray | None = None) -> bool:
@@ -2771,30 +2706,21 @@ class MusicEngine:
             raise ValueError("Query vector norm is zero")
         q = q / norm
 
+        matrix = self.emb_mat
         mu_q = self._resolve_modality_centroid(mode)
         if mu_q is not None and self.emb_centered is not None:
             qc = q - mu_q
             qc_norm = float(np.linalg.norm(qc))
             if qc_norm > 1e-8:
-                sims = (self.emb_centered @ (qc / qc_norm)).copy()
-            else:
-                sims = (self.emb_mat @ q).copy()
-        else:
-            sims = (self.emb_mat @ q).copy()
+                matrix, q = self.emb_centered, qc / qc_norm
 
+        sims = matrix @ q
         np.clip(sims, -1, 1, out=sims)
-        if not np.all(self.has_emb_mask):
-            sims[~self.has_emb_mask] = -999.0
-
-        pool_n = 0
-        for j, t in enumerate(self.tracks):
-            if not self.has_emb_mask[j]:
-                continue
-            if allowed_ids is not None and t["id"] not in allowed_ids:
-                sims[j] = -999.0
-            else:
-                pool_n += 1
-        return sims, pool_n
+        valid = self.has_emb_mask
+        if allowed_ids is not None:
+            valid = valid & self._id_mask(allowed_ids)
+        sims[~valid] = -999.0
+        return sims, int(np.count_nonzero(valid))
 
     def search_by_embedding(
         self,

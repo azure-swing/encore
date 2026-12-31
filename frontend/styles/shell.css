@@ -669,20 +669,6 @@ body:has(#player-bar.empty) {
 .volume-wrap input::-moz-range-thumb { background: var(--ink); width: 11px; height: 11px; border: none; border-radius: 50%; }
 
 /* ================= SPOTLIGHT COMMAND PALETTE ================= */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 16, 28, 0.34);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 10vh;
-}
-:root[data-theme="dark"] .modal-backdrop { background: rgba(0, 0, 0, 0.64); }
-.modal-backdrop.hidden { display: none; }
-
 .spotlight-dialog::backdrop {
   background: rgb(12 16 28 / 35%);
   backdrop-filter: blur(8px);

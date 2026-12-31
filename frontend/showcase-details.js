@@ -1,6 +1,6 @@
 /** Detailed charts and secondary listening actions, rendered one chapter at a time. */
 import { esc } from "./utils.js";
-import { renderMoodAxes } from "./charts.js";
+import { chartContext, drawMoodScatter, renderMoodAxes } from "./charts.js";
 import { adaptPigment, getCanvasTheme } from "./theme.js";
 import { collectionSummary } from "./showcase-score.js";
 
@@ -590,12 +590,7 @@ export class ChapterDetails {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(240, rect.width || 420);
     const h = Math.max(220, rect.height || 340);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
+    const ctx = chartContext(canvas, w, h);
 
     const ct = getCanvasTheme();
     const cx = w / 2;
@@ -667,44 +662,6 @@ export class ChapterDetails {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(220, rect.width || 380);
     const h = Math.max(180, rect.height || 220);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const ct = getCanvasTheme();
-    const pad = 22;
-    const mapX = (v) => pad + Math.max(0, Math.min(1, (v - 0.6) / 4.0)) * (w - pad * 2);
-    const mapY = (e) => h - pad - Math.max(0, Math.min(1, (e - 0.6) / 4.0)) * (h - pad * 2);
-
-    ctx.strokeStyle = ct.gridStrong;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(mapX(2.5), pad);
-    ctx.lineTo(mapX(2.5), h - pad);
-    ctx.moveTo(pad, mapY(2.75));
-    ctx.lineTo(w - pad, mapY(2.75));
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = ct.inkMuted;
-    ctx.font = '11px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
-    ctx.fillText("激荡", pad + 4, pad + 12);
-    ctx.textAlign = "right";
-    ctx.fillText("热烈", w - pad - 4, pad + 12);
-    ctx.fillText("惬意", w - pad - 4, h - pad - 4);
-    ctx.textAlign = "left";
-    ctx.fillText("忧郁", pad + 4, h - pad - 4);
-
-    for (const p of points) {
-      ctx.fillStyle = adaptPigment(p.c || ct.accent, ct.dark);
-      ctx.globalAlpha = 0.74;
-      ctx.beginPath();
-      ctx.arc(mapX(p.v), mapY(p.e), 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    drawMoodScatter(canvas, points, w, h, true);
   }
 }

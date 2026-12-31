@@ -1,11 +1,10 @@
 import { favoriteIds, refreshFavorites } from "./favorites.js";
-import { api, esc, fmtTime, toast } from "./utils.js";
-import { player } from "./player.js";
+import { api, esc, toast } from "./utils.js";
 
 const percent = n => Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : "—";
 const decimal = n => Number.isFinite(n) ? n.toFixed(3) : "—";
 const involvesDecision = c => ["tag", "score", "choice"].includes(c.type);
-const isVector = c => c.type === "reference" || c.type === "embedding";
+const isVector = c => c.type === "reference";
 const matchesText = (value, query) => {
   const text = value.toLowerCase();
   return query.toLowerCase().trim().split(/\s+/).every(word => text.includes(word));
@@ -59,13 +58,9 @@ const entryCustomSummary = entry => {
   return parts.join(" · ");
 };
 
-function metric(c, id) {
-  return c.data.get(id);
-}
-
 function accepts(c, id) {
   if (c.type === "favorite") return favoriteIds.has(id);
-  const row = metric(c, id);
+  const row = c.data.get(id);
   if (!row) return false;
   const [, value, confidence] = row;
   if (c.confidence > 0 && (confidence == null || confidence < c.confidence / 100)) return false;
@@ -76,7 +71,8 @@ function accepts(c, id) {
 }
 
 function condition(raw, rows) {
-  const c = { ...raw, data: new Map(rows.map(row => [row[0], row])) };
+  const c = { ...raw, data: new Map() };
+  for (const row of rows) c.data.set(row[0], row);
   c.confidence = raw.confidence ?? 0;
   c.hasConfidence = involvesDecision(c) && rows.some(row => row[2] != null);
   if (c.type === "tag") {
@@ -130,7 +126,7 @@ function distribution(c, tracks) {
   const values = [];
   let low = 1, high = -1;
   for (const t of tracks) {
-    const row = metric(c, t.id);
+    const row = c.data.get(t.id);
     if (!row || (!vector && !accepts(rule, t.id))) continue;
     const value = row[vector ? 1 : 2];
     if (value == null) continue;
@@ -155,7 +151,7 @@ function slider(c, tracks) {
     "Decision 对这项判断的把握程度。提高门槛会去除低置信度和缺少置信度的曲目。";
   return `<label class="sf-slider" title="${tip}">
     <span>${label}</span>
-    <span class="sf-plot" style="--cut:${100 * (selection - min) / (max - min)}%">
+    <span class="sf-plot">
       <span class="sf-bins" aria-hidden="true">${bars}</span>
       <input type="range" data-metric="${vector ? "threshold" : "confidence"}" aria-label="${esc(c.label)}最低${label}"
         min="${vector ? min : 0}" max="${vector ? max : 100}" step="${vector ? .001 : 1}"
@@ -178,7 +174,7 @@ function editor(c, i, tracks) {
   const input = (field, name) => `<input type="number" class="mono" data-bound="${field}" value="${esc(c[field])}"
     min="0" max="${score ? 5 : 999}" step="any" aria-label="${esc(c.label)}${name}">`;
   const title = vector ? "Embedding" : involvesDecision(c) ? "Decision" : "";
-  const category = c.track?.artist || c.category || (c.type === "embedding" ? "图文查询" : "");
+  const category = c.track?.artist || c.category || "";
   return `<div class="sf-rule${vector ? " sf-reference" : ""}" data-rule="${i}">
     <div class="sf-caption">
       ${c.track ? `<img src="${esc(c.track.cover_url)}" width="38" height="38" alt="">` : ""}
@@ -208,7 +204,6 @@ export class SoundFilters {
   get vector() { return this.entries.find(isVector); }
   get ranked() { return this.entries.filter(c => c.type === "score" || c.type === "tag"); }
   get size() { return this.entries.length; }
-  get canCompare() { return this.getTracks().some(t => t.has_embedding); }
 
   reset() {
     this.generation++;
@@ -268,20 +263,6 @@ export class SoundFilters {
     this.onChange();
   }
 
-  reference(t) {
-    return this.add({ type: "reference", id: String(t.id), label: t.title, track: t });
-  }
-
-  setEmbedding(result) {
-    this.generation++;
-    this.entries = this.entries.filter(c => c.type !== "embedding");
-    if (result && result.mode !== "local") {
-      const label = { text: "文字匹配", image: "图片匹配", multimodal: "图文匹配" }[result.mode];
-      this.entries.unshift(condition({ type: "embedding", id: "embedding", label },
-        result.items.map(t => [t.id, t.similarity, null])));
-    }
-  }
-
   filter(tracks, sort = "default") {
     if (!this.size) return tracks;
     const matches = tracks.filter(t => this.entries.every(c =>
@@ -289,13 +270,18 @@ export class SoundFilters {
     const vector = this.vector;
     const ranked = this.ranked;
     if (vector && sort === "default") {
-      matches.sort((a, b) => metric(vector, b.id)[1] - metric(vector, a.id)[1]);
+      matches.sort((a, b) => vector.data.get(b.id)[1] - vector.data.get(a.id)[1]);
     } else if (ranked.length && (sort === "default" || sort === "match")) {
       // Equal weights on a common 0–1 scale. Confidence only filters candidates.
-      const scores = new Map(matches.map(t => [t.id, ranked.reduce((sum, c) => {
-        const value = metric(c, t.id)[1];
-        return sum + (c.type === "score" ? value / 5 : c.negate ? 1 - value : value);
-      }, 0) / ranked.length]));
+      const scores = new Map();
+      for (const t of matches) {
+        let score = 0;
+        for (const c of ranked) {
+          const value = c.data.get(t.id)[1];
+          score += c.type === "score" ? value / 5 : c.negate ? 1 - value : value;
+        }
+        scores.set(t.id, score / ranked.length);
+      }
       matches.sort((a, b) => scores.get(b.id) - scores.get(a.id));
     }
     return matches;
@@ -478,69 +464,10 @@ export class SoundFilters {
         range.oninput = () => {
           c[range.dataset.metric] = isVector(c) && range.value === range.min ? null : range.valueAsNumber;
           el.querySelector("output").textContent = thresholdText(c);
-          range.parentElement.style.setProperty("--cut", 100 * (range.valueAsNumber - Number(range.min)) / (range.max - range.min) + "%");
           this.onChange(true);
         };
       }
     });
-  }
-
-  async pick(reference) {
-    if (!reference) return this.pickConditions();
-    const dialog = this.dialog = document.createElement("dialog");
-    dialog.className = "sf-dialog";
-    const label = "选择参考曲目";
-    dialog.setAttribute("aria-label", label);
-    dialog.innerHTML = `<header><strong>${label}</strong><button type="button" class="sf-remove" aria-label="关闭">×</button></header>
-      <input type="search" autocomplete="off" aria-label="搜索" autofocus placeholder="输入歌名、艺人或专辑">
-      <div class="sf-list">正在读取曲库…</div><small role="status"></small>`;
-    document.body.appendChild(dialog);
-    dialog.onclose = () => dialog.remove();
-    dialog.querySelector("button").onclick = () => dialog.close();
-    dialog.showModal();
-    const input = dialog.querySelector("input"), list = dialog.querySelector(".sf-list");
-    const status = dialog.querySelector("[role=status]");
-    let options;
-    try {
-      options = this.getTracks().filter(t => t.has_embedding);
-      options.sort((a,b) => Number(b.id === player.current?.id) - Number(a.id === player.current?.id));
-    } catch (err) {
-      list.textContent = err.message;
-      return;
-    }
-    const draw = () => {
-      const filtered = options.filter(t => matchesText(`${t.title} ${t.artist} ${t.album}`, input.value));
-      list.innerHTML = filtered.map((t,i) => `<button type="button" data-idx="${i}">
-        <img src="${esc(t.cover_url)}" loading="lazy" width="32" height="32" alt="">
-        <span>${esc(t.title)}<small>${esc(t.artist)}</small></span>
-        <small>${fmtTime(t.duration_sec)}</small></button>`).join("") ||
-        (options.length ? "没有匹配项" : "当前范围没有可用的分析数据");
-      list.scrollTop = 0;
-      list.onclick = async event => {
-        const button = event.target.closest("[data-idx]");
-        if (!button || input.disabled) return;
-        input.disabled = true;
-        const t = filtered[Number(button.dataset.idx)];
-        status.textContent = "正在读取本地数据…";
-        try {
-          await this.reference(t);
-          dialog.close();
-        } catch (err) { input.disabled = false; status.textContent = err.message; }
-      };
-    };
-    input.oninput = draw;
-    input.onkeydown = e => {
-      if (e.isComposing) return;
-      if (e.key === "Enter") list.querySelector("button")?.click();
-      if (e.key === "ArrowDown") list.querySelector("button")?.focus();
-    };
-    list.onkeydown = e => {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        (e.key === "ArrowDown" ? e.target.nextElementSibling : e.target.previousElementSibling || input)?.focus();
-      }
-    };
-    draw();
   }
 
   async pickConditions() {

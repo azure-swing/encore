@@ -437,6 +437,34 @@ async def _call_embed_content(
     return vector, int((data.get("usageMetadata") or {}).get("promptTokenCount") or 0)
 
 
+def _inline_part(data: bytes, mime_type: str) -> dict[str, Any]:
+    return {"inlineData": {"mimeType": mime_type, "data": base64.b64encode(data).decode("ascii")}}
+
+
+async def _embed_parts(
+    parts: list[dict[str, Any]],
+    config: EmbeddingConfig,
+    client: httpx.AsyncClient | None,
+    rate_limiter: SlidingWindowRateLimiter | None,
+    estimated_tokens: int | None = None,
+) -> tuple[np.ndarray, int]:
+    payload = {"content": {"parts": parts}, "outputDimensionality": int(config.dimensions)}
+    reservation = None
+    if rate_limiter is not None and estimated_tokens is not None:
+        reservation = await rate_limiter.acquire(estimated_tokens)
+
+    http_client = client if client is not None else _build_http_client(config)
+    try:
+        vec, prompt_tokens = await _call_embed_content(http_client, payload, config, rate_limiter)
+    finally:
+        if client is None:
+            await http_client.aclose()
+
+    if rate_limiter is not None and reservation is not None and prompt_tokens > 0:
+        await rate_limiter.reconcile(reservation, prompt_tokens, duration_sec=None)
+    return vec, prompt_tokens
+
+
 async def embed_audio_bytes_async(
     audio_bytes: bytes,
     config: EmbeddingConfig,
@@ -446,38 +474,10 @@ async def embed_audio_bytes_async(
     estimated_duration_sec: float | None = None,
 ) -> tuple[np.ndarray, int]:
     """Embed raw audio bytes with Gemini Embedding 2 (returns raw vector, prompt_tokens)."""
-    b64 = base64.b64encode(audio_bytes).decode("ascii")
-    payload: dict[str, Any] = {
-        "content": {
-            "parts": [
-                {
-                    "inlineData": {
-                        "mimeType": mime_type,
-                        "data": b64,
-                    }
-                }
-            ]
-        },
-        "outputDimensionality": int(config.dimensions),
-    }
-
-    reservation = None
-    if rate_limiter is not None:
-        est_dur = estimated_duration_sec if estimated_duration_sec else config.max_segment_sec
-        reservation = await rate_limiter.acquire(_estimate_audio_tokens(est_dur))
-
-    owns_client = client is None
-    http_client = client or _build_http_client(config)
-    try:
-        vec, prompt_tokens = await _call_embed_content(http_client, payload, config, rate_limiter)
-    finally:
-        if owns_client:
-            await http_client.aclose()
-
-    if rate_limiter is not None and reservation is not None and prompt_tokens > 0:
-        await rate_limiter.reconcile(reservation, prompt_tokens, duration_sec=None)
-
-    return vec, prompt_tokens
+    return await _embed_parts(
+        [_inline_part(audio_bytes, mime_type)], config, client, rate_limiter,
+        _estimate_audio_tokens(estimated_duration_sec or config.max_segment_sec),
+    )
 
 
 async def embed_text_async(
@@ -490,28 +490,10 @@ async def embed_text_async(
     cleaned = text.strip()
     if not cleaned:
         raise ValueError("Text to embed must not be empty")
-    payload: dict[str, Any] = {
-        "content": {"parts": [{"text": cleaned}]},
-        "outputDimensionality": int(config.dimensions),
-    }
-    reservation = None
-    if rate_limiter is not None:
-        est_tokens = max(16, len(cleaned))
-        reservation = await rate_limiter.acquire(est_tokens)
-
-    owns_client = client is None
-    http_client = client or _build_http_client(config)
-    try:
-        vec, prompt_tokens = await _call_embed_content(http_client, payload, config, rate_limiter)
-    finally:
-        if owns_client:
-            await http_client.aclose()
-
-    if rate_limiter is not None and reservation is not None and prompt_tokens > 0:
-        await rate_limiter.reconcile(reservation, prompt_tokens, duration_sec=None)
-
-    normed, _, _ = l2_normalize(vec)
-    return normed, prompt_tokens
+    vec, tokens = await _embed_parts(
+        [{"text": cleaned}], config, client, rate_limiter, max(16, len(cleaned)),
+    )
+    return l2_normalize(vec)[0], tokens
 
 
 def embed_text(text: str, config: EmbeddingConfig = EmbeddingConfig()) -> tuple[np.ndarray, int]:
@@ -533,32 +515,12 @@ async def embed_multimodal_async(
     if cleaned:
         parts.append({"text": cleaned})
     if image_bytes:
-        parts.append(
-            {
-                "inlineData": {
-                    "mimeType": image_mime or "image/jpeg",
-                    "data": base64.b64encode(image_bytes).decode("ascii"),
-                }
-            }
-        )
+        parts.append(_inline_part(image_bytes, image_mime or "image/jpeg"))
     if not parts:
         raise ValueError("Provide text or image to embed")
 
-    payload: dict[str, Any] = {
-        "content": {"parts": parts},
-        "outputDimensionality": int(config.dimensions),
-    }
-
-    owns_client = client is None
-    http_client = client or _build_http_client(config)
-    try:
-        vec, prompt_tokens = await _call_embed_content(http_client, payload, config, rate_limiter)
-    finally:
-        if owns_client:
-            await http_client.aclose()
-
-    normed, _, _ = l2_normalize(vec)
-    return normed, prompt_tokens
+    vec, tokens = await _embed_parts(parts, config, client, rate_limiter)
+    return l2_normalize(vec)[0], tokens
 
 
 async def embed_track_async(
@@ -780,6 +742,16 @@ def _fetch_track_briefs(db_path: Path, track_ids: list[int]) -> dict[int, dict[s
     return {int(r["id"]): dict(r) for r in rows}
 
 
+def _top_matches(db_path: Path, ids: list[int], scores: np.ndarray, k: int) -> list[dict[str, Any]]:
+    top = np.argsort(-scores)[:k]
+    track_ids = [ids[i] for i in top]
+    briefs = _fetch_track_briefs(db_path, track_ids)
+    return [
+        {"track_id": tid, "similarity": round(float(scores[i]), 6), **briefs.get(tid, {})}
+        for tid, i in zip(track_ids, top)
+    ]
+
+
 def find_similar_tracks(
     db_path: Path,
     track_id: int,
@@ -802,17 +774,7 @@ def find_similar_tracks(
     k = min(top_k, max(0, len(ids) - 1))
     if k == 0:
         return []
-    top_indices = np.argsort(-scores)[:k]
-    top_ids = [ids[int(i)] for i in top_indices]
-    briefs = _fetch_track_briefs(db_path, top_ids)
-    return [
-        {
-            "track_id": ids[int(i)],
-            "similarity": round(float(scores[int(i)]), 6),
-            **briefs.get(ids[int(i)], {}),
-        }
-        for i in top_indices
-    ]
+    return _top_matches(db_path, ids, scores, k)
 
 
 def search_by_text(
@@ -832,17 +794,7 @@ def search_by_text(
         q_vec = truncate_and_normalize(q_vec, eff_dim)
     scores = matrix @ q_vec
     k = min(top_k, len(ids))
-    top_indices = np.argsort(-scores)[:k]
-    top_ids = [ids[int(i)] for i in top_indices]
-    briefs = _fetch_track_briefs(db_path, top_ids)
-    return [
-        {
-            "track_id": ids[int(i)],
-            "similarity": round(float(scores[int(i)]), 6),
-            **briefs.get(ids[int(i)], {}),
-        }
-        for i in top_indices
-    ]
+    return _top_matches(db_path, ids, scores, k)
 
 
 def _default_progress_printer(event: dict[str, Any]) -> None:

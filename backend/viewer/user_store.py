@@ -181,28 +181,25 @@ class UserStore:
         with self._lock, self._connect() as conn, conn:
             conn.execute("DELETE FROM smart_playlists WHERE id=?", (pid,))
 
+    def _notes(self) -> dict[int, dict[str, Any]]:
+        """Call with the store lock held. Individual entries are replaced on write."""
+        if self._notes_cache is None:
+            with self._connect() as conn:
+                self._notes_cache = {
+                    tid: {"favorite": bool(fav), "important": bool(imp), "note": note, "updated_at": updated}
+                    for tid, fav, imp, note, updated in conn.execute(
+                        "SELECT track_id, favorite, important, note, updated_at FROM user_track_notes"
+                    )
+                }
+        return self._notes_cache
+
     def get_all_notes(self) -> dict[int, dict[str, Any]]:
         with self._lock:
-            if self._notes_cache is not None:
-                return dict(self._notes_cache)
-            with self._connect() as conn:
-                rows = conn.execute(
-                    "SELECT track_id, favorite, important, note, updated_at FROM user_track_notes"
-                ).fetchall()
-            self._notes_cache = {
-                int(r["track_id"]): {
-                    "favorite": bool(r["favorite"]),
-                    "important": bool(r["important"]),
-                    "note": r["note"],
-                    "updated_at": r["updated_at"],
-                }
-                for r in rows
-            }
-            return dict(self._notes_cache)
+            return self._notes().copy()
 
     def get_track_note(self, track_id: int) -> dict[str, Any]:
-        notes = self.get_all_notes()
-        hit = notes.get(int(track_id))
+        with self._lock:
+            hit = self._notes().get(int(track_id))
         if hit is not None:
             return dict(hit)
         return {"favorite": False, "important": False, "note": "", "updated_at": None}
@@ -241,19 +238,19 @@ class UserStore:
                 self._notes_cache[int(track_id)] = entry
         return dict(entry)
 
-    def get_feedback_map(self) -> dict[tuple[int, int], int]:
-        """Return latest verdict per undirected pair (averaged/latest across lenses)."""
+    def get_feedback_map(self, track_id: int | None = None) -> dict[tuple[int, int], int]:
+        """Latest verdict per undirected pair across lenses."""
+        sql = "SELECT track_a, track_b, verdict FROM link_feedback"
+        params = ()
+        if track_id is not None:
+            sql += " WHERE track_a = ? OR track_b = ?"
+            params = (track_id, track_id)
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT track_a, track_b, lens, verdict, updated_at FROM link_feedback ORDER BY updated_at ASC"
-            ).fetchall()
-        out: dict[tuple[int, int], int] = {}
-        for r in rows:
-            out[(int(r["track_a"]), int(r["track_b"]))] = int(r["verdict"])
-        return out
+            return {(a, b): verdict for a, b, verdict in conn.execute(sql + " ORDER BY updated_at", params)}
 
     def set_link_feedback(self, a: int, b: int, verdict: int, lens: str = "hybrid") -> dict[str, Any]:
         pa, pb = _pair_key(a, b)
+        verdict = (verdict > 0) - (verdict < 0)
         now = _now_iso()
         with self._lock, self._connect() as conn:
             if verdict == 0:
@@ -262,7 +259,6 @@ class UserStore:
                     (pa, pb, lens),
                 )
             else:
-                v = 1 if verdict > 0 else -1
                 conn.execute(
                     """
                     INSERT INTO link_feedback (track_a, track_b, lens, verdict, updated_at)
@@ -271,10 +267,10 @@ class UserStore:
                         verdict = excluded.verdict,
                         updated_at = excluded.updated_at
                     """,
-                    (pa, pb, lens, v, now),
+                    (pa, pb, lens, verdict, now),
                 )
             conn.commit()
-        return {"track_a": pa, "track_b": pb, "lens": lens, "verdict": 0 if verdict == 0 else (1 if verdict > 0 else -1)}
+        return {"track_a": pa, "track_b": pb, "lens": lens, "verdict": verdict}
 
     def record_roam(self, to_track_id: int, lens: str, from_track_id: int | None = None) -> None:
         with self._lock, self._connect() as conn:
@@ -337,82 +333,60 @@ class UserStore:
             conn.commit()
         return self.get_playlist(pid) or {}
 
-    def list_playlists(self) -> list[dict[str, Any]]:
+    def playlist_ids(self, playlist_id: int | None) -> set[int] | None:
+        if playlist_id is None:
+            return None
         with self._connect() as conn:
+            return {row[0] for row in conn.execute(
+                "SELECT track_id FROM user_playlist_tracks WHERE playlist_id = ?", (playlist_id,)
+            )}
+
+    def playlist_options(self, *selected: int | None) -> list[dict[str, Any]]:
+        """Menus only need membership for the selected playlists."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, name, matched_count FROM user_playlists ORDER BY updated_at DESC, id DESC")
+            options = [dict(row) for row in rows]
+            for option in options:
+                if option["id"] in selected:
+                    option["track_ids"] = [row[0] for row in conn.execute(
+                        "SELECT track_id FROM user_playlist_tracks WHERE playlist_id = ? ORDER BY position",
+                        (option["id"],),
+                    )]
+            return options
+
+    def list_playlists(self, playlist_id: int | None = None) -> list[dict[str, Any]]:
+        # Fetch memberships in one pass without duplicating the unmatched JSON per track.
+        with self._connect() as conn:
+            where, params = ("", ()) if playlist_id is None else (" WHERE id = ?", (playlist_id,))
             rows = conn.execute(
-                """
-                SELECT id, source, source_id, name, cover_url, total_count, matched_count,
-                       by_ncm_id, by_meta, unmatched_json, updated_at
-                FROM user_playlists
-                ORDER BY updated_at DESC, id DESC
-                """
-            ).fetchall()
-            out: list[dict[str, Any]] = []
-            for r in rows:
-                pid = int(r["id"])
-                t_rows = conn.execute(
-                    "SELECT track_id FROM user_playlist_tracks WHERE playlist_id = ? ORDER BY position ASC",
-                    (pid,),
-                ).fetchall()
+                """SELECT id, source, source_id, name, cover_url, total_count, matched_count,
+                          by_ncm_id, by_meta, unmatched_json, updated_at FROM user_playlists"""
+                + where + " ORDER BY updated_at DESC, id DESC", params,
+            )
+            playlists = {}
+            for row in rows:
+                item = dict(row)
+                raw = item.pop("unmatched_json")
                 try:
-                    unmatched = json.loads(r["unmatched_json"] or "[]")
-                except Exception:
+                    unmatched = json.loads(raw or "[]")
+                except (ValueError, TypeError):
                     unmatched = []
-                out.append(
-                    {
-                        "id": pid,
-                        "source": r["source"],
-                        "source_id": r["source_id"],
-                        "name": r["name"],
-                        "cover_url": r["cover_url"],
-                        "total_count": int(r["total_count"]),
-                        "matched_count": int(r["matched_count"]),
-                        "by_ncm_id": int(r["by_ncm_id"]),
-                        "by_meta": int(r["by_meta"]),
-                        "track_ids": [int(x["track_id"]) for x in t_rows],
-                        "unmatched_count": max(0, int(r["total_count"]) - int(r["matched_count"])),
-                        "unmatched_samples": unmatched[:80],
-                        "updated_at": r["updated_at"],
-                    }
-                )
-            return out
+                item["unmatched_samples"] = unmatched[:80] if isinstance(unmatched, list) else []
+                item["unmatched_count"] = max(0, item["total_count"] - item["matched_count"])
+                item["track_ids"] = []
+                playlists[item["id"]] = item
+            if playlists:
+                sql = "SELECT playlist_id, track_id FROM user_playlist_tracks"
+                if playlist_id is not None:
+                    sql += " WHERE playlist_id = ?"
+                for pid, tid in conn.execute(sql + " ORDER BY playlist_id, position", params):
+                    if pid in playlists:
+                        playlists[pid]["track_ids"].append(tid)
+            return list(playlists.values())
 
     def get_playlist(self, playlist_id: int) -> dict[str, Any] | None:
-        with self._connect() as conn:
-            r = conn.execute(
-                """
-                SELECT id, source, source_id, name, cover_url, total_count, matched_count,
-                       by_ncm_id, by_meta, unmatched_json, updated_at
-                FROM user_playlists
-                WHERE id = ?
-                """,
-                (playlist_id,),
-            ).fetchone()
-            if not r:
-                return None
-            t_rows = conn.execute(
-                "SELECT track_id FROM user_playlist_tracks WHERE playlist_id = ? ORDER BY position ASC",
-                (playlist_id,),
-            ).fetchall()
-            try:
-                unmatched = json.loads(r["unmatched_json"] or "[]")
-            except Exception:
-                unmatched = []
-            return {
-                "id": int(r["id"]),
-                "source": r["source"],
-                "source_id": r["source_id"],
-                "name": r["name"],
-                "cover_url": r["cover_url"],
-                "total_count": int(r["total_count"]),
-                "matched_count": int(r["matched_count"]),
-                "by_ncm_id": int(r["by_ncm_id"]),
-                "by_meta": int(r["by_meta"]),
-                "track_ids": [int(x["track_id"]) for x in t_rows],
-                "unmatched_count": max(0, int(r["total_count"]) - int(r["matched_count"])),
-                "unmatched_samples": unmatched[:80],
-                "updated_at": r["updated_at"],
-            }
+        rows = self.list_playlists(playlist_id)
+        return rows[0] if rows else None
 
     def delete_playlist(self, playlist_id: int) -> bool:
         with self._lock, self._connect() as conn:
@@ -430,11 +404,13 @@ class UserStore:
 
     def stats(self) -> dict[str, int]:
         with self._connect() as conn:
-            fav = conn.execute("SELECT COUNT(*) FROM user_track_notes WHERE favorite = 1").fetchone()[0]
-            imp = conn.execute("SELECT COUNT(*) FROM user_track_notes WHERE important = 1").fetchone()[0]
-            notes = conn.execute("SELECT COUNT(*) FROM user_track_notes WHERE TRIM(note) != ''").fetchone()[0]
-            pos_fb = conn.execute("SELECT COUNT(*) FROM link_feedback WHERE verdict = 1").fetchone()[0]
-            neg_fb = conn.execute("SELECT COUNT(*) FROM link_feedback WHERE verdict = -1").fetchone()[0]
+            fav, imp, notes = conn.execute(
+                """SELECT COUNT(*) FILTER (WHERE favorite = 1), COUNT(*) FILTER (WHERE important = 1),
+                          COUNT(*) FILTER (WHERE TRIM(note) != '') FROM user_track_notes"""
+            ).fetchone()
+            pos_fb, neg_fb = conn.execute(
+                "SELECT COUNT(*) FILTER (WHERE verdict = 1), COUNT(*) FILTER (WHERE verdict = -1) FROM link_feedback"
+            ).fetchone()
             roams = conn.execute("SELECT COUNT(*) FROM roam_events").fetchone()[0]
             pls = conn.execute("SELECT COUNT(*) FROM user_playlists").fetchone()[0]
         return {

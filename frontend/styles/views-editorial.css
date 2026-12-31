@@ -424,7 +424,6 @@
 .crate-bag-clear { margin-left: auto; background: none; border: none; color: var(--ink-3); font-size: 12px; }
 .crate-bag-clear:hover { color: var(--coral); }
 
-.crate-card-modal { padding-top: 4vh; align-items: center; }
 .crate-card-dialog { width: min(640px, 94vw); max-height: 90vh; display: flex; flex-direction: column; border-radius: 8px; background: var(--bg); box-shadow: var(--shadow-popover); overflow: hidden; }
 .crate-card-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--rule); }
 .crate-card-title { font-size: 15px; font-weight: 650; }

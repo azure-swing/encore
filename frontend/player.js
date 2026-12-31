@@ -2,16 +2,17 @@ import { bindFavorite } from "./favorites.js";
 import { applyCoverAmbient, fmtTime, toast } from "./utils.js";
 
 const PREFS_KEY = "encore_prefs_v3";
+const PLAY_MODES = { order: "顺序循环", shuffle: "随机播放", repeat_one: "单曲循环" };
+const MODE_ORDER = Object.keys(PLAY_MODES);
 
 function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-    const validModes = ["order", "shuffle", "repeat_one"];
     return {
       previewChorus: raw.previewChorus === true, // Default OFF
       hoverPreview: raw.hoverPreview === true, // Opt-in (no sudden autoplay on mouse hover)
       autoNext: raw.autoNext !== false,
-      playMode: validModes.includes(raw.playMode) ? raw.playMode : "order",
+      playMode: MODE_ORDER.includes(raw.playMode) ? raw.playMode : "order",
     };
   } catch {
     return { previewChorus: false, hoverPreview: false, autoNext: true, playMode: "order" };
@@ -30,17 +31,14 @@ class PlayerController {
     this.previewAudio.preload = "auto";
     this.previewVolumeRatio = 0.7;
     this.previewAudio.volume = this.volume * this.previewVolumeRatio;
-    this.previewTrackId = null;
     this.previewTrack = null;
     this.previewContext = ""; // "hover" | "ambient" | ""
-    this.previewSeekPending = false;
     this.previewEl = null;
     this.previewFadeToken = 0;
     this.previewFadingOut = false;
     this.previewHintShown = false;
     this.previewSeekTimer = null;
-    this.previewOnMeta = null;
-    this.previewOnSeek = null;
+    this.previewPending = null;
     this.ambientListeners = new Set();
     this.audioUnlocked = false;
     this.onEmptyPlay = null;
@@ -107,11 +105,9 @@ class PlayerController {
   }
 
   cyclePlayMode() {
-    const order = ["order", "shuffle", "repeat_one"];
-    const nextMode = order[(order.indexOf(this.playMode) + 1) % order.length];
-    this.setPreference("playMode", nextMode);
-    const names = { order: "顺序循环", shuffle: "随机播放", repeat_one: "单曲循环" };
-    toast(names[nextMode]);
+    const next = MODE_ORDER[(MODE_ORDER.indexOf(this.playMode) + 1) % MODE_ORDER.length];
+    this.setPreference("playMode", next);
+    toast(PLAY_MODES[next]);
   }
 
   _previewStartSec(track) {
@@ -132,8 +128,7 @@ class PlayerController {
   _syncUI() {
     this.autoBtn?.classList.toggle("active", this.autoNext);
     if (this.modeBtn) {
-      const labels = { order: "顺序循环", shuffle: "随机播放", repeat_one: "单曲循环" };
-      this.modeBtn.title = labels[this.playMode] || "顺序循环";
+      this.modeBtn.title = PLAY_MODES[this.playMode] || PLAY_MODES.order;
       this.modeBtn.classList.toggle("active-mode", this.playMode !== "order");
     }
     if (this.iconModeOrder) this.iconModeOrder.style.display = this.playMode === "order" ? "block" : "none";
@@ -154,7 +149,7 @@ class PlayerController {
   }
 
   _emitAmbient() {
-    const active = Boolean(this.previewContext === "ambient" && this.previewTrackId);
+    const active = this.isAmbientPlaying();
     for (const fn of this.ambientListeners) fn(active ? this.previewTrack : null, active);
   }
 
@@ -176,7 +171,7 @@ class PlayerController {
 
     this.previewAudio.addEventListener("ended", () => this.stopHoverPreview({ fade: false, includeAmbient: true }));
     this.previewAudio.addEventListener("error", () => {
-      if (!this.previewTrackId || !this.previewAudio.getAttribute("src")) return;
+      if (!this.previewTrack?.id || !this.previewAudio.getAttribute("src")) return;
       console.warn("[hover-preview] audio error:", this.previewAudio.error);
       this.stopHoverPreview({ fade: false, includeAmbient: true });
     });
@@ -315,18 +310,10 @@ class PlayerController {
   }
 
   _clearPreviewPending() {
-    if (this.previewSeekTimer) {
-      clearTimeout(this.previewSeekTimer);
-      this.previewSeekTimer = null;
-    }
-    if (this.previewOnMeta) {
-      this.previewAudio.removeEventListener("loadedmetadata", this.previewOnMeta);
-      this.previewOnMeta = null;
-    }
-    if (this.previewOnSeek) {
-      this.previewAudio.removeEventListener("seeked", this.previewOnSeek);
-      this.previewOnSeek = null;
-    }
+    this.previewPending?.abort();
+    this.previewPending = null;
+    clearTimeout(this.previewSeekTimer);
+    this.previewSeekTimer = null;
   }
 
   _installAutoplayUnlock() {
@@ -334,42 +321,28 @@ class PlayerController {
     // so async hover previews (setTimeout + loadedmetadata) are allowed to play.
     const SILENT_WAV =
       "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-    const unlock = () => {
-      if (this.audioUnlocked) return;
-      if (this.previewTrackId) {
-        this.audioUnlocked = true;
-        window.removeEventListener("pointerdown", unlock, true);
-        window.removeEventListener("keydown", unlock, true);
-        return;
-      }
-      const prevSrc = this.previewAudio.getAttribute("src");
-      const prevMuted = this.previewAudio.muted;
-      this.previewAudio.muted = true;
-      this.previewAudio.src = SILENT_WAV;
-      const p = this.previewAudio.play();
-      if (p && typeof p.then === "function") {
-        p.then(() => {
-          this.audioUnlocked = true;
-          if (!this.previewTrackId) {
-            this.previewAudio.pause();
-            if (!prevSrc) {
-              this.previewAudio.removeAttribute("src");
-              this.previewAudio.load();
-            }
-            this.previewAudio.muted = prevMuted;
+    const audio = this.previewAudio;
+    const unlock = async () => {
+      if (!this.audioUnlocked && !this.previewTrack) {
+        const prevMuted = audio.muted;
+        audio.muted = true;
+        audio.src = SILENT_WAV;
+        try {
+          await audio.play();
+        } catch {
+          return; // Retry on the next gesture.
+        } finally {
+          if (audio.getAttribute("src") === SILENT_WAV) {
+            audio.pause();
+            audio.removeAttribute("src");
+            audio.load();
+            audio.muted = prevMuted;
           }
-          window.removeEventListener("pointerdown", unlock, true);
-          window.removeEventListener("keydown", unlock, true);
-        }).catch(() => {
-          if (!this.previewTrackId) {
-            if (!prevSrc) {
-              this.previewAudio.removeAttribute("src");
-              this.previewAudio.load();
-            }
-            this.previewAudio.muted = prevMuted;
-          }
-        });
+        }
       }
+      this.audioUnlocked = true;
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
     };
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", unlock, true);
@@ -397,82 +370,59 @@ class PlayerController {
     if (!this.hoverPreview || !track || this.isMainPlaying() || this.previewContext === "ambient") return;
     // Reset prior preview without an extra removeAttribute("src")+load() cycle
     this.stopHoverPreview({ fade: false, resetSrc: false });
-    this.previewFadeToken += 1;
-    const token = this.previewFadeToken;
-    this.previewFadingOut = false;
+    this._startPreview(track, { context: "hover", targetEl, volumeRatio: 0.7, fadeInMs: 380 });
+  }
 
-    this.previewContext = "hover";
-    this.previewVolumeRatio = 0.7;
-    this.previewTrackId = track.id;
+  _startPreview(track, { context, targetEl = null, volumeRatio, fadeInMs, offsetSec = 0 }) {
+    this._clearPreviewPending();
+    const token = ++this.previewFadeToken;
+    const ambient = context === "ambient";
+    const audio = this.previewAudio;
+    this.previewFadingOut = false;
+    this.previewContext = context;
+    this.previewVolumeRatio = volumeRatio;
     this.previewTrack = track;
     this.previewEl = targetEl;
-    const targetSec = this._previewStartSec(track);
-    this.previewSeekPending = targetSec > 0;
-    this.previewAudio.muted = false;
-    this.previewAudio.volume = 0;
-    this.previewAudio.src = this._source(track);
-    if (this.previewEl) this.previewEl.classList.add("is-hover-previewing");
+    audio.muted = false;
+    audio.volume = 0;
+    audio.src = this._source(track);
+    targetEl?.classList.add("is-hover-previewing");
 
-    const targetVol = Math.max(0, Math.min(1, this.volume * this.previewVolumeRatio));
-    let startedFade = false;
-    let startedPlay = false;
-    const beginFadeIn = () => {
-      if (startedFade || token !== this.previewFadeToken) return;
-      startedFade = true;
-      this._fadePreviewVolume(0, targetVol, 380, token);
-    };
-
-    const startAfterSeek = () => {
-      if (startedPlay || token !== this.previewFadeToken) return;
-      startedPlay = true;
-      if (this.previewSeekTimer) {
-        clearTimeout(this.previewSeekTimer);
-        this.previewSeekTimer = null;
-      }
-      this.previewAudio
-        .play()
-        .then(() => {
-          this.audioUnlocked = true;
-          beginFadeIn();
-        })
-        .catch((err) => {
-          if (token !== this.previewFadeToken) return;
-          if (err && err.name === "NotAllowedError") {
-            if (!this.previewHintShown) {
-              this.previewHintShown = true;
-              toast("浏览器限制自动发声，先点击页面任意处即可开启悬浮试听");
-            }
-            console.warn("[hover-preview] blocked by autoplay policy:", err);
-          } else if (!err || err.name !== "AbortError") {
-            console.warn("[hover-preview] play failed:", err);
+    // Either the seek or its timeout starts playback. Cancel both on a new preview.
+    this.previewPending = new AbortController();
+    const options = { once: true, signal: this.previewPending.signal };
+    const play = async () => {
+      if (options.signal.aborted || token !== this.previewFadeToken) return;
+      this._clearPreviewPending();
+      try {
+        await audio.play();
+        if (token !== this.previewFadeToken) return;
+        this.audioUnlocked = true;
+        this._fadePreviewVolume(0, this.volume * volumeRatio, fadeInMs, token);
+      } catch (err) {
+        if (token !== this.previewFadeToken) return;
+        if (err?.name === "NotAllowedError") {
+          if (ambient) toast("浏览器拦截自动发声，请点击页面或封面开始试听");
+          else if (!this.previewHintShown) {
+            this.previewHintShown = true;
+            toast("浏览器限制自动发声，先点击页面任意处即可开启悬浮试听");
           }
-          this.stopHoverPreview({ fade: false });
-        });
-    };
-
-    // Wait for metadata so we seek to chorus - 2s (or 0:00 if short) BEFORE fading in
-    const onSeekReady = () => {
-      this.previewOnSeek = null;
-      startAfterSeek();
-    };
-    const onMeta = () => {
-      this.previewOnMeta = null;
-      if (token !== this.previewFadeToken) return;
-      if (targetSec > 0 && this.previewAudio.duration > 60) {
-        this.previewSeekPending = false;
-        const clamped = Math.max(0, Math.min(this.previewAudio.duration - 1, targetSec));
-        this.previewOnSeek = onSeekReady;
-        this.previewAudio.addEventListener("seeked", onSeekReady, { once: true });
-        this.previewAudio.currentTime = clamped;
-        this.previewSeekTimer = setTimeout(startAfterSeek, 350);
-      } else {
-        this.previewSeekPending = false;
-        startAfterSeek();
+        } else if (!ambient && err?.name !== "AbortError") {
+          console.warn("[hover-preview] play failed:", err);
+        }
+        this.stopHoverPreview({ fade: false, includeAmbient: ambient });
       }
     };
-    this.previewOnMeta = onMeta;
-    this.previewAudio.addEventListener("loadedmetadata", onMeta, { once: true });
-    this.previewAudio.load();
+    audio.addEventListener("loadedmetadata", () => {
+      // A paused almanac resumes relative to the excerpt, even for short tracks.
+      const target = this._previewStartSec(track) + Math.max(0, offsetSec);
+      if (!(target > 0 && (offsetSec > 0 || audio.duration > 60))) return play();
+      audio.addEventListener("seeked", play, options);
+      this.previewSeekTimer = setTimeout(play, ambient ? 360 : 350);
+      audio.currentTime = Math.max(0, Math.min(audio.duration - 1, target));
+    }, options);
+    audio.load();
+    if (ambient) this._emitAmbient();
   }
 
   stopHoverPreview({ fade = true, resetSrc = true, includeAmbient = false } = {}) {
@@ -485,9 +435,7 @@ class PlayerController {
     const wasPlaying = !this.previewAudio.paused && this.previewAudio.currentSrc;
     const prevContext = this.previewContext;
     this.previewContext = "";
-    this.previewTrackId = null;
     this.previewTrack = null;
-    this.previewSeekPending = false;
     this.previewFadeToken += 1;
     const token = this.previewFadeToken;
 
@@ -530,76 +478,9 @@ class PlayerController {
       this.audio.pause();
     }
     const prevPlaying = !this.previewAudio.paused && this.previewAudio.currentSrc;
-    const beginNew = () => {
-      this._clearPreviewPending();
-      this.previewFadeToken += 1;
-      const token = this.previewFadeToken;
-      this.previewFadingOut = false;
-      this.previewContext = "ambient";
-      this.previewVolumeRatio = Math.max(0.15, Math.min(0.8, volumeRatio));
-      this.previewTrackId = track.id;
-      this.previewTrack = track;
-
-      // A paused almanac resumes relative to the excerpt, even for short tracks.
-      const targetSec = this._previewStartSec(track) + Math.max(0, offsetSec);
-      this.previewSeekPending = targetSec > 0;
-      this.previewAudio.muted = false;
-      this.previewAudio.volume = 0;
-      this.previewAudio.src = this._source(track);
-      this._emitAmbient();
-
-      const targetVol = Math.max(0, Math.min(1, this.volume * this.previewVolumeRatio));
-      let startedFade = false;
-      let startedPlay = false;
-      const beginFadeIn = () => {
-        if (startedFade || token !== this.previewFadeToken) return;
-        startedFade = true;
-        this._fadePreviewVolume(0, targetVol, fadeInMs, token);
-      };
-      const startAfterSeek = () => {
-        if (startedPlay || token !== this.previewFadeToken) return;
-        startedPlay = true;
-        if (this.previewSeekTimer) {
-          clearTimeout(this.previewSeekTimer);
-          this.previewSeekTimer = null;
-        }
-        this.previewAudio
-          .play()
-          .then(() => {
-            this.audioUnlocked = true;
-            beginFadeIn();
-          })
-          .catch((err) => {
-            if (token !== this.previewFadeToken) return;
-            if (err && err.name === "NotAllowedError") {
-              toast("浏览器拦截自动发声，请点击页面或封面开始试听");
-            }
-            this.stopHoverPreview({ fade: false, includeAmbient: true });
-          });
-      };
-      const onSeekReady = () => {
-        this.previewOnSeek = null;
-        startAfterSeek();
-      };
-      const onMeta = () => {
-        this.previewOnMeta = null;
-        if (token !== this.previewFadeToken) return;
-        if (targetSec > 0 && (offsetSec > 0 || this.previewAudio.duration > 60)) {
-          this.previewSeekPending = false;
-          const clamped = Math.max(0, Math.min(this.previewAudio.duration - 1, targetSec));
-          this.previewOnSeek = onSeekReady;
-          this.previewAudio.addEventListener("seeked", onSeekReady, { once: true });
-          this.previewAudio.currentTime = clamped;
-          this.previewSeekTimer = setTimeout(startAfterSeek, 360);
-        } else {
-          this.previewSeekPending = false;
-          startAfterSeek();
-        }
-      };
-      this.previewOnMeta = onMeta;
-      this.previewAudio.addEventListener("loadedmetadata", onMeta, { once: true });
-      this.previewAudio.load();
-    };
+    const beginNew = () => this._startPreview(track, {
+      context: "ambient", volumeRatio: Math.max(0.15, Math.min(0.8, volumeRatio)), fadeInMs, offsetSec,
+    });
 
     if (prevPlaying && this.previewAudio.volume > 0.02) {
       this._clearPreviewPending();
@@ -629,9 +510,8 @@ class PlayerController {
   }
 
   isAmbientPlaying(trackId = null) {
-    if (this.previewContext !== "ambient" || !this.previewTrackId) return false;
-    if (trackId !== null && Number(this.previewTrackId) !== Number(trackId)) return false;
-    return true;
+    return this.previewContext === "ambient" && !!this.previewTrack &&
+      (trackId === null || Number(this.previewTrack.id) === Number(trackId));
   }
 
   play(track, { queue = null, forcePreview = null, startAtStart = false, silent = false } = {}) {
@@ -697,7 +577,6 @@ class PlayerController {
     this.roamBtn.disabled = false;
     bindFavorite(this.favBtn, track.id);
     this._updateChorusMarker();
-
   }
 
   toggle() {

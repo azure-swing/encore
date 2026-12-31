@@ -4,7 +4,7 @@
  * restrained themes: Obsidian (dark charcoal matte) and Archival Paper (warm ivory).
  */
 
-import { fmtTime, toast } from "./utils.js";
+import { fmtTime } from "./utils.js";
 import { getTheme } from "./theme.js";
 import {
   FONT_MONO,
@@ -12,8 +12,11 @@ import {
   FONT_SERIF,
   POSTER_THEMES,
   drawCoverBox,
+  drawPosterAxes,
+  drawPosterFooter,
   fitCanvasText,
   loadImage,
+  openPoster,
 } from "./poster-utils.js";
 
 function drawWrappedText(ctx, text, x, y, maxW, lineH, maxLines = 2) {
@@ -273,133 +276,16 @@ async function renderArchiveCardCanvas({
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
   ctx.fillText("五维情绪轮廓", rightX, y);
-  let ay = y + 34;
-  const axesToDraw = (avgAxes || []).slice(0, 5);
-  for (const a of axesToDraw) {
-    const val = typeof a.value === "number" ? a.value : 2.5;
-    const pos = Math.max(0, Math.min(1, (val - 1) / 3));
-    const extLow = val < 1;
-    const extHigh = val > 4;
-
-    ctx.fillStyle = extLow ? (a.left_color || theme.accent) : theme.muted;
-    ctx.font = `${extLow ? "600" : "400"} 14px ${FONT_SANS}`;
-    ctx.fillText(a.left, rightX, ay);
-
-    ctx.fillStyle = extHigh ? (a.right_color || theme.accent) : theme.muted;
-    ctx.font = `${extHigh ? "600" : "400"} 14px ${FONT_SANS}`;
-    ctx.textAlign = "right";
-    ctx.fillText(a.right, rightX + rightW, ay);
-    ctx.textAlign = "left";
-
-    const barX = rightX + 46;
-    const barW = rightW - 92;
-    const barY = ay - 6;
-    ctx.fillStyle = theme.trackBg;
-    ctx.fillRect(barX, barY, barW, 5);
-
-    // Center tick
-    ctx.fillStyle = theme.rule;
-    ctx.fillRect(barX + barW / 2 - 0.5, barY - 4, 1, 13);
-
-    // Fill from center (1-4 range: <=1 or >=4 fills 100% of that half)
-    const pX = barX + barW * pos;
-    const midX = barX + barW / 2;
-    ctx.fillStyle = pos >= 0.5 ? (a.right_color || theme.accent) : (a.left_color || theme.accent);
-    ctx.fillRect(Math.min(midX, pX), barY, Math.max(3, Math.abs(pX - midX)), 5);
-
-    ay += 44;
-  }
-
-  // Footer colophon
-  const footY = H - 64;
-  ctx.strokeStyle = theme.ruleSoft;
-  ctx.beginPath();
-  ctx.moveTo(pad, footY - 26);
-  ctx.lineTo(W - pad, footY - 26);
-  ctx.stroke();
-
-  ctx.fillStyle = theme.dim;
-  ctx.font = `400 14px ${FONT_SANS}`;
-  ctx.fillText("Encore 本地音乐档案", pad, footY);
-  ctx.textAlign = "right";
-  ctx.fillText("33⅓ RPM · 私人珍藏", W - pad, footY);
-  ctx.textAlign = "left";
-
+  drawPosterAxes(ctx, theme, avgAxes, rightX, y + 34, rightW);
+  drawPosterFooter(ctx, theme, pad, H - 64, "Encore 本地音乐档案", "33⅓ RPM · 私人珍藏");
   return canvas;
 }
 
 export function openArchiveCardModal(payload) {
-  let themeKey = getTheme() === "dark" ? "obsidian" : "paper";
-  const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop crate-card-modal";
-  backdrop.innerHTML = `
-    <div class="crate-card-dialog" role="dialog" aria-label="声音档案卡">
-      <div class="crate-card-head">
-        <div>
-          <div class="crate-card-title">声音档案卡</div>
-          <div class="crate-card-sub">本地离线渲染 · 1080 × 1520 PNG</div>
-        </div>
-        <div class="crate-card-controls">
-          <div class="crate-theme-switch">
-            <button type="button" class="crate-theme-btn ${themeKey === "paper" ? "active" : ""}" data-theme="paper">浅色</button>
-            <button type="button" class="crate-theme-btn ${themeKey === "obsidian" ? "active" : ""}" data-theme="obsidian">深色</button>
-          </div>
-          <button type="button" class="btn primary sm" id="crate-card-download">下载 PNG</button>
-          <button type="button" class="icon-btn" id="crate-card-close" title="关闭">×</button>
-        </div>
-      </div>
-      <div class="crate-card-stage" id="crate-card-stage">
-        <div class="dim" style="font-size:12.5px;">正在排版印刷…</div>
-      </div>
-    </div>
-  `;
-
-  let currentCanvas = null;
-  const stage = backdrop.querySelector("#crate-card-stage");
-
-  const redraw = async () => {
-    stage.innerHTML = `<div class="dim" style="font-size:12.5px;">正在排版印刷…</div>`;
-    const cv = await renderArchiveCardCanvas({ ...payload, themeKey });
-    currentCanvas = cv;
-    cv.className = "crate-card-preview";
-    stage.innerHTML = "";
-    stage.appendChild(cv);
-  };
-
-  const close = () => {
-    window.removeEventListener("keydown", onKey);
-    backdrop.remove();
-  };
-  const onKey = (e) => {
-    if (e.key === "Escape") close();
-  };
-
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
+  return openPoster({
+    title: "声音档案卡", subtitle: "本地离线渲染 · 1080 × 1520 PNG",
+    name: payload.title, fallback: "encore_crate",
+    theme: getTheme() === "dark" ? "obsidian" : "paper", themes: ["paper", "obsidian"],
+    render: themeKey => renderArchiveCardCanvas({ ...payload, themeKey }),
   });
-  backdrop.querySelector("#crate-card-close").addEventListener("click", close);
-  backdrop.querySelectorAll("[data-theme]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      themeKey = btn.dataset.theme;
-      backdrop.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("active", b === btn));
-      redraw();
-    });
-  });
-  backdrop.querySelector("#crate-card-download").addEventListener("click", () => {
-    if (!currentCanvas) return;
-    const safe = String(payload.title || "encore_crate")
-      .replace(/[^\w\u4e00-\u9fff-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "encore_crate";
-    const link = document.createElement("a");
-    link.href = currentCanvas.toDataURL("image/png");
-    link.download = `${safe}_${themeKey}.png`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    toast("已保存声音档案卡 PNG");
-  });
-
-  window.addEventListener("keydown", onKey);
-  document.body.appendChild(backdrop);
-  redraw();
 }

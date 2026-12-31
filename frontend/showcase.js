@@ -44,7 +44,7 @@ export class ShowcaseView {
   }
 
   get blocked() {
-    return !!document.querySelector("dialog[open], .modal-backdrop:not(.hidden)");
+    return !!document.querySelector("dialog[open]");
   }
 
   _changeScope(id) {
@@ -288,7 +288,7 @@ export class ShowcaseView {
     audio.addEventListener("error", () => {
       if (this.running && (this.awaiting || this.audioClock)) this._skipAudio();
     });
-    player.onChange((track, playing) => {
+    player.onChange((_, playing) => {
       if (playing && this.running && !this.muted) this._pause(false);
     });
     player.onAmbientChange(() => {

@@ -75,15 +75,23 @@ class App {
     const related = id => (this.trackById.get(id)?.nn || [])
         .filter(n => !this.activePlaylist || this.activePlaylist.track_ids.includes(n))
         .map(n => this.trackById.get(n)).filter(Boolean);
+    const onRoam = (id) => this.jumpToRoam(id);
+    const onBridge = (track) => this.jumpToBridge(track);
+    const onArtist = (name) => this.jumpToArtist(name);
+    const onAlbum = (alb, art) => this.jumpToAlbum(alb, art);
+    const onJumpToQuery = cond => this.jumpToQueryObject({ conditions: cond ? [cond] : [] });
+    const onInspect = (id) => this.rightInspector.loadTrack(id, { autoOpen: true });
+    const onOpenManage = () => this.switchView("manage");
+    const onOpenSettings = () => this.switchView("settings");
+    const onOpenShowcase = () => this.switchView("showcase");
+    const onClearPlaylist = () => this._setActivePlaylist(null);
+    const onScope = (id) => this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === id) || null);
+
     this.rightInspector = new RightInspector(document.getElementById("right-inspector"), {
       onInspected: id => this.libraryView?.markInspected(id),
       selection: this.selection,
       related,
-      onRoam: (id) => this.jumpToRoam(id),
-      onBridge: (track) => this.jumpToBridge(track),
-      onArtist: (name) => this.jumpToArtist(name),
-      onAlbum: (alb, art) => this.jumpToAlbum(alb, art),
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
+      onRoam, onBridge, onArtist, onAlbum, onJumpToQuery,
     });
 
     this.history = new ListeningHistory(this);
@@ -92,14 +100,10 @@ class App {
       getMeta: () => this.meta,
       onOpenLibrary: () => this.switchView("library"),
       getTrack: (id) => this.trackById.get(id) || null,
-      onArtist: (name) => this.jumpToArtist(name),
-      onInspect: (id) => this.rightInspector.loadTrack(id, { autoOpen: true }),
+      onArtist, onInspect,
       onOpenQuery: (queryObj) => this.jumpToQueryObject(queryObj),
       onOpenMap: (preset) => this.jumpToMapPreset(preset),
-      onOpenShowcase: () => this.switchView("showcase"),
-      onOpenManage: () => this.switchView("manage"),
-      onOpenSettings: () => this.switchView("settings"),
-      onClearPlaylist: () => this._setActivePlaylist(null),
+      onOpenShowcase, onOpenManage, onOpenSettings, onClearPlaylist,
       onShuffleShelf: () => this._shuffleHomeShelf(),
     });
 
@@ -107,18 +111,14 @@ class App {
       selection: this.selection,
       meta: this.meta,
       galaxy: this.galaxy,
-      onRoam: (id) => this.jumpToRoam(id),
-      onBridge: (track) => this.jumpToBridge(track),
-      onArtist: (name) => this.jumpToArtist(name),
-      onAlbum: (alb, art) => this.jumpToAlbum(alb, art),
-      onInspect: (id) => this.rightInspector.loadTrack(id, { autoOpen: true }),
+      onRoam, onArtist, onAlbum, onInspect,
       getPlaylist: () => this.activePlaylist,
-      onClearPlaylist: () => this._setActivePlaylist(null),
+      onClearPlaylist,
       onRefine: ids => {
         if (!this.switchView("query", { targeted: true })) return;
         this.queryView.openLibraryResults(ids);
       },
-      onOpenManage: () => this.switchView("manage"),
+      onOpenManage,
       onAddMusic: () => this.switchView("home"),
     });
 
@@ -126,53 +126,39 @@ class App {
       onPick: () => this.openSpotlight(track => this.jumpToRoam(track.id), "选择漫游的中心曲目…"),
       selection: this.selection,
       meta: this.meta,
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
-      onJumpToBridge: (track) => this.jumpToBridge(track),
+      onJumpToQuery,
+      onJumpToBridge: onBridge,
       onJumpToMap: (id) => this.jumpToMap(id),
       onMapTrail: steps => this.showRoute(steps),
-      onArtist: (name) => this.jumpToArtist(name),
-      onAlbum: (alb, art) => this.jumpToAlbum(alb, art),
+      onArtist, onAlbum,
       onRandomRoam: () => this.randomRoam(),
     });
     this.bridgeView = new BridgeView(document.getElementById("view-bridge"), {
       selection: this.selection,
       onMap: steps => this.showRoute(steps),
       openSpotlight: (cb, placeholder) => this.openSpotlight(cb, placeholder),
-      onRoam: (id) => this.jumpToRoam(id),
+      onRoam,
     });
     this.mapView = new MapView(document.getElementById("view-map"), {
-      onClearPlaylist: () => this._setActivePlaylist(null),
-      onRoam: (id) => this.jumpToRoam(id),
+      onClearPlaylist, onRoam,
     });
     this.mapView.setGalaxy(this.galaxy);
 
     this.portraitView = new PortraitView(document.getElementById("view-portrait"), {
-      onRoam: (id) => this.jumpToRoam(id),
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
+      onRoam, onJumpToQuery,
       onSwitchAlmanac: () => this.switchView("showcase"),
     });
     this.crateView = new CrateView(document.getElementById("view-crate"), {
       selection: this.selection,
-      onScope: (id) => this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === id) || null),
-      onRoam: (id) => this.jumpToRoam(id),
-      onBridge: (track) => this.jumpToBridge(track),
-      onArtist: (name) => this.jumpToArtist(name),
-      onAlbum: (alb, art) => this.jumpToAlbum(alb, art),
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
-      onOpenManage: () => this.switchView("manage"),
-      onOpenSettings: () => this.switchView("settings"),
-      onOpenShowcase: () => this.switchView("showcase"),
+      onScope, onRoam, onBridge, onArtist, onAlbum, onJumpToQuery, onOpenManage, onOpenSettings, onOpenShowcase,
     });
     this.showcaseView = new ShowcaseView(document.getElementById("view-showcase"), {
-      onScope: (id) => this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === id) || null),
-      onRoam: (id) => this.jumpToRoam(id),
+      onScope, onRoam,
       onBridge: (src, dst) => this.connectTracks(src, dst),
-      onArtist: (name) => this.jumpToArtist(name),
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
+      onArtist, onJumpToQuery,
       onOpenCrate: () => this.switchView("crate"),
       onOpenPortrait: () => this.switchView("portrait"),
-      onOpenManage: () => this.switchView("manage"),
-      onOpenSettings: () => this.switchView("settings"),
+      onOpenManage, onOpenSettings,
     });
     this.queryView = new QueryView(document.getElementById("view-query"), {
       getMeta: () => this.meta,
@@ -193,18 +179,13 @@ class App {
         return sampleCovers(this._shuffledGalaxyPoints, 17, (p) => this.trackById.get(p.id));
       },
       selection: this.selection,
-      onInspect: id => this.rightInspector.loadTrack(id, { autoOpen: true }),
-      onRoam: (id) => this.jumpToRoam(id),
+      onInspect, onRoam,
     });
     this.artistView = new ArtistView(document.getElementById("view-artist"), {
       related,
       selection: this.selection,
       onBack: () => this._backFromDetail(),
-      onRoam: (id) => this.jumpToRoam(id),
-      onArtist: (name) => this.jumpToArtist(name),
-      onAlbum: (alb, art) => this.jumpToAlbum(alb, art),
-      onJumpToQuery: (cond) => this.jumpToQuery(cond),
-      onInspect: (id) => this.rightInspector.loadTrack(id, { autoOpen: true }),
+      onRoam, onArtist, onAlbum, onJumpToQuery, onInspect,
     });
     this.manageView = new ManageView(document.getElementById("view-manage"), {
       getMeta: () => this.meta,
@@ -246,7 +227,7 @@ class App {
         if (this.currentView === "library") this.libraryView.render(document.getElementById("app-main").scrollTop);
         if (this.currentView === "map") this.mapView.ensureLoaded();
       },
-      onOpenSettings: () => this.switchView("settings"),
+      onOpenSettings,
       onPlaylistsChanged: (items) => {
         this.sidebarPlaylists = Array.isArray(items) ? items : [];
         if (this.activePlaylist) {
@@ -267,7 +248,7 @@ class App {
     this.session = new ListeningSession(this);
     this.settingsView = new SettingsView(document.getElementById("view-settings"), this.session, this.history);
 
-    player.onRoamClick = (id) => this.jumpToRoam(id);
+    player.onRoamClick = onRoam;
     player.onEmptyPlay = () => {
       const list = this.libraryView?._filteredRows?.() || [...this.trackById.values()];
       if (list.length === 0) return;
@@ -285,7 +266,7 @@ class App {
         }
       }
     };
-    player.onArtistClick = (artist) => this.jumpToArtist(artist);
+    player.onArtistClick = onArtist;
     let lastPlayingId = player.current?.id;
     player.onChange(cur => {
       if (!cur || !player.isMainPlaying() || cur.id === lastPlayingId) return;
@@ -550,7 +531,7 @@ class App {
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], .crate-card-modal")) return;
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
       if (audition.track && e.key === " " && !e.target.closest("input, textarea, select, button, summary")) {
         e.preventDefault();
         audition.stop();
@@ -815,11 +796,6 @@ class App {
   showRoute(steps) {
     if (!this.switchView("map", { targeted: true })) return;
     this.mapView.ensureLoaded().then(() => this.mapView.setRoute(steps));
-  }
-
-  async jumpToQuery(cond) {
-    if (!this.switchView("query", { targeted: true })) return;
-    await this.queryView.openWithCondition(cond, true);
   }
 
   async jumpToQueryObject(queryObj) {

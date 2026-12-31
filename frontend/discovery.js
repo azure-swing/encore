@@ -1,5 +1,6 @@
 import { extractSoftGalleryTint } from "./cover-tint.js";
 import { loading, reveal } from "./motion.js";
+import { inPlaylist } from "./library-results.js";
 import { showImport } from "./onboarding.js";
 import { applyCoverAmbient, esc, fmtTime } from "./utils.js";
 import { player } from "./player.js";
@@ -24,12 +25,11 @@ function trackStateClass(trackId) {
 
 // The server curates features. If it is unavailable, reuse the already loaded songs.
 export function localShelf(tracks, playlist) {
-  const ids = playlist ? new Set(playlist.track_ids) : null;
-  const pool = Array.from(tracks.values()).filter(t => !ids || ids.has(t.id));
+  const pool = inPlaylist(Array.from(tracks.values()), playlist);
   const start = Math.floor(Math.random() * pool.length);
   return {
     empty: !pool.length, scope: { count: pool.length }, offline: true,
-    shelf: pool.slice(start).concat(pool.slice(0, start)).slice(0, 12),
+    shelf: Array.from({ length: Math.min(12, pool.length) }, (_, i) => pool[(start + i) % pool.length]),
   };
 }
 
@@ -792,19 +792,18 @@ export class DiscoveryView {
       ctx.globalAlpha = 1;
     }
 
+    const markerColor = (p, secondary = false) => {
+      if (mode === "family") return adaptPigment(CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || ct.accent);
+      if (mode === "dual") return adaptPigment(secondary ? "#d4844a" : "#4c7fd1");
+      if (mode === "outliers") return adaptPigment("#d44c47");
+      return ct.accent;
+    };
+
     // Pass 3: Primary highlighted set
     for (const p of pts) {
       if (!hiSet.has(p.id) || pinSet.has(p.id)) continue;
       const [sx, sy] = posById.get(p.id);
-      let col = ct.accent;
-      if (mode === "family") {
-        col = adaptPigment(CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || ct.accent);
-      } else if (mode === "dual") {
-        col = adaptPigment("#4c7fd1");
-      } else if (mode === "outliers") {
-        col = adaptPigment("#d44c47");
-      }
-      ctx.fillStyle = col;
+      ctx.fillStyle = markerColor(p);
       ctx.globalAlpha = mode === "family" ? 0.72 : 0.82;
       ctx.beginPath();
       ctx.arc(sx, sy, mode === "outliers" ? 3.2 : 2.7, 0, Math.PI * 2);
@@ -839,14 +838,7 @@ export class DiscoveryView {
     for (const p of pts) {
       if (!pinSet.has(p.id)) continue;
       const [sx, sy] = posById.get(p.id);
-      let col = ct.accent;
-      if (mode === "family") {
-        col = adaptPigment(CLUSTER_PALETTE[p.c % CLUSTER_PALETTE.length] || ct.accent);
-      } else if (mode === "dual") {
-        col = adaptPigment(secSet.has(p.id) ? "#d4844a" : "#4c7fd1");
-      } else if (mode === "outliers") {
-        col = adaptPigment("#d44c47");
-      }
+      const col = markerColor(p, secSet.has(p.id));
       const badgeNum = listedIndex.get(p.id);
       const radius = badgeNum ? 7.5 : 5.4;
       ctx.beginPath();

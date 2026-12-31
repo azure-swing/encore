@@ -5,7 +5,6 @@
  * contrast pair, rare IDF signatures, and miniature constellation map.
  */
 
-import { esc, toast } from "./utils.js";
 import { AlmanacArt, scenePaint } from "./showcase-art.js";
 import { buildChapters, collectionSummary, formatCount } from "./showcase-score.js";
 import {
@@ -14,11 +13,14 @@ import {
   FONT_SERIF,
   POSTER_THEMES,
   drawCoverBox,
+  drawPosterAxes,
+  drawPosterFooter,
   fitCanvasText,
   loadImage,
+  openPoster,
 } from "./poster-utils.js";
 
-async function renderAlmanacPrint(data) {
+function renderAlmanacPrint(data) {
   const chapter = buildChapters(data).at(-1);
   const part = chapter.parts.at(-1);
   const paint = scenePaint("coda", part, 0);
@@ -29,9 +31,8 @@ async function renderAlmanacPrint(data) {
   const ctx = canvas.getContext("2d");
   const print = document.createElement("canvas");
   print.width = print.height = 1080;
-  const art = new AlmanacArt(print, () => {});
+  const art = new AlmanacArt(print);
   art.setScene({ art: "coda", chapter, part, paint, index: 0 }, 1, true);
-  await Promise.all([...art.images.values()].map(img => img.decode().catch(() => {})));
   art.draw(0, 0, 0, null, true);
 
   ctx.fillStyle = paint[0];
@@ -286,37 +287,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
     lx += ctx.measureText(lbl).width + 26;
   }
 
-  let ay = qy + 38;
-  for (const a of (mc.avg_axes || []).slice(0, 5)) {
-    const val = typeof a.value === "number" ? a.value : 2.5;
-    const pos = Math.max(0, Math.min(1, (val - 1) / 3));
-    const extLow = val < 1;
-    const extHigh = val > 4;
-
-    ctx.fillStyle = extLow ? a.left_color : theme.muted;
-    ctx.font = `${extLow ? "600" : "400"} 13.5px ${FONT_SANS}`;
-    ctx.fillText(a.left, colRX, ay);
-
-    ctx.fillStyle = extHigh ? a.right_color : theme.muted;
-    ctx.font = `${extHigh ? "600" : "400"} 13.5px ${FONT_SANS}`;
-    ctx.textAlign = "right";
-    ctx.fillText(a.right, colRX + colRW, ay);
-    ctx.textAlign = "left";
-
-    const bx = colRX + 42;
-    const bw = colRW - 84;
-    const by = ay - 6;
-    ctx.fillStyle = theme.trackBg;
-    ctx.fillRect(bx, by, bw, 5);
-    ctx.fillStyle = theme.rule;
-    ctx.fillRect(bx + bw / 2 - 0.5, by - 3, 1, 11);
-
-    const px = bx + bw * pos;
-    const mid = bx + bw / 2;
-    ctx.fillStyle = pos >= 0.5 ? (a.right_color || theme.accent) : (a.left_color || theme.accent);
-    ctx.fillRect(Math.min(mid, px), by, Math.max(3, Math.abs(px - mid)), 5);
-    ay += 34;
-  }
+  const ay = drawPosterAxes(ctx, theme, mc.avg_axes, colRX, qy + 38, colRW, true);
 
   // Lower band: Contrast highlight + Rare IDF Acoustic Obsessions
   y = Math.max(fy, ay) + 24;
@@ -358,101 +329,15 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
     sy += 28;
   }
 
-  // Footer
-  const footY = H - 60;
-  ctx.strokeStyle = theme.ruleSoft;
-  ctx.beginPath();
-  ctx.moveTo(pad, footY - 26);
-  ctx.lineTo(W - pad, footY - 26);
-  ctx.stroke();
-  ctx.fillStyle = theme.dim;
-  ctx.font = `400 14px ${FONT_SANS}`;
-  ctx.fillText("Encore 本地曲库声音年鉴", pad, footY);
-  ctx.textAlign = "right";
-  ctx.fillText(`${new Date().toISOString().slice(0, 10)}`, W - pad, footY);
-  ctx.textAlign = "left";
-
+  drawPosterFooter(ctx, theme, pad, H - 60, "Encore 本地曲库声音年鉴", new Date().toISOString().slice(0, 10));
   return canvas;
 }
 
 export function openShowcasePosterModal(data) {
-  let themeKey = "almanac";
-  const backdrop = document.createElement("dialog");
-  backdrop.className = "al-poster";
-  backdrop.setAttribute("aria-label", "声音年鉴展报");
-  backdrop.innerHTML = `
-    <div class="crate-card-dialog">
-      <div class="crate-card-head">
-        <div>
-          <div class="crate-card-title">声音年鉴展报</div>
-          <div class="crate-card-sub">${esc(data.scope.label)} · 1080 × 1620 PNG</div>
-        </div>
-        <div class="crate-card-controls">
-          <div class="crate-theme-switch">
-            <button type="button" class="crate-theme-btn active" data-theme="almanac">唱片</button>
-            <button type="button" class="crate-theme-btn" data-theme="paper">浅色</button>
-            <button type="button" class="crate-theme-btn" data-theme="obsidian">深色</button>
-          </div>
-          <button type="button" class="btn primary sm" id="sc-poster-dl">下载 PNG</button>
-          <button type="button" class="icon-btn" id="sc-poster-close" title="关闭">×</button>
-        </div>
-      </div>
-      <div class="crate-card-stage" id="sc-poster-stage">
-        <div class="dim" style="font-size:12.5px;">正在排版印刷展报…</div>
-      </div>
-    </div>
-  `;
-
-  let currentCanvas = null;
-  let revision = 0;
-  const stage = backdrop.querySelector("#sc-poster-stage");
-  const download = backdrop.querySelector("#sc-poster-dl");
-  const redraw = async () => {
-    const id = ++revision;
-    download.disabled = true;
-    currentCanvas = null;
-    stage.textContent = "正在排版展报…";
-    try {
-      const cv = await renderShowcasePoster(data, themeKey);
-      if (revision !== id || !backdrop.open) return;
-      currentCanvas = cv;
-      cv.className = "crate-card-preview";
-      stage.replaceChildren(cv);
-      download.disabled = false;
-    } catch {
-      if (revision === id) stage.textContent = "展报加载失败，请切换样式重试。";
-    }
-  };
-
-  const close = () => backdrop.close();
-  backdrop.addEventListener("close", () => backdrop.remove());
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
+  return openPoster({
+    title: "声音年鉴展报", subtitle: `${data.scope.label} · 1080 × 1620 PNG`,
+    name: data.scope.label, fallback: "encore_almanac", suffix: "_almanac",
+    theme: "almanac", themes: ["almanac", "paper", "obsidian"],
+    render: key => renderShowcasePoster(data, key),
   });
-  backdrop.querySelector("#sc-poster-close").addEventListener("click", close);
-  backdrop.querySelectorAll("[data-theme]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      themeKey = btn.dataset.theme;
-      backdrop.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("active", b === btn));
-      redraw();
-    });
-  });
-  backdrop.querySelector("#sc-poster-dl").addEventListener("click", () => {
-    if (!currentCanvas) return;
-    const safe = String(data.scope?.label || "encore_almanac")
-      .replace(/[^\w\u4e00-\u9fff-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "encore_almanac";
-    const a = document.createElement("a");
-    a.href = currentCanvas.toDataURL("image/png");
-    a.download = `${safe}_almanac_${themeKey}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast("已保存声音年鉴展报 PNG");
-  });
-
-  document.body.appendChild(backdrop);
-  backdrop.showModal();
-  redraw();
-  return backdrop;
 }

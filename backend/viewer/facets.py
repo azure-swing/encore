@@ -87,29 +87,25 @@ class FacetIndex:
     def catalogue(self, allowed_ids: set[int] | None = None) -> list[dict]:
         """List observed questions and options in this scope, with real support counts."""
         eng = self.engine
-        scope = np.ones(eng.n, dtype=bool) if allowed_ids is None else np.array(
-            [t["id"] in allowed_ids for t in eng.tracks], dtype=bool
-        )
+        scope = eng._id_mask(allowed_ids)
+        indices = np.flatnonzero(scope)
         result = []
-        for kind, questions, present in (
-            ("tag", eng.noul_qs, eng.noul_present), ("score", eng.score_qs, eng.score_present)
+        for kind, questions, present, values, threshold in (
+            ("tag", eng.noul_qs, eng.noul_present, eng.noul_mat, 0.5),
+            ("score", eng.score_qs, eng.score_present, eng.score_mat, 3.0),
         ):
             for q in questions:
                 col = q["col"]
                 valid = scope & present[:, col]
                 if not valid.any():
                     continue
-                # Count matches for a newly selected condition, including zero matches.
-                if kind == "tag":
-                    count = int((valid & (eng.noul_mat[:, col] >= 0.5)).sum())
-                else:
-                    count = int((valid & (eng.score_mat[:, col] >= 3.0)).sum())
+                count = int(np.count_nonzero(valid & (values[:, col] >= threshold)))
                 result.append({"type": kind, "id": q["id"], "label": q["name"], "en": q["en"],
                                "category": q["category_zh"], "count": count})
         for q in eng.choice_qs:
             key = q["id"]
             counts = {}
-            for i in np.flatnonzero(scope):
+            for i in indices:
                 value = eng.choices[i].get(key)
                 if value:
                     counts[value] = counts.get(value, 0) + 1
@@ -117,7 +113,7 @@ class FacetIndex:
                 result.append({"type": "choice", "id": f"{key}:{value}", "choice_id": key,
                                "label": eng.choice_label(key, value), "value": value,
                                "category": q["name"], "count": count})
-        bpm_count = sum(1 for i in np.flatnonzero(scope) if eng.tracks[i]["bpm"] is not None)
+        bpm_count = sum(1 for i in indices if eng.tracks[i]["bpm"] is not None)
         if bpm_count:
             result.append({"type": "bpm", "id": "bpm", "label": "速度 BPM", "category": "速度", "count": bpm_count})
         return result

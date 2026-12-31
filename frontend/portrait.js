@@ -1,8 +1,9 @@
+import { drawMoodScatter } from "./charts.js";
 import { audition } from "./audition.js";
 import { loading, reveal } from "./motion.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
-import { adaptPigment, getCanvasTheme, onThemeChange } from "./theme.js";
+import { onThemeChange } from "./theme.js";
 
 export class PortraitView {
   constructor(rootEl, { onRoam, onJumpToQuery, onSwitchAlmanac }) {
@@ -254,47 +255,7 @@ export class PortraitView {
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(200, rect.width);
     const h = 260;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const pad = 26;
-    const ct = getCanvasTheme();
-    const mapX = (v) => pad + (v / 5) * (w - pad * 2);
-    const mapY = (e) => h - pad - (e / 5) * (h - pad * 2);
-
-    ctx.clearRect(0, 0, w, h);
-
-    // Crosshairs
-    ctx.strokeStyle = ct.gridStrong;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(mapX(2.5), pad); ctx.lineTo(mapX(2.5), h - pad);
-    ctx.moveTo(pad, mapY(2.75)); ctx.lineTo(w - pad, mapY(2.75));
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Quadrant labels (aligned with Library & Showcase quadrants)
-    ctx.fillStyle = ct.inkMuted;
-    ctx.font = '11px "HarmonyOS Sans SC","PingFang SC",sans-serif';
-    ctx.fillText("激荡 · 低沉 / 高能", pad + 6, pad + 14);
-    ctx.textAlign = "right";
-    ctx.fillText("热烈 · 明朗 / 高能", w - pad - 6, pad + 14);
-    ctx.fillText("惬意 · 明朗 / 低能", w - pad - 6, h - pad - 6);
-    ctx.textAlign = "left";
-    ctx.fillText("忧郁 · 低沉 / 低能", pad + 6, h - pad - 6);
-
-    for (const p of this.data.ev_points) {
-      ctx.fillStyle = adaptPigment(p.c || ct.accent, ct.dark);
-      ctx.globalAlpha = ct.dark ? 0.72 : 0.78;
-      ctx.beginPath();
-      ctx.arc(mapX(p.v), mapY(p.e), 2.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    const { mapX, mapY } = drawMoodScatter(canvas, this.data.ev_points, w, h);
 
     const caption = this.root.querySelector("#ev-caption");
     const marker = canvas.nextElementSibling;

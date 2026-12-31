@@ -218,15 +218,10 @@ export function buildOrbitSvgModel(w, h, scores, id) {
   //   i =  64..127: left  half, 12 o'clock (band 63) -> 6 o'clock (band 0)
   const step = Math.PI / ORBIT_BAND_COUNT;
   const bars = [];
-  for (let band = 0; band < ORBIT_BAND_COUNT; band++) {
-    const a = Math.PI / 2 - (band + 0.5) * step;
-    const cos = Math.cos(a), sin = Math.sin(a);
-    const targetR = wave(a) * (.94 + .12 * rnd());
-    const restLen = Math.max(6, Math.min(maxLen * 0.92, targetR - r0));
-    bars.push({ band, angle: a, cos, sin, x1: cx + cos * r0, y1: cy + sin * r0, restLen });
-  }
-  for (let band = ORBIT_BAND_COUNT - 1; band >= 0; band--) {
-    const a = Math.PI / 2 + (band + 0.5) * step;
+  for (let i = 0; i < ORBIT_BAR_COUNT; i++) {
+    const right = i < ORBIT_BAND_COUNT;
+    const band = right ? i : ORBIT_BAR_COUNT - 1 - i;
+    const a = Math.PI / 2 + (right ? -1 : 1) * (band + 0.5) * step;
     const cos = Math.cos(a), sin = Math.sin(a);
     const targetR = wave(a) * (.94 + .12 * rnd());
     const restLen = Math.max(6, Math.min(maxLen * 0.92, targetR - r0));

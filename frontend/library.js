@@ -30,7 +30,7 @@ const SPICE_DEFS = [
 ];
 
 const MOD_THRESH = 0.45;
-const isTunable = c => c.hasConfidence || ["tag", "score", "bpm", "reference", "embedding"].includes(c.type);
+const isTunable = c => c.hasConfidence || ["tag", "score", "bpm", "reference"].includes(c.type);
 const HERO_COLLAPSE_KEY = "encore.moodHeroOpen.v2";
 
 // Reserve the corner labels and keep both endpoints of each 0–5 scale reachable.
@@ -106,13 +106,12 @@ function hexA(hex, alpha) {
 }
 
 export class LibraryView {
-  constructor(rootEl, { meta, galaxy, selection, onRoam, onBridge, onArtist, onAlbum, onInspect, getPlaylist, onClearPlaylist, onRefine, onOpenManage, onAddMusic }) {
+  constructor(rootEl, { meta, galaxy, selection, onRoam, onArtist, onAlbum, onInspect, getPlaylist, onClearPlaylist, onRefine, onOpenManage, onAddMusic }) {
     this.root = rootEl;
     this.meta = meta;
     this.galaxy = galaxy;
     this.selection = selection;
     this.onRoam = onRoam;
-    this.onBridge = onBridge;
     this.onArtist = onArtist;
     this.onAlbum = onAlbum;
     this.onInspect = onInspect;

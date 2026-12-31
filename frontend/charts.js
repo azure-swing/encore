@@ -1,4 +1,55 @@
+import { ENG_ANCHOR, VAL_ANCHOR } from "./palette.js";
+import { adaptPigment, getCanvasTheme } from "./theme.js";
 import { esc } from "./utils.js";
+
+export function chartContext(canvas, w, h) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+// The almanac zooms into the middle range. The full portrait uses all five points.
+export function drawMoodScatter(canvas, points, w, h, compact = false) {
+  const ctx = chartContext(canvas, w, h);
+  const ct = getCanvasTheme();
+  const pad = compact ? 22 : 26;
+  const unit = compact ? v => Math.max(0, Math.min(1, (v - 0.6) / 4)) : v => v / 5;
+  const mapX = v => pad + unit(v) * (w - pad * 2);
+  const mapY = e => h - pad - unit(e) * (h - pad * 2);
+
+  ctx.strokeStyle = ct.gridStrong;
+  ctx.setLineDash(compact ? [3, 3] : [4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(mapX(VAL_ANCHOR), pad);
+  ctx.lineTo(mapX(VAL_ANCHOR), h - pad);
+  ctx.moveTo(pad, mapY(ENG_ANCHOR));
+  ctx.lineTo(w - pad, mapY(ENG_ANCHOR));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const inset = pad + (compact ? 4 : 6);
+  ctx.fillStyle = ct.inkMuted;
+  ctx.font = '11px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
+  ctx.fillText(compact ? "激荡" : "激荡 · 低沉 / 高能", inset, inset + 8);
+  ctx.textAlign = "right";
+  ctx.fillText(compact ? "热烈" : "热烈 · 明朗 / 高能", w - inset, inset + 8);
+  ctx.fillText(compact ? "惬意" : "惬意 · 明朗 / 低能", w - inset, h - inset);
+  ctx.textAlign = "left";
+  ctx.fillText(compact ? "忧郁" : "忧郁 · 低沉 / 低能", inset, h - inset);
+
+  ctx.globalAlpha = compact ? 0.74 : ct.dark ? 0.72 : 0.78;
+  for (const p of points) {
+    ctx.fillStyle = adaptPigment(p.c || ct.accent, ct.dark);
+    ctx.beginPath();
+    ctx.arc(mapX(p.v), mapY(p.e), compact ? 2.6 : 2.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return { mapX, mapY };
+}
 
 const SHORT_BASE_LABELS = {
   aggression_tension: "激烈",
@@ -21,7 +72,7 @@ const CHOICE_KEY_SHORT = {
   recording_context: "声场",
 };
 
-function shortChoiceVal(id, lbl) {
+function shortChoiceVal(lbl) {
   if (!lbl) return "";
   return lbl
     .replace("听感", "")
@@ -38,7 +89,7 @@ export function renderSpecStrip(bpm, choices = []) {
   if (bpm) items.push({ k: "BPM", v: String(Math.round(bpm)), num: true });
   for (const c of choices) {
     if (CHOICE_KEY_SHORT[c.id]) {
-      items.push({ k: CHOICE_KEY_SHORT[c.id], v: shortChoiceVal(c.id, c.label), num: false });
+      items.push({ k: CHOICE_KEY_SHORT[c.id], v: shortChoiceVal(c.label), num: false });
     }
   }
   if (!items.length) return "";

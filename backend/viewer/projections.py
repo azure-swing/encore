@@ -49,7 +49,8 @@ def _read_cache(path: Path, n: int, method: str) -> dict | None:
         labels = data["labels"]
         if len(labels) != n or any(type(x) is not int for x in labels):
             return None
-        if set(labels) != set(range(len(set(labels)))) or len(set(labels)) > 14:
+        unique = set(labels)
+        if len(unique) > 14 or unique != set(range(len(unique))):
             return None
         return data
     except (OSError, ValueError, KeyError, TypeError, OverflowError):

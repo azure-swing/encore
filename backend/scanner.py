@@ -327,7 +327,7 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                 )
 
             # Recompute missing & duplicate flags across all tracks in DB
-            rows = [dict(r) for r in conn.execute("SELECT id, file_path, file_name, rel_dir, ext, file_sha256, title, artist, duration_sec, dedup_key, status, is_missing, is_duplicate, duplicate_of_id, duplicate_reason FROM tracks ORDER BY id ASC").fetchall()]
+            rows = [dict(r) for r in conn.execute("SELECT id, file_path, file_name, rel_dir, ext, file_sha256, title, artist, duration_sec, dedup_key, status, is_missing, is_duplicate, duplicate_of_id, duplicate_reason FROM tracks ORDER BY id ASC")]
             missing_updates: list[tuple[int, str, int]] = []
             active_rows: list[dict] = []
             for r in rows:

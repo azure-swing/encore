@@ -9,7 +9,6 @@ Tracks shorter than 60 seconds are skipped and play from 0:00.
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import subprocess
 import sys
 import time
@@ -21,7 +20,7 @@ from scipy.ndimage import uniform_filter1d
 
 from audio_decrypt import DecryptorNotFoundError, prepare_audio_input
 from config import DEFAULT_DB_PATH, MIN_DURATION_SEC, resolve_ffmpeg_exe
-from local_analysis import completed_jobs
+from local_analysis import analysis_tracks, completed_jobs, mel_filterbank
 from catalog import snapshot
 from db import DatabaseLockedError, acquire_db_lock, get_connection, utc_now_iso
 
@@ -31,22 +30,8 @@ HOP_SEC = 0.25
 CLIP_SEC = 18.0
 MIN_LAG_SEC = 28.0
 
-CHORUS_COLUMNS = (
-    ("chorus_start_sec", "REAL"),
-    ("chorus_confidence", "REAL"),
-    ("chorus_method", "TEXT"),
-)
 
-
-def ensure_chorus_columns(conn: sqlite3.Connection) -> None:
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
-    for name, kind in CHORUS_COLUMNS:
-        if name not in cols:
-            conn.execute(f"ALTER TABLE tracks ADD COLUMN {name} {kind}")
-
-
-def _build_chroma_filterbank(n_fft: int, sr: int) -> np.ndarray:
-    freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr)
+def _build_chroma_filterbank(freqs: np.ndarray) -> np.ndarray:
     fb = np.zeros((12, len(freqs)), dtype=np.float32)
     valid = (freqs >= 65.0) & (freqs <= 2100.0)
     midi = 69.0 + 12.0 * np.log2(freqs[valid] / 440.0)
@@ -60,28 +45,13 @@ def _build_chroma_filterbank(n_fft: int, sr: int) -> np.ndarray:
     return fb
 
 
-def _build_mel_filterbank(n_fft: int, sr: int, n_mels: int = 24) -> np.ndarray:
-    freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr)
-    mel_min = 2595.0 * np.log10(1.0 + 50.0 / 700.0)
-    mel_max = 2595.0 * np.log10(1.0 + (sr * 0.48) / 700.0)
-    mels = np.linspace(mel_min, mel_max, n_mels + 2)
-    hz = 700.0 * (10.0 ** (mels / 2595.0) - 1.0)
-    fb = np.zeros((n_mels, len(freqs)), dtype=np.float32)
-    for m in range(n_mels):
-        lo, mid, hi = hz[m], hz[m + 1], hz[m + 2]
-        up = (freqs - lo) / max(1e-6, mid - lo)
-        dn = (hi - freqs) / max(1e-6, hi - mid)
-        fb[m] = np.maximum(0.0, np.minimum(up, dn))
-    return fb
-
-
 # Precompute filterbanks once per process (exact same STFT grid for all tracks)
 _N_FFT = int(round(FRAME_SEC * SR))
 _HOP = int(round(HOP_SEC * SR))
 _WINDOW = np.hanning(_N_FFT).astype(np.float32)
 _FREQS = np.fft.rfftfreq(_N_FFT, d=1.0 / SR)
-_CHROMA_FB = _build_chroma_filterbank(_N_FFT, SR)
-_MEL_FB = _build_mel_filterbank(_N_FFT, SR, 24)
+_CHROMA_FB = _build_chroma_filterbank(_FREQS)
+_MEL_FB, _ = mel_filterbank(_FREQS, 24, 50.0, SR * 0.48)
 _HI_MASK = (_FREQS >= 800.0) & (_FREQS <= 3500.0)
 
 
@@ -241,32 +211,7 @@ def scan_missing_chorus(
 ) -> dict[str, int]:
     ffmpeg_exe = resolve_ffmpeg_exe()
 
-    conn = get_connection(db_path)
-    try:
-        ensure_chorus_columns(conn)
-        t_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
-        miss_sql = "AND COALESCE(is_missing, 0) = 0" if "is_missing" in t_cols else ""
-        # Mark any short (<60s) tracks as skipped_short immediately
-        conn.execute(
-            f"""
-            UPDATE tracks
-            SET chorus_start_sec = NULL, chorus_confidence = 0.0, chorus_method = 'skipped_short'
-            WHERE is_duplicate = 0 {miss_sql} AND duration_sec IS NOT NULL AND duration_sec < ?
-            """,
-            (MIN_DURATION_SEC,),
-        )
-        conn.commit()
-
-        where = f"is_duplicate = 0 {miss_sql} AND (duration_sec IS NULL OR duration_sec >= ?)"
-        if not force:
-            where += " AND (chorus_method IS NULL OR chorus_method = '')"
-        sql = f"SELECT id, file_path, ext, title, duration_sec FROM tracks WHERE {where} ORDER BY id ASC"
-        rows = conn.execute(sql, (MIN_DURATION_SEC,)).fetchall()
-        if limit > 0:
-            rows = rows[:limit]
-    finally:
-        conn.close()
-
+    rows = analysis_tracks(db_path, chorus=True, force=force, limit=limit)
     total = len(rows)
     if total == 0:
         return {"total": 0, "done": 0, "failed": 0, "ssm": 0, "energy": 0}

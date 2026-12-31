@@ -558,9 +558,7 @@ def _build_catalog_features(
         selectivity = 1.0
         if ratio > 0.42:
             selectivity = 0.25
-        elif ratio > 0.26:
-            selectivity = 0.55
-        elif cnt < 5 and n_scope >= 40:
+        elif ratio > 0.26 or (cnt < 5 and n_scope >= 40):
             selectivity = 0.55
 
         score = (
@@ -847,8 +845,8 @@ def _build_collection_insights(
             # Cap comparison matrix cleanly if a single language is gigantic
             sub_a = idxs_a[:900]
             sub_b = idxs_b[:600]
-            mat_a = eng.emb_mat[sub_a] if (eng.embed_dim > 0 and eng.emb_count == eng.n) else feat_space[sub_a]
-            mat_b = eng.emb_mat[sub_b] if (eng.embed_dim > 0 and eng.emb_count == eng.n) else feat_space[sub_b]
+            mat_a = feat_space[sub_a]
+            mat_b = feat_space[sub_b]
             sim_mat = mat_a @ mat_b.T
             top_k = min(60, sim_mat.size)
             flat_top = np.argpartition(-sim_mat.ravel(), top_k - 1)[:top_k]

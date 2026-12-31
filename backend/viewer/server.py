@@ -30,13 +30,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-WORKSPACE_DIR = BACKEND_DIR.parent
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+if (backend_dir := str(Path(__file__).resolve().parent.parent)) not in sys.path:
+    sys.path.insert(0, backend_dir)
 
 from audio_decrypt import DecryptorNotFoundError, has_decryptor, is_common_audio_ext
-from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, cache_for_database
+from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, WORKSPACE_DIR, cache_for_database
 from viewer import spectrum
 from viewer.control import get_api_key_value, load_settings, router as control_router, stop_task, task_active
 from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
@@ -200,15 +198,6 @@ def api_meta():
     return data
 
 
-def _resolve_playlist_ids(store: UserStore, playlist_id: int | None) -> set[int] | None:
-    if playlist_id is None:
-        return None
-    pl = store.get_playlist(int(playlist_id))
-    if not pl:
-        return set()
-    return {int(tid) for tid in (pl.get("track_ids") or [])}
-
-
 @app.get("/api/home")
 def api_home(
     playlist_id: int | None = None,
@@ -227,7 +216,7 @@ def api_home(
     return build_home_payload(
         eng,
         notes_map=store.get_all_notes(),
-        playlists=store.list_playlists(),
+        playlists=store.list_playlists(playlist_id) if playlist_id is not None else [],
         playlist_id=playlist_id,
         seed=seed,
         shelf_count=shelf_count,
@@ -240,7 +229,7 @@ def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
     eng = _get_engine()
     if eng.n == 0:
         raise HTTPException(404, "曲库为空，请先在「曲库管理」扫描音乐目录")
-    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    allowed = _get_store().playlist_ids(playlist_id)
     pool = [
         i
         for i, t in enumerate(eng.tracks)
@@ -256,7 +245,7 @@ def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
 @app.get("/api/search")
 def api_search(q: str = "", limit: int = Query(24, ge=1, le=80), playlist_id: int | None = None):
     eng, store = _get_engine(), _get_store()
-    allowed = _resolve_playlist_ids(store, playlist_id)
+    allowed = store.playlist_ids(playlist_id)
     notes = store.get_all_notes()
     items = [_attach_note(t, notes) for t in eng.search_tracks(q, limit=limit, allowed_ids=allowed)]
     return {"items": items}
@@ -292,8 +281,8 @@ def api_roam(
         for part in exclude.split(","):
             if part.strip().isdigit():
                 exc_ids.add(int(part.strip()))
-    fb_map = store.get_feedback_map()
-    allowed = _resolve_playlist_ids(store, playlist_id)
+    fb_map = store.get_feedback_map(track_id)
+    allowed = store.playlist_ids(playlist_id)
     res = eng.get_neighbors(
         track_id=track_id,
         lens=lens,
@@ -321,7 +310,7 @@ def api_bridge(
     playlist_id: int | None = None,
 ):
     eng = _get_engine()
-    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    allowed = _get_store().playlist_ids(playlist_id)
     res = eng.find_bridge(src, dst, avoid_same_artist=avoid_same_artist, alt_seed=alt, allowed_ids=allowed)
     if res is None:
         raise HTTPException(404, "Cannot find a bridge between these tracks")
@@ -331,7 +320,7 @@ def api_bridge(
 @app.get("/api/bridge/random-pair")
 def api_bridge_random_pair(playlist_id: int | None = None):
     eng = _get_engine()
-    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    allowed = _get_store().playlist_ids(playlist_id)
     pair = eng.random_distant_pair(allowed_ids=allowed)
     if pair is None:
         raise HTTPException(404, "曲库至少需要 2 首曲目才能寻找桥梁")
@@ -387,7 +376,7 @@ def api_crate(
     return build_crate_payload(
         eng,
         notes_map=store.get_all_notes(),
-        playlists=store.list_playlists(),
+        playlists=store.playlist_options(playlist_id, int(shelf_id) if shelf == "playlist" and shelf_id.isdigit() else None),
         shelf=shelf,
         shelf_id=shelf_id,
         playlist_id=playlist_id,
@@ -405,7 +394,7 @@ def api_crate_related(track_id: int, playlist_id: int | None = None):
     if track_id not in eng.id_to_idx:
         raise HTTPException(404, "Track not found")
     store = _get_store()
-    allowed = _resolve_playlist_ids(store, playlist_id)
+    allowed = store.playlist_ids(playlist_id)
     items = build_related_sleeves(
         eng,
         track_id,
@@ -427,7 +416,7 @@ def api_showcase(
     return build_showcase_payload(
         eng,
         notes_map=store.get_all_notes(),
-        playlists=store.list_playlists(),
+        playlists=store.playlist_options(playlist_id),
         playlist_id=playlist_id,
         seed=seed,
     )
@@ -446,7 +435,7 @@ def api_showcase_more(
     return build_showcase_more(
         eng,
         notes_map=store.get_all_notes(),
-        playlists=store.list_playlists(),
+        playlists=store.list_playlists(playlist_id) if playlist_id is not None else [],
         playlist_id=playlist_id,
         page=page,
         seed=seed,
@@ -492,7 +481,7 @@ def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
 @app.get("/api/facets/catalog")
 def api_facet_catalog(playlist_id: int | None = None):
     eng = _get_engine()
-    allowed = _resolve_playlist_ids(_get_store(), playlist_id)
+    allowed = _get_store().playlist_ids(playlist_id)
     return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
 
 
@@ -506,7 +495,7 @@ class ResultScope(BaseModel):
     def resolve(self, eng: MusicEngine, store: UserStore) -> set[int] | None:
         if self.revision is not None and self.revision != eng.revision:
             raise HTTPException(409, "曲库已更新，请返回曲库刷新后再找歌")
-        allowed = _resolve_playlist_ids(store, self.playlist_id)
+        allowed = store.playlist_ids(self.playlist_id)
         if self.track_ids is None:
             return allowed
         # An empty selection must stay empty, even if a playlist was deleted.
@@ -538,19 +527,28 @@ class QueryRequest(BaseModel):
     playlist_id: int | None = None
 
 
+def _query_groups(groups: list[list[dict]], notes: dict[int, dict]) -> list[list[dict]]:
+    favorites = None
+    resolved = []
+    for group in groups:
+        conditions = []
+        for c in group:
+            if c.get("type") == "favorite":
+                if favorites is None:
+                    favorites = [tid for tid, note in notes.items() if note.get("favorite")]
+                c = {**c, "track_ids": favorites}
+            conditions.append(c)
+        resolved.append(conditions)
+    return resolved
+
+
 @app.post("/api/query")
 def api_query(req: QueryRequest):
     eng = _get_engine()
     store = _get_store()
     notes = store.get_all_notes()
-    allowed = _resolve_playlist_ids(store, req.playlist_id)
-    conds = []
-    for c in req.conditions:
-        if c.get("type") == "favorite":
-            fav_ids = [tid for tid, n in notes.items() if n.get("favorite")]
-            conds.append({**c, "track_ids": fav_ids})
-        else:
-            conds.append(c)
+    allowed = store.playlist_ids(req.playlist_id)
+    conds = _query_groups([req.conditions], notes)[0]
     res = eng.query_tracks(conds, text=req.text, sort=req.sort, limit=req.limit, allowed_ids=allowed)
     for item in res["items"]:
         _attach_note(item, notes)
@@ -567,20 +565,9 @@ def api_query_counts(req: QueryCountsRequest):
     eng = _get_engine()
     store = _get_store()
     notes = store.get_all_notes()
-    allowed = _resolve_playlist_ids(store, req.playlist_id)
-    fav_ids: list[int] | None = None
-    counts: list[int] = []
-    for raw_conds in req.groups:
-        conds = []
-        for c in raw_conds:
-            if c.get("type") == "favorite":
-                if fav_ids is None:
-                    fav_ids = [tid for tid, n in notes.items() if n.get("favorite")]
-                conds.append({**c, "track_ids": fav_ids})
-            else:
-                conds.append(c)
-        res = eng.query_tracks(conds, limit=1, allowed_ids=allowed)
-        counts.append(int(res["total"]))
+    allowed = store.playlist_ids(req.playlist_id)
+    groups = _query_groups(req.groups, notes)
+    counts = [eng.query_tracks(conds, limit=0, allowed_ids=allowed)["total"] for conds in groups]
     return {"counts": counts}
 
 

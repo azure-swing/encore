@@ -24,7 +24,8 @@ import threading
 import time
 import warnings
 from bisect import bisect_right
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -32,6 +33,7 @@ import numpy as np
 from scipy.ndimage import uniform_filter1d
 
 from config import DEFAULT_DB_PATH, MIN_DURATION_SEC, DEFAULT_PROXY_URL, resolve_ffmpeg_exe
+from local_analysis import analysis_tracks, completed_jobs, mel_filterbank
 from task_control import stop_requested
 
 DECODE_SR = 22050
@@ -47,7 +49,6 @@ VALID_BACKENDS = ("auto", "md_beat_this", "deeprhythm", "dsp")
 _MODEL_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[Any, ...], Any] = {}
 _WARNED_BACKENDS: set[str] = set()
-_DSP_FB_CACHE: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
 
 
 def tempo_range(bpm: float) -> str:
@@ -154,31 +155,14 @@ def _warn_once(backend_name: str, exc: Exception) -> None:
 # ---------------------------------------------------------------------------
 # Pure NumPy + SciPy DSP Estimator (Tier 3 / zero-PyTorch fallback)
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=8)
 def _get_dsp_filterbank(sr: int, n_fft: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    key = (sr, n_fft)
-    cached = _DSP_FB_CACHE.get(key)
-    if cached is not None:
-        return cached
-
-    n_mels = 32
-    fmin = 30.0
     fmax = min(7800.0, sr * 0.49)
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr)
-    m_min = 2595.0 * np.log10(1.0 + fmin / 700.0)
-    m_max = 2595.0 * np.log10(1.0 + fmax / 700.0)
-    mels = np.linspace(m_min, m_max, n_mels + 2)
-    hz = 700.0 * (10.0 ** (mels / 2595.0) - 1.0)
-
-    fb = np.zeros((n_mels, len(freqs)), dtype=np.float32)
-    for m in range(n_mels):
-        lo, mid, hi = hz[m], hz[m + 1], hz[m + 2]
-        up = (freqs - lo) / max(1e-6, mid - lo)
-        dn = (hi - freqs) / max(1e-6, hi - mid)
-        fb[m] = np.maximum(0.0, np.minimum(up, dn))
+    fb, centers = mel_filterbank(freqs, 32, 30.0, fmax)
     row_sum = fb.sum(axis=1, keepdims=True)
     fb /= np.where(row_sum > 1e-6, row_sum, 1.0)
 
-    centers = hz[1:-1]
     low_mask = centers <= 250.0
     if not np.any(low_mask):
         low_mask[:4] = True
@@ -190,9 +174,7 @@ def _get_dsp_filterbank(sr: int, n_fft: int) -> tuple[np.ndarray, np.ndarray, np
         hi_mask = mid_mask
     win = np.hanning(n_fft).astype(np.float32)
 
-    entry = (win, fb, low_mask, mid_mask, hi_mask)
-    _DSP_FB_CACHE[key] = entry
-    return entry
+    return win, fb, low_mask, mid_mask, hi_mask
 
 
 def _windowed_autocorr(env: np.ndarray, fps: float, max_lag: int) -> np.ndarray | None:
@@ -637,26 +619,9 @@ def scan_library_bpm(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Compute or refresh BPM for library tracks >= 60s without calling Gemini API."""
-    from db import get_connection, utc_now_iso
+    from db import utc_now_iso
 
-
-    conn = get_connection(db_path)
-    try:
-        t_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
-        if "bpm" not in t_cols:
-            conn.execute("ALTER TABLE tracks ADD COLUMN bpm REAL")
-            conn.commit()
-        miss_sql = "AND COALESCE(is_missing, 0) = 0" if "is_missing" in t_cols else ""
-        where = f"is_duplicate = 0 {miss_sql} AND (duration_sec IS NULL OR duration_sec >= ?)"
-        if not force:
-            where += " AND bpm IS NULL"
-        sql = f"SELECT id, file_path, title, duration_sec FROM tracks WHERE {where} ORDER BY id ASC"
-        rows = conn.execute(sql, (MIN_DURATION_SEC,)).fetchall()
-        if limit > 0:
-            rows = rows[:limit]
-    finally:
-        conn.close()
-
+    rows = analysis_tracks(db_path, chorus=False, force=force, limit=limit)
     total = len(rows)
     if total == 0:
         return {"total": 0, "done": 0, "detected": 0, "unknown": 0, "failed": 0, "backends": {}}
@@ -745,19 +710,15 @@ def scan_library_bpm(
             )
             return int(r["id"]), r["title"] or fpath.stem, info
 
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-            futs = [ex.submit(_work, r) for r in rows]
-            for fut in as_completed(futs):
-                if stop_requested():
-                    break
-                try:
-                    tid, title, info = fut.result()
-                    _record_result(tid, title, info)
-                except Exception as exc:
-                    done += 1
-                    failed += 1
-                    if progress_cb:
-                        progress_cb(done, total, f"[BPM ERR] {exc}")
+        for fut in completed_jobs(_work, rows, workers):
+            try:
+                tid, title, info = fut.result()
+                _record_result(tid, title, info)
+            except Exception as exc:
+                done += 1
+                failed += 1
+                if progress_cb:
+                    progress_cb(done, total, f"[BPM ERR] {exc}")
 
     if pending_updates:
         _flush_bpm_updates(db_path, pending_updates)

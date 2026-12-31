@@ -142,39 +142,7 @@
 .icon-btn.active-star { color: var(--ochre); background: color-mix(in srgb, var(--ochre) 12%, transparent); }
 .icon-btn.active-mode { color: var(--on-tonal); background: var(--tonal-pill); }
 
-.ghost-sm-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 13px;
-  border-radius: 6px;
-  font-size: var(--fs-xs);
-  font-weight: 550;
-  border: none;
-  background: var(--tonal-control);
-  color: var(--ink-2);
-  transition: background 130ms ease, color 130ms ease;
-}
-.ghost-sm-btn:hover:not(:disabled) {
-  background: var(--tonal-pill);
-  color: var(--on-tonal);
-}
-.ghost-sm-btn:disabled { opacity: 0.38; cursor: not-allowed; }
-
-.extreme-card .ghost-sm-btn,
-.explain-box .ghost-sm-btn {
-  background: var(--control-bg);
-  box-shadow: var(--control-shadow);
-}
-.extreme-card .ghost-sm-btn:hover:not(:disabled),
-.explain-box .ghost-sm-btn:hover:not(:disabled) {
-  background: var(--tonal-pill);
-  color: var(--on-tonal);
-}
-
-.pill-toggle {
+.ghost-sm-btn, .pill-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -188,6 +156,19 @@
   color: var(--ink-2);
   transition: background 130ms ease, color 130ms ease;
 }
+.ghost-sm-btn { justify-content: center; gap: 5px; }
+.ghost-sm-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+.extreme-card .ghost-sm-btn,
+.explain-box .ghost-sm-btn {
+  background: var(--control-bg);
+  box-shadow: var(--control-shadow);
+}
+.ghost-sm-btn:hover:not(:disabled) {
+  background: var(--tonal-pill);
+  color: var(--on-tonal);
+}
+
 .pill-toggle:hover { background: var(--tonal-control-hover); color: var(--ink); }
 .pill-toggle.active { background: var(--tonal-pill); color: var(--on-tonal); font-weight: 600; }
 
@@ -250,8 +231,7 @@
   color: var(--on-tonal);
 }
 
-.map-pl-pill,
-.lib-mood-pill {
+.map-pl-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -266,10 +246,8 @@
   white-space: nowrap;
   max-width: 100%;
 }
-.map-pl-pill > span,
-.lib-mood-pill > span { overflow: hidden; text-overflow: ellipsis; }
-.map-pl-pill button,
-.lib-mood-pill button {
+.map-pl-pill > span { overflow: hidden; text-overflow: ellipsis; }
+.map-pl-pill button {
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -279,10 +257,8 @@
   font-size: 13px;
   line-height: 1;
 }
-:root[data-theme="dark"] .map-pl-pill button,
-:root[data-theme="dark"] .lib-mood-pill button { background: rgba(255, 255, 255, 0.12); }
-.map-pl-pill button:hover,
-.lib-mood-pill button:hover { background: var(--ink); color: var(--ink-inv); }
+:root[data-theme="dark"] .map-pl-pill button { background: rgba(255, 255, 255, 0.12); }
+.map-pl-pill button:hover { background: var(--ink); color: var(--ink-inv); }
 
 /* ================= SEGMENTED & SELECT CONTROLS ================= */
 .lib-seg {

@@ -139,7 +139,6 @@ export class MapView {
     this.rafId = null;
     this.animToken = 0;
     this.curPos = null;
-    this.targetPos = null;
     this.axisRanges = {};
     this._rangesDataRef = null;
 
@@ -325,7 +324,6 @@ export class MapView {
 
     if (!this.curPos || this.curPos.length !== pts.length * 2) {
       this.curPos = this._computeTargetPos(this.xAxis, this.yAxis);
-      this.targetPos = this.curPos;
     }
   }
 
@@ -365,12 +363,10 @@ export class MapView {
     if (reducedMotion.matches || !this.curPos || this.curPos.length !== target.length) {
       this.animToken++;
       this.curPos = target;
-      this.targetPos = target;
       this.draw();
       return;
     }
     const from = new Float32Array(this.curPos);
-    this.targetPos = target;
     this.animToken += 1;
     const token = this.animToken;
     const dur = 560;
@@ -2170,7 +2166,6 @@ export class MapView {
 
     // Draw albums as tiny depth-sorted dots
     const q = this.search;
-    const gLabels = this.ptGroupLabel[this.colorMode] || gKeys;
     const dots = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];

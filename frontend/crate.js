@@ -48,7 +48,6 @@ export class CrateView {
     this.nextOffset = 0;
     this.loadingMore = false;
     this.activeIdx = 0;
-    this.lastDirection = 1;
     this.exitingRecord = null;
     this.exitingDir = 1;
     this.analysisOpen = false;
@@ -66,8 +65,6 @@ export class CrateView {
     this.wheelLockUntil = 0;
     this.wheelAccum = 0;
     this.dragState = null;
-    this._shellMounted = false;
-    this._audioBound = false;
 
     this._bindGlobalListeners();
   }
@@ -89,31 +86,23 @@ export class CrateView {
       }
       if (fields.note != null && this.currentRecord()?.id === id) this._renderNotes();
     });
-    player.onChange(() => {
-      if (this._isVisible()) {
-        this._syncPlaybackVisuals();
-      }
-    });
-    player.onAmbientChange(() => {
-      if (this._isVisible()) {
-        this._syncPlaybackVisuals();
-      }
-    });
+    const syncPlayback = () => {
+      if (this._isVisible()) this._syncPlaybackVisuals();
+    };
+    player.onChange(syncPlayback);
+    player.onAmbientChange(syncPlayback);
 
-    if (!this._audioBound) {
-      this._audioBound = true;
-      const onTick = () => {
-        if (this._isVisible()) this._syncProgressRail();
-      };
-      player.audio.addEventListener("timeupdate", onTick);
-      player.audio.addEventListener("loadedmetadata", onTick);
-      player.previewAudio.addEventListener("timeupdate", onTick);
-      player.previewAudio.addEventListener("loadedmetadata", onTick);
+    const onTick = () => {
+      if (this._isVisible()) this._syncProgressRail();
+    };
+    for (const audio of [player.audio, player.previewAudio]) {
+      audio.addEventListener("timeupdate", onTick);
+      audio.addEventListener("loadedmetadata", onTick);
     }
 
     window.addEventListener("keydown", (e) => {
       if (!this._isVisible()) return;
-      if (document.querySelector(".crate-card-modal, dialog[open]")) return;
+      if (document.querySelector("dialog[open]")) return;
       if (e.key === "Enter" && e.target.closest("button, summary")) return;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -361,7 +350,6 @@ export class CrateView {
     clearTimeout(this.exitingTimer);
     this.exitingRecord = prevRec;
     this.exitingDir = dir;
-    this.lastDirection = dir;
     this.activeIdx = targetIdx;
 
     this._renderDeck();

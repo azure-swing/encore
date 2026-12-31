@@ -1,6 +1,7 @@
 import { loading, reveal } from "./motion.js";
 import { onFavoritesChange } from "./favorites.js";
 import { sampleCovers } from "./cover-tint.js";
+import { inPlaylist } from "./library-results.js";
 import { SoundFilters } from "./sound-filters.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
@@ -119,14 +120,7 @@ export class QueryView {
   }
 
   scope() {
-    if (this.source) return this.source.tracks;
-    if (!this.activePlaylist) return this.getTracks();
-    const ids = new Set(this.activePlaylist.track_ids);
-    return this.getTracks().filter(t => ids.has(t.id));
-  }
-
-  openWithCondition(cond, replace) {
-    return this.openWithQuery({ conditions: cond ? [cond] : [] });
+    return this.source?.tracks ?? inPlaylist(this.getTracks(), this.activePlaylist);
   }
 
   async openWithQuery(query) {
@@ -273,7 +267,7 @@ export class QueryView {
   _onKey(e) {
     if (!this.root.classList.contains("active")) return;
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-    if (document.querySelector("dialog[open], .crate-card-modal")) return;
+    if (document.querySelector("dialog[open]")) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
     if (document.activeElement?.closest("#right-inspector, .tag-browser")) return;
     if (document.activeElement?.isContentEditable) return;

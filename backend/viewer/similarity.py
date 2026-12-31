@@ -54,14 +54,23 @@ class Similarity:
         rows = slice(start, stop)
         both_vec = self.embedded[rows, None] & self.embedded
         both_tag = self.tagged[rows, None] & self.tagged
-        sound = self.vectors[rows] @ self.vectors.T
+        if not both_vec.any() and not both_tag.any():
+            local = self._local((rows, None), slice(None))
+            return local, local.copy()
+
+        sound = self.vectors[rows] @ self.vectors.T if both_vec.any() else None
         if both_tag.any():
             labels = sum(weight * (matrix[rows] @ matrix.T) for weight, matrix in self.features)
-            scores = np.where(both_tag, np.where(both_vec, labels + 0.46 * sound, labels / 0.54), sound)
+            if sound is None:
+                scores = labels / 0.54
+            elif both_tag.all() and both_vec.all():
+                return labels + 0.46 * sound, sound
+            else:
+                scores = np.where(both_tag, np.where(both_vec, labels + 0.46 * sound, labels / 0.54), sound)
         else:
             scores = sound.copy()
         missing = ~(both_vec | both_tag)
         if missing.any():
             local = self._local((rows, None), slice(None))
             scores[missing] = local[missing]
-        return scores, np.where(both_vec, sound, scores)
+        return scores, np.where(both_vec, sound, scores) if sound is not None else scores.copy()
