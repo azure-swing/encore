@@ -133,6 +133,10 @@ def extract_cover(path: Path) -> bytes | None:
 
 ## 4. 在线任务配置
 
+**Agent 代配曲库时**，先按用户选定的目录做本地扫描，无需密钥。按情绪、乐器筛歌可选听感打标（Decision），按声音找相似曲可先做向量化（Embedding）。只在用户授权的范围内发送音频。
+
+默认限流按使用 Google Gemini API 免费额度的场景设置。当前项目对应模型有余量时，可在「设置 → 代理与任务参数」或 CLI 分别放宽两类任务的 RPM、TPM 和并发，按实际日额度设置 RPD。先跑少量歌曲看 Token 用量，频繁遇到 429 就降速，日额度用尽后等恢复再续跑。网页「在线分析上限」与 CLI `--limit` 都按首数计，分段和重试可能多次请求。网页填 `0` 表示不限首数，CLI `--limit 0` 表示处理零首。
+
 - 默认限流和命令行参数放在 [命令行参考](docs/cli.md)。`config.py` 定义 Decision 默认值，`embeddings.py` 定义 Embedding 默认值。`viewer/control.py` 的 `Preferences` 和 `frontend/settings.js` 的上下界需要同步。两类任务的并发和限流独立。向量配置使用 `embed_` 前缀，`embed_mode` 选择取中段或全曲分段平均。
 - 网页只将当前配置目录下的待处理歌曲交给在线任务。命令行向量化显式传 `run --music-dir` 可指定相同范围。网页代理留空表示直连，CLI 使用命令行或环境配置。
 - `gemini_api.API_ROOT` 为内置 HTTP 接口的共同根路径。模型、维度和图像校准向量须匹配。在线图文查询按用户操作发起，使用短超时并允许本地文本回退。`local_only` 必须在生成网络请求前生效。
