@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 // Keep the playlist, optional favorites, sound filters and mood selection distinct.
 // The compass describes the candidates *before* its own selection. Changing
 // quadrants must not erase the counts of the other possible destinations.
@@ -60,9 +61,9 @@ export function sortValue(t, sort) {
 }
 
 export function sortMetric(sort) {
-  if (sort.startsWith("bpm_")) return "速度";
-  if (sort === "energy") return "能量";
-  if (sort === "valence") return "明朗";
+  if (sort.startsWith("bpm_")) return trText("library.020");
+  if (sort === "energy") return trText("library.021");
+  if (sort === "valence") return trText("library.002");
   return "";
 }
 

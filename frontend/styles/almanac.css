@@ -321,7 +321,7 @@ body.al-expanded .app-main { left: 0; border-left: 0; }
   .al-track svg, .al-intro-hint i { display: none; }
   .al-intro-hint { font-size: 0; }
   .al-intro-hint strong { font-size: 13px; }
-  .al-intro-hint::after { content: "滑动翻阅"; font-size: 12px; }
+  .al-intro-hint::after { content: var(--i18n-swipe, "滑动翻阅"); font-size: 12px; }
   .al-stage .al-footer .al-track { gap: 7px; }
   .al-track strong { font-size: 13px; }
   .al-track > span > span { font-size: 11px; }

@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 import { reveal } from "./motion.js";
 import { updateTrack } from "./track-notes.js";
 import { api, toast } from "./utils.js";
@@ -18,7 +19,7 @@ export function onFavoritesChange(listener) {
 function paint(button) {
   const id = Number(button.dataset.favId);
   const active = favoriteIds.has(id);
-  button.title = active ? "取消收藏" : "收藏";
+  button.title = active ? trText("favorites.001") : trText("index.028");
   button.setAttribute("aria-pressed", String(active));
   button.setAttribute("aria-busy", String(pending.has(id)));
   button.classList.toggle("active-heart", active);
@@ -66,7 +67,7 @@ export async function toggleFavorite(id) {
     const user = await updateTrack(id, { favorite: !favoriteIds.has(id) });
     saved = user.favorite;
   } catch (err) {
-    toast(err.message || "收藏失败，请重试");
+    toast(err.message || trText("favorites.002"));
     return;
   } finally {
     pending.delete(id);
@@ -79,5 +80,5 @@ export async function toggleFavorite(id) {
   if (saved) buttons().forEach(button => reveal(button, "svg", {
     from: [{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], duration: 310, easing: "ease-out",
   }));
-  toast(saved ? "已加入收藏" : "已取消收藏");
+  toast(saved ? trText("favorites.003") : trText("favorites.004"));
 }

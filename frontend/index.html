@@ -18,96 +18,96 @@
 </head>
 <body class="player-idle">
   <!-- Navigation -->
-  <aside class="sidebar" id="sidebar" aria-label="主导航">
+  <aside class="sidebar" id="sidebar" data-i18n-aria-label="index.001">
     <div class="sidebar-top">
       <div class="brand-line">
-      <button class="brand sidebar-brand" id="brand-btn" type="button" title="回到发现" aria-label="Encore · 回到发现">
+      <button class="brand sidebar-brand" id="brand-btn" type="button" data-i18n-title="index.002" data-i18n-aria-label="index.003">
         <img class="brand-mark" src="/static/encore.svg" alt="" width="28" height="28" />
         <span class="brand-title">Encore</span>
       </button>
-      <button id="collapse-sidebar" type="button" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
+      <button id="collapse-sidebar" type="button" aria-expanded="true" data-i18n-aria-label="index.004" data-i18n-title="index.004">
         <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="16" height="14" rx="1.5"/><path d="M7 3v14"/></svg>
       </button>
       </div>
 
-      <button class="sidebar-search" id="spotlight-btn" type="button" aria-label="全局搜索">
+      <button class="sidebar-search" id="spotlight-btn" type="button" data-i18n-aria-label="index.005">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <span>搜索曲库…</span>
+        <span data-i18n="index.043"></span>
         <kbd>⌘K</kbd>
       </button>
     </div>
 
     <nav class="sidebar-nav">
-      <button class="side-tab active" data-view="home" type="button" aria-label="发现">
+      <button class="side-tab active" data-view="home" type="button" data-i18n-aria-label="index.006">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="2.4"/><rect x="13" y="3" width="8" height="8" rx="2.4"/><rect x="3" y="13" width="8" height="8" rx="2.4"/><rect x="13" y="13" width="8" height="8" rx="2.4"/></svg>
-        <span>发现</span>
+        <span data-i18n="index.006"></span>
       </button>
-      <button class="side-tab" data-view="library" type="button" aria-label="曲库">
+      <button class="side-tab" data-view="library" type="button" data-i18n-aria-label="index.007">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-        <span>曲库</span>
+        <span data-i18n="index.007"></span>
       </button>
-      <button class="side-tab" data-view="crate" type="button" aria-label="唱片架">
+      <button class="side-tab" data-view="crate" type="button" data-i18n-aria-label="index.008">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="8" width="16" height="13" rx="2.5"/><path d="M6.5 8V6a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v2"/><circle cx="12" cy="14.5" r="2.2"/></svg>
-        <span>唱片架</span>
+        <span data-i18n="index.008"></span>
       </button>
-      <div class="sidebar-group-label">探索</div>
-      <button class="side-tab" data-view="map" type="button" aria-label="星图">
+      <div class="sidebar-group-label" data-i18n="index.044"></div>
+      <button class="side-tab" data-view="map" type="button" data-i18n-aria-label="index.009">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="13" cy="15" r="1.2" fill="currentColor"/><circle cx="8" cy="14" r="1" fill="currentColor"/></svg>
-        <span>星图</span>
+        <span data-i18n="index.009"></span>
       </button>
-      <button class="side-tab" data-view="roam" type="button" aria-label="漫游">
+      <button class="side-tab" data-view="roam" type="button" data-i18n-aria-label="index.010">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="7" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="m7 7.5 3 3M17 8.5l-3 2M7.5 16.5l3-3M16.5 16.5l-3-3"/></svg>
-        <span>漫游</span>
+        <span data-i18n="index.010"></span>
       </button>
-      <button class="side-tab" data-view="bridge" type="button" aria-label="音乐桥梁">
+      <button class="side-tab" data-view="bridge" type="button" data-i18n-aria-label="index.011">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 12h9.6"/><path d="m12.5 8.5 2.5 3.5-2.5 3.5"/></svg>
-        <span>音乐桥梁</span>
+        <span data-i18n="index.011"></span>
       </button>
-      <div class="sidebar-group-label">查阅</div>
-      <button class="side-tab" data-view="showcase" type="button" aria-label="声音年鉴">
+      <div class="sidebar-group-label" data-i18n="index.045"></div>
+      <button class="side-tab" data-view="showcase" type="button" data-i18n-aria-label="index.012">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/></svg>
-        <span>声音年鉴</span>
+        <span data-i18n="index.012"></span>
       </button>
-      <button class="side-tab" data-view="query" type="button" aria-label="找歌">
+      <button class="side-tab" data-view="query" type="button" data-i18n-aria-label="index.013">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
-        <span>找歌</span>
+        <span data-i18n="index.013"></span>
       </button>
 
-      <button class="side-action" id="sidebar-selection" type="button" hidden data-open-selection aria-haspopup="dialog" aria-controls="selection-drawer" aria-label="选曲篮" title="选曲篮">
+      <button class="side-action" id="sidebar-selection" type="button" hidden data-open-selection aria-haspopup="dialog" aria-controls="selection-drawer" data-i18n-aria-label="index.014" data-i18n-title="index.014">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M4 11h12M4 16h7m8-3v8m-4-4h8"/></svg>
-        <span>选曲篮</span><b class="mono" data-selection-count>0</b>
+        <span data-i18n="index.014"></span><b class="mono" data-selection-count>0</b>
       </button>
       <div class="sidebar-playlists" id="sidebar-playlists">
         <div class="sidebar-pl-head">
-          <span class="sidebar-group-label" style="padding:0;">歌单</span>
-          <button class="sidebar-pl-add" id="sidebar-pl-add-btn" type="button" title="导入外部歌单">＋</button>
+          <span class="sidebar-group-label" style="padding:0;" data-i18n="index.046"></span>
+          <button class="sidebar-pl-add" id="sidebar-pl-add-btn" type="button" data-i18n-title="index.015">＋</button>
         </div>
         <div class="sidebar-pl-list">
-          <button id="sidebar-history" class="sidebar-pl-item" type="button" hidden><span class="smart-mark" aria-hidden="true">◷</span>最近播放</button>
+          <button id="sidebar-history" class="sidebar-pl-item" type="button" hidden><span class="smart-mark" aria-hidden="true">◷</span><span data-i18n="index.047"></span></button>
           <div id="sidebar-smart" hidden></div>
           <div id="sidebar-pl-list">
-            <button class="sidebar-pl-empty" id="sidebar-pl-empty-btn" type="button">导入外部歌单…</button>
+            <button class="sidebar-pl-empty" id="sidebar-pl-empty-btn" type="button" data-i18n="index.048"></button>
           </div>
         </div>
       </div>
     </nav>
 
     <div class="sidebar-footer">
-      <div class="user-db-alert" id="user-db-alert" hidden role="status">个人数据不可用</div>
-      <button class="side-tab" data-view="manage" type="button" aria-label="曲库管理">
+      <div class="user-db-alert" id="user-db-alert" hidden role="status" data-i18n="index.049"></div>
+      <button class="side-tab" data-view="manage" type="button" data-i18n-aria-label="index.016">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
-        <span>曲库管理</span>
+        <span data-i18n="index.016"></span>
       </button>
-      <button class="side-tab" data-view="settings" type="button" aria-label="设置">
+      <button class="side-tab" data-view="settings" type="button" data-i18n-aria-label="index.017">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        <span>设置</span>
+        <span data-i18n="index.017"></span>
       </button>
       <div class="sidebar-footer-bar">
-        <div class="theme-switch-bar" id="theme-toggle-btn" role="group" aria-label="外观模式">
-          <button class="theme-opt active" type="button" data-theme-opt="light">浅色</button>
-          <button class="theme-opt" type="button" data-theme-opt="dark">深色</button>
+        <div class="theme-switch-bar" id="theme-toggle-btn" role="group" data-i18n-aria-label="index.018">
+          <button class="theme-opt active" type="button" data-theme-opt="light" data-i18n="index.050"></button>
+          <button class="theme-opt" type="button" data-theme-opt="dark" data-i18n="index.051"></button>
         </div>
-        <button class="side-dice-btn" id="random-roam-btn" type="button" title="随机抽一首歌开启漫游" aria-label="随机漫游">
+        <button class="side-dice-btn" id="random-roam-btn" type="button" data-i18n-title="index.019" data-i18n-aria-label="index.020">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="4.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>
         </button>
       </div>
@@ -132,51 +132,51 @@
   </main>
 
   <!-- Track detail panel -->
-  <aside id="right-inspector" class="right-inspector" aria-label="歌曲详情">
+  <aside id="right-inspector" class="right-inspector" data-i18n-aria-label="index.021">
     <div class="ri-head">
-      <span>曲目档案</span>
+      <span data-i18n="index.038"></span>
       <button type="button" id="ri-back" class="inline-link" hidden></button>
-      <button class="icon-btn" id="right-inspector-close" type="button" title="收起详情" style="width:28px;height:28px;">×</button>
+      <button class="icon-btn" id="right-inspector-close" type="button" data-i18n-title="index.022" style="width:28px;height:28px;">×</button>
     </div>
     <div id="right-inspector-body" class="ri-body">
-      <div class="dim" style="padding:24px 18px;text-align:center;">选择歌曲查看详情</div>
+      <div class="dim" style="padding:24px 18px;text-align:center;" data-i18n="index.052"></div>
     </div>
   </aside>
 
   <!-- Audio player -->
   <footer id="player-bar" class="player-bar empty">
-    <div class="player-progress-track" id="player-progress-track" title="点击跳转进度">
+    <div class="player-progress-track" id="player-progress-track" data-i18n-title="index.023">
       <div class="player-progress-fill" id="player-progress-fill"></div>
-      <button class="player-chorus-marker hidden" id="player-chorus-marker" type="button" title="点击直达副歌" aria-label="跳至副歌"></button>
+      <button class="player-chorus-marker hidden" id="player-chorus-marker" type="button" data-i18n-title="index.024" data-i18n-aria-label="index.025"></button>
     </div>
     <div class="player-inner">
       <div class="player-track">
-        <div class="player-cover-wrap" id="player-cover-wrap" title="查看详情">
+        <div class="player-cover-wrap" id="player-cover-wrap" data-i18n-title="index.026">
           <img id="player-cover" src="" alt="" />
         </div>
         <div class="player-meta">
-          <div class="player-title clickable-title" id="player-title" title="查看详情">选择一首歌开始试听</div>
-          <div class="player-artist clickable-artist" id="player-artist" title="查看歌手主页"></div>
+          <div class="player-title clickable-title" id="player-title" data-i18n-title="index.026" data-i18n="index.053"></div>
+          <div class="player-artist clickable-artist" id="player-artist" data-i18n-title="index.027"></div>
         </div>
-        <button class="icon-btn player-fav-btn" id="player-fav-btn" type="button" title="收藏" disabled>
+        <button class="icon-btn player-fav-btn" id="player-fav-btn" type="button" data-i18n-title="index.028" disabled>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
         </button>
       </div>
 
       <div class="player-controls">
-        <button class="icon-btn mode-btn" id="player-mode-btn" type="button" title="顺序循环">
+        <button class="icon-btn mode-btn" id="player-mode-btn" type="button" data-i18n-title="index.029">
           <svg id="icon-mode-order" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
           <svg id="icon-mode-shuffle" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></svg>
           <svg id="icon-mode-one" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></svg>
         </button>
-        <button class="icon-btn" id="player-prev-btn" type="button" title="上一首">
+        <button class="icon-btn" id="player-prev-btn" type="button" data-i18n-title="index.030">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
         </button>
-        <button class="play-btn" id="player-play-btn" type="button" title="播放 / 暂停">
+        <button class="play-btn" id="player-play-btn" type="button" data-i18n-title="index.031">
           <svg id="icon-play" viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           <svg id="icon-pause" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" style="display:none"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
         </button>
-        <button class="icon-btn" id="player-next-btn" type="button" title="下一首">
+        <button class="icon-btn" id="player-next-btn" type="button" data-i18n-title="index.032">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 6h2v12h-2zm-2 6L5.5 6v12z"/></svg>
         </button>
         <div class="player-time">
@@ -187,17 +187,17 @@
       </div>
 
       <div class="player-options">
-        <button class="icon-btn player-opt-btn active" id="toggle-auto-next" type="button" title="连播：播完自动沿着当前队列/轨迹连播" aria-label="自动连播">
+        <button class="icon-btn player-opt-btn active" id="toggle-auto-next" type="button" data-i18n-title="index.033" data-i18n-aria-label="index.034">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12"/><path d="M4 12h10"/><path d="M4 18h7"/><path d="m16 14 4 3-4 3v-6Z"/></svg>
         </button>
         <div class="volume-wrap">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
-          <input id="player-volume" type="range" min="0" max="1" step="0.02" value="0.78" aria-label="音量" />
+          <input id="player-volume" type="range" min="0" max="1" step="0.02" value="0.78" data-i18n-aria-label="index.035" />
         </div>
-        <button class="icon-btn player-opt-btn" id="player-roam-btn" type="button" title="从当前歌曲开始漫游" aria-label="漫游" disabled>
+        <button class="icon-btn player-opt-btn" id="player-roam-btn" type="button" data-i18n-title="index.036" data-i18n-aria-label="index.010" disabled>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.6"/><circle cx="5.5" cy="6.5" r="1.8"/><circle cx="18.5" cy="7.5" r="1.8"/><circle cx="6.5" cy="18" r="1.8"/><circle cx="18" cy="17.5" r="1.8"/><path d="m7.2 7.8 3 2.7M16.8 8.7l-3 2M8 16.6l2.5-2.8M16.4 16.4l-2.6-2.7"/></svg>
         </button>
-        <button class="icon-btn player-opt-btn" id="player-detail-btn" type="button" title="展开/收起曲目档案" aria-label="曲目档案">
+        <button class="icon-btn player-opt-btn" id="player-detail-btn" type="button" data-i18n-title="index.037" data-i18n-aria-label="index.038">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
         </button>
       </div>
@@ -205,14 +205,14 @@
   </footer>
 
   <!-- Spotlight Command Palette -->
-  <dialog id="spotlight-modal" class="spotlight-dialog" aria-label="快速搜索">
+  <dialog id="spotlight-modal" class="spotlight-dialog" data-i18n-aria-label="index.039">
     <div class="spotlight-input-row">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="spotlight-input" type="text" role="combobox" aria-haspopup="grid" aria-controls="spotlight-results"
-        aria-expanded="true" aria-describedby="spotlight-foot" aria-label="搜索曲库" autocomplete="off" autofocus />
-      <button class="kbd-close" id="spotlight-close" type="button" aria-label="关闭搜索">Esc</button>
+        aria-expanded="true" aria-describedby="spotlight-foot" data-i18n-aria-label="index.040" autocomplete="off" autofocus />
+      <button class="kbd-close" id="spotlight-close" type="button" data-i18n-aria-label="index.041">Esc</button>
     </div>
-    <div id="spotlight-results" class="spotlight-results" role="grid" aria-label="匹配曲目"></div>
+    <div id="spotlight-results" class="spotlight-results" role="grid" data-i18n-aria-label="index.042"></div>
     <div id="spotlight-status" class="sp-status" role="status" hidden></div>
     <div id="spotlight-foot" class="spotlight-foot"></div>
   </dialog>

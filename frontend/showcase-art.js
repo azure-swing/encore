@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 /**
  * Screen-printed motion graphics for the almanac. Every drawing shares the
  * same set of Bézier strips, including the transition from polar to linear
@@ -33,7 +34,7 @@ const PAINTS = {
 export function scenePaint(art, part, index) {
   if (art === "split" && index === 1) return PAINTS.night;
   if (art === "pulse" && index === 1) return PAINTS.fast;
-  if (art === "tide" && ["忧郁", "平和", "惬意"].includes(part.title)) return PAINTS.cool;
+  if (art === "tide" && [trText("library.117"), trText("palette.005"), trText("library.118")].includes(part.title)) return PAINTS.cool;
   return PAINTS[art];
 }
 

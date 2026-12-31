@@ -1,3 +1,4 @@
+import { trText, htmlMsg, getLanguage } from "./i18n.js";
 import { extractSoftGalleryTint } from "./cover-tint.js";
 import { loading, reveal } from "./motion.js";
 import { inPlaylist } from "./library-results.js";
@@ -45,13 +46,13 @@ function comparisonCue(lead, track) {
   const bits = [];
   if (Number.isFinite(track.energy) && Number.isFinite(lead.energy)) {
     const de = track.energy - lead.energy;
-    if (de >= 0.55) bits.push("更有冲劲");
-    else if (de <= -0.55) bits.push("更舒缓");
+    if (de >= 0.55) bits.push(trText("discovery.001"));
+    else if (de <= -0.55) bits.push(trText("discovery.002"));
   }
   if (!bits.length && Number.isFinite(track.valence) && Number.isFinite(lead.valence)) {
     const dv = track.valence - lead.valence;
-    if (dv >= 0.55) bits.push("更明朗");
-    else if (dv <= -0.55) bits.push("更深沉");
+    if (dv >= 0.55) bits.push(trText("discovery.003"));
+    else if (dv <= -0.55) bits.push(trText("discovery.004"));
   }
   if (Number.isFinite(track.bpm) && track.bpm > 0 && Number.isFinite(lead.bpm) && lead.bpm > 0 && Math.abs(track.bpm - lead.bpm) >= 14) {
     bits.push(`${Math.round(track.bpm)} BPM`);
@@ -145,7 +146,7 @@ export class DiscoveryView {
     this.miniMapHits = [];
 
     if (!this.data) {
-      this.root.innerHTML = loading("正在挑选唱片…", "record");
+      this.root.innerHTML = loading(trText("discovery.005"), "record");
       return;
     }
     if (this.data.empty) {
@@ -155,10 +156,10 @@ export class DiscoveryView {
             <header class="disc-top">
               <div class="disc-top-left">
                 <h1 class="disc-page-title">${esc(this.playlist.name)}</h1>
-                <button class="disc-scope-clear" id="disc-clear-pl" type="button">返回全部曲库</button>
+                <button class="disc-scope-clear" id="disc-clear-pl" type="button">${htmlMsg("discovery.006")}</button>
               </div>
             </header>
-            <p class="muted" style="margin-top:24px;">这份歌单里还没有匹配到本地歌曲。</p>
+            <p class="muted" style="margin-top:24px;">${htmlMsg("discovery.007")}</p>
           </div>
         `;
         this.root.querySelector("#disc-clear-pl")?.addEventListener("click", () => this.cb.onClearPlaylist?.());
@@ -172,52 +173,50 @@ export class DiscoveryView {
     const hasFeature = features.length > 0;
     const lead = !hasFeature && shelf[0];
     const stats = this.cb.getMeta().stats;
-    const localNote = this.data.offline ? "暂时无法加载推荐专题，仍可浏览和播放本地歌曲。" :
-      !stats.tagged_count ? (stats.embedded_count ? "已开启听感漫游。分析标签后，还能按情绪和乐器找歌。" :
-        "现在就能听歌、搜索和收藏。想按情绪和乐器找歌，可以在曲库管理里分析听感。") : "";
+    const localNote = this.data.offline ? trText("discovery.008") :
+      !stats.tagged_count ? (stats.embedded_count ? trText("discovery.009") :
+        trText("discovery.010")) : "";
     const hasInsights = insights.length > 0;
 
     this.root.innerHTML = `
       <div class="disc-page">
-        ${
-          this.playlist
+        ${this.playlist
             ? `<header class="disc-top">
                  <div class="disc-top-left">
                    <h1 class="disc-page-title">${esc(this.playlist.name)}</h1>
-                   <span class="disc-scope-count tnum">${this.data.scope?.count || 0} 首</span>
-                   <button class="disc-scope-clear" id="disc-clear-pl" type="button">回到全部曲库</button>
+                   <span class="disc-scope-count tnum">${htmlMsg("library.026", this.data.scope?.count || 0)}</span>
+                   <button class="disc-scope-clear" id="disc-clear-pl" type="button">${htmlMsg("discovery.011")}</button>
                  </div>
                </header>`
-            : ""
-        }
+            : ""}
         ${lead ? `<section class="disc-feature-band disc-local">
           <div class="disc-local-art">
             <span class="disc-local-vinyl" aria-hidden="true"></span>
             <button type="button" class="disc-sleeve ${trackStateClass(lead.id)}" data-track-id="${lead.id}"
-              data-shelf-play="0" data-preview-id="${lead.id}" aria-label="播放或暂停《${esc(lead.title)}》">
+              data-shelf-play="0" data-preview-id="${lead.id}" aria-label="${htmlMsg("library.042", esc(lead.title))}">
               <img src="${esc(lead.cover_url)}" alt="">
               ${playBadgeHtml(lead.id)}
             </button>
           </div>
           <div class="disc-local-info">
-            <span class="disc-sec-kicker">本地曲库 · ${(this.data.scope?.count || shelf.length).toLocaleString("zh-CN")} 首</span>
-            <h1><button class="inline-link" data-inspect-id="${lead.id}" title="查看《${esc(lead.title)}》的档案">${esc(lead.title)}</button></h1>
+            <span class="disc-sec-kicker">${htmlMsg("discovery.013", (this.data.scope?.count || shelf.length).toLocaleString(getLanguage()))}</span>
+            <h1><button class="inline-link" data-inspect-id="${lead.id}" title="${htmlMsg("library.043", esc(lead.title))}">${esc(lead.title)}</button></h1>
             <div class="disc-local-byline">
               <button class="inline-link" data-artist-name="${esc(lead.artist)}">${esc(lead.artist)}</button>
               ${lead.duration_sec ? `<span class="mono">${fmtTime(lead.duration_sec)}</span>` : ""}
             </div>
             <div class="disc-local-actions">
               <button class="btn primary" data-shelf-play="0" data-track-id="${lead.id}" data-local-play></button>
-              <button class="btn" data-local-library>打开曲库</button>
+              <button class="btn" data-local-library>${htmlMsg("discovery.014")}</button>
             </div>
-            ${localNote ? `<p>${localNote} <button class="inline-link" data-local-manage>曲库管理 ↗</button></p>` : ""}
+            ${localNote ? `<p>${localNote} <button class="inline-link" data-local-manage>${htmlMsg("discovery.012")}</button></p>` : ""}
           </div>
         </section>` : ""}
         ${hasFeature ? `<section class="disc-section disc-feature-band" id="disc-feature-band"></section>` : ""}
         ${shelf.length > (lead ? 1 : 0) ? `<section class="disc-section disc-shelf-band" id="disc-shelf-band">
           <div class="disc-sec-head">
-            <h2 class="disc-sec-title">随手翻翻</h2>
-            ${shelf.length > 1 ? `<button class="disc-subtle-btn" id="disc-shelf-shuffle" type="button">${SHUFFLE_SVG}<span>换一批</span></button>` : ""}
+            <h2 class="disc-sec-title">${htmlMsg("discovery.016")}</h2>
+            ${shelf.length > 1 ? `<button class="disc-subtle-btn" id="disc-shelf-shuffle" type="button">${SHUFFLE_SVG}<span>${htmlMsg("discovery.015")}</span></button>` : ""}
           </div>
           <div class="disc-shelf-grid" id="disc-shelf-grid">${this._renderShelfCards(shelf, lead ? 1 : 0)}</div>
         </section>` : ""}
@@ -279,16 +278,14 @@ export class DiscoveryView {
 
     band.innerHTML = `
       <div class="disc-sec-head">
-        <span class="disc-sec-kicker">${feat.source === "curated" ? "声音特写 · 策展" : "声音特写"}</span>
-        ${
-          features.length > 1
+        <span class="disc-sec-kicker">${feat.source === "curated" ? trText("discovery.017") : trText("discovery.018")}</span>
+        ${features.length > 1
             ? `<div class="disc-pager">
                  <span class="disc-pager-num tnum">${pad(this.featureIdx + 1)} / ${pad(features.length)}</span>
-                 <button class="disc-pager-btn" data-feat-step="-1" type="button" aria-label="上一期特写">←</button>
-                 <button class="disc-pager-btn" data-feat-step="1" type="button" aria-label="下一期特写">→</button>
+                 <button class="disc-pager-btn" data-feat-step="-1" type="button" aria-label="${htmlMsg("discovery.019")}">←</button>
+                 <button class="disc-pager-btn" data-feat-step="1" type="button" aria-label="${htmlMsg("discovery.020")}">→</button>
                </div>`
-            : ""
-        }
+            : ""}
       </div>
 
       <div class="disc-feat-grid">
@@ -299,7 +296,7 @@ export class DiscoveryView {
             data-feat-play="0"
             data-track-id="${lead.id}"
             data-preview-id="${lead.id}"
-            aria-label="播放《${esc(lead.title)}》"
+            aria-label="${htmlMsg("selection.014", esc(lead.title))}"
           >
             <img src="${esc(lead.cover_url)}" alt="${esc(lead.title)}" />
             ${playBadgeHtml(lead.id)}
@@ -314,7 +311,7 @@ export class DiscoveryView {
           <div class="disc-feat-meta">
             <span>${esc(feat.label)}</span>
             <span class="disc-dot" aria-hidden="true">·</span>
-            <span class="tnum">曲库中有 ${feat.total} 首</span>
+            <span class="tnum">${htmlMsg("discovery.022", feat.total)}</span>
           </div>
           <h1 class="disc-feat-title">${esc(feat.title)}</h1>
           <p class="disc-feat-cue">${esc(feat.listening_cue)}</p>
@@ -322,17 +319,16 @@ export class DiscoveryView {
           <div class="disc-feat-acts">
             <button class="disc-play-set-btn" id="disc-feat-play-all" type="button">
               ${PLAY_SVG}
-              <span>连听这 ${tracks.length} 首</span>
+              <span>${htmlMsg("discovery.023", tracks.length)}</span>
             </button>
             <button class="disc-link-btn" id="disc-feat-open-all" type="button">
-              查看全部 <span class="tnum">${feat.total}</span> 首 →
+              ${htmlMsg("discovery.024")} <span class="tnum">${feat.total}</span> ${htmlMsg("discovery.025")}
             </button>
           </div>
 
-          ${
-            companions.length
+          ${companions.length
               ? `<div class="disc-feat-comps-wrap">
-                   <div class="disc-comps-label">换着对比听</div>
+                   <div class="disc-comps-label">${htmlMsg("discovery.021")}</div>
                    <div class="disc-feat-comps" style="--comp-cols:${Math.min(3, companions.length)}">
                      ${companions
                        .map((t, idx) => {
@@ -345,7 +341,7 @@ export class DiscoveryView {
                            data-feat-play="${idx + 1}"
                            data-track-id="${t.id}"
                            data-preview-id="${t.id}"
-                           aria-label="播放《${esc(t.title)}》"
+                           aria-label="${htmlMsg("selection.014", esc(t.title))}"
                          >
                            <img src="${esc(t.cover_url)}" alt="${esc(t.title)}" loading="lazy" />
                            ${playBadgeHtml(t.id)}
@@ -361,8 +357,7 @@ export class DiscoveryView {
                        .join("")}
                    </div>
                  </div>`
-              : ""
-          }
+              : ""}
         </div>
       </div>
     `;
@@ -417,7 +412,7 @@ export class DiscoveryView {
           data-shelf-play="${idx + offset}"
           data-track-id="${t.id}"
           data-preview-id="${t.id}"
-          aria-label="播放《${esc(t.title)}》"
+          aria-label="${htmlMsg("selection.014", esc(t.title))}"
         >
           <img src="${esc(t.cover_url)}" alt="${esc(t.title)}" loading="lazy" />
           ${playBadgeHtml(t.id)}
@@ -458,22 +453,20 @@ export class DiscoveryView {
 
     band.innerHTML = `
       <div class="disc-sec-head">
-        <h2 class="disc-sec-title">曲库一瞥</h2>
-        ${
-          insights.length > 1
+        <h2 class="disc-sec-title">${htmlMsg("discovery.030")}</h2>
+        ${insights.length > 1
             ? `<div class="disc-pager">
                  <span class="disc-pager-num tnum">${pad(this.insightIdx + 1)} / ${pad(insights.length)}</span>
-                 <button class="disc-pager-btn" data-ins-step="-1" type="button" aria-label="上一条洞察">←</button>
-                 <button class="disc-pager-btn" data-ins-step="1" type="button" aria-label="下一条洞察">→</button>
+                 <button class="disc-pager-btn" data-ins-step="-1" type="button" aria-label="${htmlMsg("discovery.026")}">←</button>
+                 <button class="disc-pager-btn" data-ins-step="1" type="button" aria-label="${htmlMsg("discovery.027")}">→</button>
                </div>`
-            : ""
-        }
+            : ""}
       </div>
 
       <div class="disc-insight-grid">
         <div class="disc-insight-visual">
           <div class="disc-mini-map-frame">
-            <canvas class="disc-mini-map" id="disc-mini-map" aria-label="曲库星图缩略分布"></canvas>
+            <canvas class="disc-mini-map" id="disc-mini-map" aria-label="${htmlMsg("discovery.029")}"></canvas>
             <span class="disc-mini-hover hidden" aria-hidden="true"></span>
             <div class="disc-mini-tip hidden" id="disc-mini-tip"></div>
           </div>
@@ -490,17 +483,16 @@ export class DiscoveryView {
                 )
                 .join("")}
             </div>
-            <button class="disc-link-btn sm" id="disc-ins-open-map" type="button">展开完整星图 ↗</button>
+            <button class="disc-link-btn sm" id="disc-ins-open-map" type="button">${htmlMsg("discovery.031")}</button>
           </div>
         </div>
 
         <div class="disc-insight-body">
-          <span class="disc-sec-kicker">${esc(ins.eyebrow || "曲库全貌")}</span>
+          <span class="disc-sec-kicker">${esc(ins.eyebrow || trText("discovery.028"))}</span>
           <h3 class="disc-insight-title">${esc(ins.title)}</h3>
           <p class="disc-insight-summary">${esc(ins.summary)}</p>
 
-          ${
-            hasPairs
+          ${hasPairs
               ? `<div class="disc-ins-pairs">
                    ${ins.pairs
                      .map(
@@ -508,7 +500,7 @@ export class DiscoveryView {
                      <div class="disc-ins-pair">
                        <div class="disc-ins-pair-row">
                          <div class="disc-ins-mini" data-ins-track-id="${pair.track_a.id}">
-                           <button class="disc-mini-cover ${trackStateClass(pair.track_a.id)}" type="button" data-pair-play="${idx}:a" data-track-id="${pair.track_a.id}" data-preview-id="${pair.track_a.id}" aria-label="播放《${esc(pair.track_a.title)}》">
+                           <button class="disc-mini-cover ${trackStateClass(pair.track_a.id)}" type="button" data-pair-play="${idx}:a" data-track-id="${pair.track_a.id}" data-preview-id="${pair.track_a.id}" aria-label="${htmlMsg("selection.014", esc(pair.track_a.title))}">
                              <img src="${esc(pair.track_a.cover_url)}" alt="" loading="lazy" />
                              ${playBadgeHtml(pair.track_a.id)}
                            </button>
@@ -519,7 +511,7 @@ export class DiscoveryView {
                          </div>
                          <span class="disc-pair-sep" aria-hidden="true">×</span>
                          <div class="disc-ins-mini" data-ins-track-id="${pair.track_b.id}">
-                           <button class="disc-mini-cover ${trackStateClass(pair.track_b.id)}" type="button" data-pair-play="${idx}:b" data-track-id="${pair.track_b.id}" data-preview-id="${pair.track_b.id}" aria-label="播放《${esc(pair.track_b.title)}》">
+                           <button class="disc-mini-cover ${trackStateClass(pair.track_b.id)}" type="button" data-pair-play="${idx}:b" data-track-id="${pair.track_b.id}" data-preview-id="${pair.track_b.id}" aria-label="${htmlMsg("selection.014", esc(pair.track_b.title))}">
                              <img src="${esc(pair.track_b.cover_url)}" alt="" loading="lazy" />
                              ${playBadgeHtml(pair.track_b.id)}
                            </button>
@@ -541,7 +533,7 @@ export class DiscoveryView {
                        (t, idx) => `
                      <div class="disc-ins-row" data-ins-track-id="${t.id}">
                        <span class="disc-ins-idx mono" aria-hidden="true">${idx + 1}</span>
-                       <button class="disc-mini-cover ${trackStateClass(t.id)}" type="button" data-ins-play="${idx}" data-track-id="${t.id}" data-preview-id="${t.id}" aria-label="播放《${esc(t.title)}》">
+                       <button class="disc-mini-cover ${trackStateClass(t.id)}" type="button" data-ins-play="${idx}" data-track-id="${t.id}" data-preview-id="${t.id}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
                          <img src="${esc(t.cover_url)}" alt="" loading="lazy" />
                          ${playBadgeHtml(t.id)}
                        </button>
@@ -554,16 +546,13 @@ export class DiscoveryView {
                    `
                      )
                      .join("")}
-                 </div>`
-          }
+                 </div>`}
 
           <div class="disc-insight-acts">
-            ${
-              ins.action
+            ${ins.action
                 ? `<button class="disc-link-btn" id="disc-ins-primary-act" type="button">${esc(ins.action.label)} →</button>`
-                : ""
-            }
-            <button class="disc-subtle-btn" id="disc-ins-showcase" type="button">浏览声音年鉴 ↗</button>
+                : ""}
+            <button class="disc-subtle-btn" id="disc-ins-showcase" type="button">${htmlMsg("discovery.032")}</button>
           </div>
         </div>
       </div>
@@ -890,7 +879,7 @@ export class DiscoveryView {
       el.classList.toggle("is-current", isCur);
       el.classList.toggle("is-playing", isCur && isPlaying);
       if (el.hasAttribute("data-local-play")) {
-        el.innerHTML = isCur && isPlaying ? PAUSE_SVG + "暂停" : PLAY_SVG + (isCur ? "继续播放" : "播放这首");
+        el.innerHTML = isCur && isPlaying ? PAUSE_SVG + trText("discovery.033") : PLAY_SVG + (isCur ? trText("discovery.034") : trText("discovery.035"));
       }
       const ic = el.querySelector(".disc-play-ic");
       if (ic) ic.innerHTML = isCur && isPlaying ? PAUSE_SVG : PLAY_SVG;

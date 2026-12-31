@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { api, esc } from "./utils.js";
 import { player } from "./player.js";
 
@@ -45,10 +46,10 @@ export class Spotlight {
     this.input.placeholder = placeholder;
     this.input.setAttribute("aria-label", placeholder);
     this.input.value = "";
-    const scope = this.playlist?.name || "全部曲库";
+    const scope = this.playlist?.name || trText("spotlight.001");
     this.dialog.querySelector("#spotlight-foot").innerHTML = `
       <span title="${esc(scope)}">${esc(scope)}</span>
-      <span>↑ ↓ 移动　Enter ${choose ? "选择" : "播放"}　Esc 关闭</span>`;
+      <span>${htmlMsg("spotlight.004", choose ? trText("spotlight.002") : trText("spotlight.003"))}</span>`;
     this.box.replaceChildren();
     this.dialog.showModal();
     this.input.focus();
@@ -73,11 +74,11 @@ export class Spotlight {
   async _search(serial) {
     const params = new URLSearchParams({ q: this.input.value.trim(), limit: "18" });
     if (this.playlist) params.set("playlist_id", this.playlist.id);
-    let items = [], notice = "没有找到匹配的歌曲";
+    let items = [], notice = trText("spotlight.005");
     try {
       items = (await api(`/api/search?${params}`)).items || [];
     } catch (err) {
-      notice = err.message || "搜索暂时不可用";
+      notice = err.message || trText("spotlight.006");
     }
     if (serial !== this.serial || !this.dialog.open) return;
     this.items = items;
@@ -99,9 +100,9 @@ export class Spotlight {
           </button>
         </div>
         <div class="sp-item-acts" role="gridcell">
-          ${this.choose ? '<span class="sp-select">选择</span>' : `
-            <button class="sp-act-btn" type="button" data-action="detail" title="打开歌曲详情">详情</button>
-            <button class="sp-act-btn" type="button" data-action="roam" title="从这首歌开始漫游">漫游</button>`}
+          ${this.choose ? `<span class="sp-select">${htmlMsg("spotlight.002")}</span>` : `
+            <button class="sp-act-btn" type="button" data-action="detail" title="${htmlMsg("spotlight.007")}">${htmlMsg("spotlight.009")}</button>
+            <button class="sp-act-btn" type="button" data-action="roam" title="${htmlMsg("spotlight.008")}">${htmlMsg("index.010")}</button>`}
         </div>
       </div>
     `).join("");

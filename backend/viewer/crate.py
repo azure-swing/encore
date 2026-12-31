@@ -7,6 +7,8 @@ selections with concise liner notes, bipolar mood profiles, and companion picks.
 
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import math
 import random
 from typing import Any
@@ -16,13 +18,14 @@ import numpy as np
 from viewer.engine import MusicEngine, seed_int
 from viewer.user_store import annotated_ids
 
-_NATIVE_AXIS_DEFS = (
-    ("axis_valence", "低沉", "明朗", "#5d87c9", "#d9a85c"),
-    ("axis_tension", "松弛", "紧绷", "#5e9fa8", "#cf7d6e"),
-    ("axis_warmth", "清冷", "温暖", "#6c8ec4", "#c9858d"),
-    ("axis_scale", "私密", "宏大", "#7c8496", "#9f82bf"),
-    ("axis_tone", "庄重", "俏皮", "#7587a6", "#d49c5a"),
-)
+def _native_axis_defs():
+    return (
+        ("axis_valence", msg("library.001"), msg("library.002"), "#5d87c9", "#d9a85c"),
+        ("axis_tension", msg("library.003"), msg("library.004"), "#5e9fa8", "#cf7d6e"),
+        ("axis_warmth", msg("library.005"), msg("library.006"), "#6c8ec4", "#c9858d"),
+        ("axis_scale", msg("library.007"), msg("library.008"), "#7c8496", "#9f82bf"),
+        ("axis_tone", msg("library.009"), msg("library.010"), "#7587a6", "#d49c5a"),
+    )
 
 
 def _track_mood_axes(eng: MusicEngine, idx: int) -> list[dict[str, Any]]:
@@ -30,11 +33,11 @@ def _track_mood_axes(eng: MusicEngine, idx: int) -> list[dict[str, Any]]:
         return []
     has_native = any(
         qid in eng.score_id_to_col and eng.score_present[idx, eng.score_id_to_col[qid]]
-        for qid, *_ in _NATIVE_AXIS_DEFS
+        for qid, *_ in _native_axis_defs()
     )
     if has_native:
         axes: list[dict[str, Any]] = []
-        for qid, left_lbl, right_lbl, lc, rc in _NATIVE_AXIS_DEFS:
+        for qid, left_lbl, right_lbl, lc, rc in _native_axis_defs():
             col = eng.score_id_to_col.get(qid)
             if col is None or not eng.score_present[idx, col]:
                 continue
@@ -116,22 +119,22 @@ def _compose_liner_note(eng: MusicEngine, idx: int, axes: list[dict[str, Any]], 
             if lbl != mood_word and abs(val - 2.5) >= 0.55:
                 second = lbl
                 break
-        phrases.append(f"气质偏{mood_word}而{second}" if second else f"底色偏{mood_word}")
+        phrases.append(msg("api.crate.001", mood_word, second) if second else msg("api.crate.002", mood_word))
     elif eng.top_moods[idx]:
-        phrases.append(f"带着「{eng.top_moods[idx][0]['name']}」的气息")
+        phrases.append(msg("api.crate.003", eng.top_moods[idx][0]['name']))
 
     if rare_tags:
         names = "」「".join(x["name"] for x in rare_tags[:2])
-        phrases.append(f"编曲里带有「{names}」")
+        phrases.append(msg("api.crate.004", names))
 
     scenes = eng.top_scenes[idx]
     if scenes and float(scenes[0]["score"]) >= 3.2:
-        phrases.append(f"适合{scenes[0]['name']}")
+        phrases.append(msg("api.crate.005", scenes[0]['name']))
     elif t.get("era_zh"):
-        phrases.append(f"听感偏「{t['era_zh']}」")
+        phrases.append(msg("api.crate.006", t['era_zh']))
 
     if not phrases:
-        return f"归属「{t['cluster_name']}」声域。"
+        return msg("api.crate.007", t['cluster_name'])
     return "，".join(phrases[:3]) + "。"
 
 
@@ -200,7 +203,7 @@ def _compute_scope_summary(
     # Average 5 mood axes + global reference
     avg_axes: list[dict[str, Any]] = []
     axis_leans: list[tuple[float, str, str]] = []
-    for qid, left_lbl, right_lbl, lc, rc in _NATIVE_AXIS_DEFS:
+    for qid, left_lbl, right_lbl, lc, rc in _native_axis_defs():
         col = eng.score_id_to_col.get(qid)
         if col is None:
             continue
@@ -236,23 +239,23 @@ def _compute_scope_summary(
     elec_mean = mean_score("electronic_ratio")
     vint_mean = mean_score("vintage_texture")
     if vint_mean is not None and vint_mean >= 2.65:
-        texture_word = "复古模拟质感"
+        texture_word = msg("api.crate.008")
     elif elec_mean is None:
         texture_word = ""
     elif elec_mean >= 3.25:
-        texture_word = "都市电子风味"
+        texture_word = msg("api.crate.009")
     elif elec_mean <= 1.85:
-        texture_word = "原声器乐本色"
+        texture_word = msg("api.crate.010")
     else:
-        texture_word = "原声与电子交融"
+        texture_word = msg("api.crate.011")
 
     mood = ""
     if len(axis_leans) >= 2 and axis_leans[0][0] >= 0.25:
         mood = axis_leans[0][1] + axis_leans[1][1]
     elif axis_leans and axis_leans[0][0] >= 0.15:
-        mood = f"偏{axis_leans[0][1]}"
+        mood = msg("api.crate.012", axis_leans[0][1])
     elif axis_leans:
-        mood = "平衡游移"
+        mood = msg("api.crate.013")
     persona_title = " · ".join(x for x in (mood, texture_word) if x)
 
     # Family spread / dispersion
@@ -270,11 +273,11 @@ def _compute_scope_summary(
         entropy = float(-np.sum(probs * np.log(probs + 1e-12)))
         norm_ent = entropy / max(math.log(min(len(eng.clusters) or 2, analyzed)), 1e-6)
         if norm_ent >= 0.78:
-            dispersion_label = "广域漫游"
+            dispersion_label = msg("api.crate.014")
         elif norm_ent >= 0.50:
-            dispersion_label = "多元平衡"
+            dispersion_label = msg("api.crate.015")
         else:
-            dispersion_label = "主题集中"
+            dispersion_label = msg("api.crate.016")
 
     # Rare signatures in this scope
     rare_sigs: list[dict[str, Any]] = []
@@ -299,11 +302,11 @@ def _compute_scope_summary(
     # Concise persona sentence
     bits: list[str] = []
     if avg_bpm:
-        bits.append(f"中位律动约 {int(avg_bpm)} BPM")
+        bits.append(msg("api.crate.017", int(avg_bpm)))
     if rare_sigs:
-        bits.append("高频出现「" + "」「".join(x["name"] for x in rare_sigs[:2]) + "」")
+        bits.append(msg("api.crate.018") + "」「".join(x["name"] for x in rare_sigs[:2]) + "」")
     if fam_n > 1:
-        bits.append(f"横跨 {fam_n} 个声音家族（{dispersion_label}）")
+        bits.append(msg("api.crate.019", fam_n, dispersion_label))
     persona_line = "，".join(bits) + "。" if bits else ""
 
     # Compact 2D star points for miniature archive-card constellation stamp
@@ -385,8 +388,8 @@ def _pick_curated_records(
             _add(
                 anchor_idx,
                 "anchor",
-                "宇宙重心",
-                "在声学向量空间里最贴近整批曲目几何中心的一张，几乎浓缩了这片曲库的听感底色。",
+                msg("showcase-poster.008"),
+                msg("api.crate.020"),
             )
 
             if len(pool) >= 2:
@@ -397,19 +400,19 @@ def _pick_curated_records(
                     _add(
                         out_idx,
                         "outlier",
-                        "星海孤星",
-                        "离你常规口味圆心最远的一张“边缘切片”，跳脱出主星云，却仍被你留在了架子上。",
+                        msg("showcase-poster.011"),
+                        msg("api.crate.021"),
                     )
     else:
-        _add(pool[0], "anchor", "馆藏首张", "从这张唱片开始翻阅你的声音图谱。")
+        _add(pool[0], "anchor", msg("api.crate.022"), msg("api.crate.023"))
 
     # 2. Bipolar & acoustic extremes (pick top candidates with gentle seed variety)
     extreme_specs = [
-        ("axis_valence", "low", "darkest", "沉静低谷", "情绪明暗轴最沉潜冷暗的一侧，适合关掉主灯静听。"),
-        ("axis_valence", "high", "brightest", "明朗光束", "旋律与和声最通透明亮的一张，整箱里的情绪光源。"),
-        ("axis_scale", "low", "intimate", "私密耳语", "声场最贴耳克制的一张，像在深夜小房间里的近距离独奏。"),
-        ("axis_scale", "high", "epic", "宏大格局", "编制与空间尺度最开阔的一张，铺开电影银幕般的声景。"),
-        ("vintage_texture", "high", "vintage", "模拟温润", "磁带饱和与年代颗粒感最浓郁的一张，自带旧黑胶的温热呼吸。"),
+        ("axis_valence", "low", "darkest", msg("api.crate.024"), msg("api.crate.025")),
+        ("axis_valence", "high", "brightest", msg("api.crate.026"), msg("api.crate.027")),
+        ("axis_scale", "low", "intimate", msg("api.crate.028"), msg("api.crate.029")),
+        ("axis_scale", "high", "epic", msg("api.crate.030"), msg("api.crate.031")),
+        ("vintage_texture", "high", "vintage", msg("api.crate.032"), msg("api.crate.033")),
     ]
     for qid, direction, role, kicker, desc in extreme_specs:
         if len(items) >= 9:
@@ -451,8 +454,8 @@ def _pick_curated_records(
             _add(
                 gem_idx,
                 "rare_gem",
-                "罕见指纹",
-                f"全库仅有 {rt['df']} 首带有清晰的「{rt['name']}」质感，这张是架子上藏得最深的稀有切片。",
+                msg("api.crate.034"),
+                msg("api.crate.035", rt['df'], rt['name']),
                 {"metric": rt["name"]},
             )
 
@@ -482,12 +485,12 @@ def _pick_curated_records(
         if best_pair is not None:
             _, a_idx, b_idx, exp = best_pair
             tb = eng.tracks[b_idx]
-            label = "跨界同魂" if exp.get("contrast_type") == "same_mood_diff_genre" else "同衣反心"
+            label = msg("api.crate.036") if exp.get("contrast_type") == "same_mood_diff_genre" else msg("api.crate.037")
             _add(
                 a_idx,
                 "contrast",
                 label,
-                f"与《{tb['title']}》构成奇妙对照：{exp.get('summary') or '风格与情绪拉开意想不到的张力。'}",
+                msg("api.crate.038", tb['title'], exp.get('summary') or msg("api.crate.060")),
                 {"pair_track": eng.brief_track(b_idx), "pair_reason": exp.get("short_reason", label)},
             )
 
@@ -503,8 +506,8 @@ def _pick_curated_records(
         _add(
             fast_idx,
             "tempo_peak",
-            "律动脉冲",
-            f"以 {fast_bpm:.0f} BPM 领跑全场速度线，是整箱唱片里心跳最疾骤的一张。",
+            msg("api.crate.039"),
+            msg("api.crate.040", format(fast_bpm, '.0f')),
             {"metric": f"{fast_bpm:.0f} BPM"},
         )
 
@@ -534,8 +537,8 @@ def _pick_curated_records(
                 _add(
                     rep_idx,
                     "family_flagship",
-                    "星域代表",
-                    f"「{c['name']}」声音家族的核心代表作（该家族共收录 {c['count']} 首）。",
+                    msg("api.crate.041"),
+                    msg("api.crate.042", c['name'], c['count']),
                 )
 
     # Attach sequential catalog numbers (NO. 01 / 12)
@@ -595,8 +598,8 @@ def build_crate_payload(
     fav_ids = annotated_ids(notes_map, eng.id_to_idx)
     top_clusters = sorted((c for c in eng.clusters if c["sound_count"]), key=lambda c: -c["sound_count"])[:12]
     shelves: list[dict[str, Any]] = [
-        {"kind": "all", "id": "all", "label": "全库翻箱", "count": eng.n, "color": "#d9a85c"},
-        {"kind": "favorites", "id": "favorites", "label": "收藏与手记", "count": len(fav_ids), "color": "#cf7d6e"},
+        {"kind": "all", "id": "all", "label": msg("api.crate.043"), "count": eng.n, "color": "#d9a85c"},
+        {"kind": "favorites", "id": "favorites", "label": msg("api.crate.044"), "count": len(fav_ids), "color": "#cf7d6e"},
     ]
     for c in top_clusters:
         shelves.append(
@@ -633,8 +636,8 @@ def build_crate_payload(
             "summary": _compute_scope_summary(
                 eng,
                 [],
-                shelf_title="唱片架尚空",
-                shelf_subtitle="先在「曲库管理」扫描并标注曲目",
+                shelf_title=msg("api.crate.045"),
+                shelf_subtitle=msg("api.crate.046"),
             ),
             "records": [],
         }
@@ -651,7 +654,7 @@ def build_crate_payload(
     records: list[dict[str, Any]] = []
     summary_indices: list[int] = []
     total_in_shelf = 0
-    title = "全库翻箱"
+    title = msg("api.crate.043")
     subtitle = ""
 
     if shelf == "curated":
@@ -660,8 +663,8 @@ def build_crate_payload(
         curated = _pick_curated_records(eng, base_pool, feat_space, notes_map=notes_map, seed=seed)
         total_in_shelf = len(curated)
         records = curated[offset : offset + limit]
-        title = f"馆藏策展 · {scoped_pl['name']}" if scoped_pl else "馆藏策展 · 声音图鉴"
-        subtitle = f"精选 {total_in_shelf} 张代表切片 · 选自 {len(base_pool)} 首"
+        title = msg("api.crate.047", scoped_pl['name']) if scoped_pl else msg("crate-card.002")
+        subtitle = msg("api.crate.048", total_in_shelf, len(base_pool))
 
     elif shelf == "cluster" and shelf_id.isdigit():
         cid = int(shelf_id)
@@ -684,8 +687,8 @@ def build_crate_payload(
         total_in_shelf = len(members)
         page = members[offset : offset + limit]
         records = [_serialize_record(eng, i, notes_map=notes_map) for i in page]
-        title = cluster_meta["name"] if cluster_meta else f"声音家族 #{cid}"
-        subtitle = f"共 {total_in_shelf} 张 · 声音家族"
+        title = cluster_meta["name"] if cluster_meta else msg("api.home.133", cid)
+        subtitle = msg("api.crate.049", total_in_shelf)
 
     elif shelf == "playlist" and shelf_id.isdigit():
         pl = pl_lookup.get(int(shelf_id))
@@ -702,8 +705,8 @@ def build_crate_payload(
         total_in_shelf = len(members)
         page = members[offset : offset + limit]
         records = [_serialize_record(eng, i, notes_map=notes_map) for i in page]
-        title = pl["name"] if pl else "导入歌单"
-        subtitle = f"共 {total_in_shelf} 张 · 歌单黑胶箱"
+        title = pl["name"] if pl else msg("manage.047")
+        subtitle = msg("api.crate.050", total_in_shelf)
 
     elif shelf == "favorites":
         shelf_id = "favorites"
@@ -716,8 +719,8 @@ def build_crate_payload(
         total_in_shelf = len(members)
         page = members[offset : offset + limit]
         records = [_serialize_record(eng, i, notes_map=notes_map) for i in page]
-        title = "收藏与手记"
-        subtitle = f"共 {total_in_shelf} 张收藏与备注唱片"
+        title = msg("api.crate.044")
+        subtitle = msg("api.crate.051", total_in_shelf)
 
     else:
         # Default ('all' or 'shuffle'): full library interleaved shuffle, endlessly paginated
@@ -729,11 +732,11 @@ def build_crate_payload(
         page = ordered[offset : offset + limit]
         records = [_serialize_record(eng, i, notes_map=notes_map) for i in page]
         if scoped_pl:
-            title = f"全箱翻听 · {scoped_pl['name']}"
-            subtitle = f"共 {total_in_shelf} 张 · 歌单无限翻箱"
+            title = msg("api.crate.052", scoped_pl['name'])
+            subtitle = msg("api.crate.053", total_in_shelf)
         else:
-            title = "全库翻箱"
-            subtitle = f"共 {total_in_shelf} 张" + (" · 随机翻阅" if total_in_shelf > 1 else "")
+            title = msg("api.crate.043")
+            subtitle = msg("api.crate.054", total_in_shelf) + (msg("api.crate.055") if total_in_shelf > 1 else "")
 
     next_offset = offset + len(records)
     has_more = next_offset < total_in_shelf
@@ -777,9 +780,9 @@ def build_related_sleeves(
     seen: set[int] = {track_id}
     picks: list[dict[str, Any]] = []
     specs = (
-        ("hybrid", "听感同频"),
-        ("timbre", "同款音色"),
-        ("contrast", "跨界反差"),
+        ("hybrid", msg("api.crate.056")),
+        ("timbre", msg("api.crate.057")),
+        ("contrast", msg("api.crate.058")),
     )
     for lens, angle_label in specs:
         res = eng.get_neighbors(
@@ -811,7 +814,7 @@ def build_related_sleeves(
         basis = nb["explain"].get("basis")
         rec["relation"] = {
             "lens": lens,
-            "label": {"local": "本地曲库", "vector": "音频向量"}.get(basis, angle_label),
+            "label": {"local": msg("manage.076"), "vector": msg("api.crate.059")}.get(basis, angle_label),
             "short_reason": nb["explain"].get("short_reason", ""),
             "summary": nb["explain"].get("summary", ""),
             "affinity": nb.get("affinity", 0),

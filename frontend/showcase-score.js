@@ -1,9 +1,10 @@
+import { trText, onLanguage, getLanguage } from "./i18n.js";
 /**
  * Turn the existing /api/showcase response into a sequence of listening cues.
  * Each part owns exactly one excerpt. Timing is in groups of four beats, with
  * a reading-time floor for quick songs and a ceiling for slow ones.
  */
-export const formatCount = (value) => Number(value || 0).toLocaleString("zh-CN");
+export const formatCount = (value) => Number(value || 0).toLocaleString(getLanguage());
 export const pad = (value) => String(value).padStart(2, "0");
 
 export function excerptSeconds(track, short = false) {
@@ -25,33 +26,34 @@ export function collectionSummary(data) {
   const bpm = data.overview.median_bpm;
   const timbre = data.obsessions?.signatures?.[0];
   const facts = [
-    mood && `「${mood.key}」占 ${mood.pct}%`,
-    bpm && `中位速度 ${bpm} BPM`,
-    timbre && `${formatCount(timbre.count)} 首歌带有「${timbre.name}」`,
+    mood && trText("showcase-score.001", mood.key, mood.pct),
+    bpm && trText("showcase-score.002", bpm),
+    timbre && trText("showcase-score.003", formatCount(timbre.count), timbre.name),
   ].filter(Boolean);
-  return facts.length ? facts.join("，") + "。" : `共 ${formatCount(data.overview.track_count)} 首歌。`;
+  return facts.length ? facts.join("，") + "。" : trText("showcase-score.004", formatCount(data.overview.track_count));
 }
 
-const TIMBRE_HINT = {
-  prod_dry_intimate: "听听人声离你有多近，尾音有没有在房间里散开。",
-  inst_grand_piano: "从琴键落下的那一瞬，听到最后一点余音。",
-  inst_analog_pad: "把注意力放到旋律背后，听铺开的长音如何起伏。",
-  inst_acoustic_guitar: "听钢弦被拨响的那一下。亮亮的音头过后，还有多少余音？",
-  inst_nylon_guitar: "听听尼龙弦圆润的音头，手指换弦时有没有细小的摩擦声？",
-  inst_strings_swell: "听弦乐从旋律背后慢慢升起来，哪一刻盖过了其他声音？",
-  inst_brass_section: "留心铜管一起吹响的瞬间，它在跟着主旋律走，还是在回应它？",
-  inst_clean_eguitar: "听拨弦时清亮的音头，再听它慢慢淡下去。",
-  inst_overdrive_guitar: "留意电吉他边缘的毛刺。音符拉长后，能听到几层声音？",
-  voc_raspy: "听一听嗓音里粗粝的颗粒，尤其是每一句快要唱完的时候。",
-  voc_breathy_whisper: "靠近一点，分辨气息和真正唱出音高的部分。",
-  voc_spoken_word: "听人说话时停顿的地方。哪几个字刚好落在鼓点上？",
-  voc_falsetto: "在人声往高处走的时候，听一听音色有没有变轻。",
-  prod_sidechain: "跟着底鼓听一遍，留意其他声音怎样让出空间。",
-  prod_wall_of_sound: "听一层层叠起来的声音，还能把最初那条旋律单独听出来吗？",
-  prod_unplugged: "听听乐器自然的起音和收尾，留意每个音之间的空隙。",
-  inst_music_box: "找一找那些像八音盒或钢片琴一样清脆的高音。",
-  inst_chiptune_wave: "听听旋律里一颗一颗、像老游戏机发出的电子音。",
-};
+let TIMBRE_HINT;
+onLanguage(() => { TIMBRE_HINT = {
+  prod_dry_intimate: trText("showcase-score.005"),
+  inst_grand_piano: trText("showcase-score.006"),
+  inst_analog_pad: trText("showcase-score.007"),
+  inst_acoustic_guitar: trText("showcase-score.008"),
+  inst_nylon_guitar: trText("showcase-score.009"),
+  inst_strings_swell: trText("showcase-score.010"),
+  inst_brass_section: trText("showcase-score.011"),
+  inst_clean_eguitar: trText("showcase-score.012"),
+  inst_overdrive_guitar: trText("showcase-score.013"),
+  voc_raspy: trText("showcase-score.014"),
+  voc_breathy_whisper: trText("showcase-score.015"),
+  voc_spoken_word: trText("showcase-score.016"),
+  voc_falsetto: trText("showcase-score.017"),
+  prod_sidechain: trText("showcase-score.018"),
+  prod_wall_of_sound: trText("showcase-score.019"),
+  prod_unplugged: trText("showcase-score.020"),
+  inst_music_box: trText("showcase-score.021"),
+  inst_chiptune_wave: trText("showcase-score.022"),
+}; });
 
 function listeningCue(track) {
   const tag = track.top_tags?.find(t => TIMBRE_HINT[t.id]);
@@ -61,13 +63,13 @@ function listeningCue(track) {
 function contrastParts(pair) {
   const sameMood = pair.kind === "same_mood_diff_genre";
   const shared = pair.explain?.shared?.find(x => x.kind === "tag")?.label;
-  const lines = sameMood ? ["记住这感觉", "曲风变了"] : ["先听伴奏", "情绪变了"];
+  const lines = sameMood ? [trText("showcase-score.023"), trText("showcase-score.024")] : [trText("showcase-score.025"), trText("showcase-score.026")];
   const hints = sameMood
-    ? ["听完这段，给它的情绪找一个词。", "换了一套配器，你还会用刚才那个词吗？"]
-    : ["记住伴奏里最显眼的一件乐器。", "伴奏里有熟悉的声音，情绪却走向了另一端。"];
+    ? [trText("showcase-score.027"), trText("showcase-score.028")]
+    : [trText("showcase-score.029"), trText("showcase-score.030")];
   return [pair.track_a, pair.track_b].map((track, i) => ({
     track, title: lines[i], label: i ? "B" : "A",
-    prelude: shared ? `两首歌都有「${shared}」` : sameMood ? "不同曲风，相近情绪" : "相似曲风，两种情绪",
+    prelude: shared ? trText("showcase-score.031", shared) : sameMood ? trText("showcase-score.032") : trText("showcase-score.033"),
     text: listeningCue(track) || hints[i],
   }));
 }
@@ -81,24 +83,24 @@ function linkCue(prev, next, lastTitle) {
   const sound = shared.find(t => /^(inst|prod|voc)_/.test(t.id));
   if (sound) return {
     title: sound.name,
-    text: TIMBRE_HINT[sound.id] || "听听刚才那首歌里的这个细节，在这里又出现在哪里。",
+    text: TIMBRE_HINT[sound.id] || trText("showcase-score.034"),
   };
-  if (prev.language_zh && !prev.language_zh.includes("无词") && next.language_zh?.includes("无词")) {
-    return { title: "歌声退场", text: "从有歌词到无词，听听这一次是谁接过了旋律。" };
+  if (prev.language_zh && !prev.language_zh.includes(trText("showcase-score.035")) && next.language_zh?.includes(trText("showcase-score.035"))) {
+    return { title: trText("showcase-score.036"), text: trText("showcase-score.037") };
   }
   const mood = shared.find(t => t.id.startsWith("mood_"));
-  if (mood) return { title: mood.name, text: "换了首歌，刚才的情绪有没有跟过来？" };
+  if (mood) return { title: mood.name, text: trText("showcase-score.038") };
   if (Math.abs(next.energy - prev.energy) >= 0.35) return {
-    title: next.energy > prev.energy ? "能量上扬" : "缓了下来",
-    text: next.energy > prev.energy ? "让声音更有冲劲的，是更重的鼓点，还是更密的伴奏？"
-      : "哪件乐器先退到了后面？留意旋律周围多出来的空间。",
+    title: next.energy > prev.energy ? trText("showcase-score.039") : trText("showcase-score.040"),
+    text: next.energy > prev.energy ? trText("showcase-score.041")
+      : trText("showcase-score.042"),
   };
-  if (shared.length) return { title: shared[0].name, text: "相邻两首都有这个特征。试着听出它们各自的处理。" };
+  if (shared.length) return { title: shared[0].name, text: trText("showcase-score.043") };
   if (next.bpm && prev.bpm && Math.abs(next.bpm - prev.bpm) >= 8) return {
-    title: next.bpm > prev.bpm ? "加快脚步" : "放慢脚步",
-    text: `从 ${Math.round(prev.bpm)} 到 ${Math.round(next.bpm)} BPM。用刚才的速度打拍子，还跟得上吗？`,
+    title: next.bpm > prev.bpm ? trText("showcase-score.044") : trText("showcase-score.045"),
+    text: trText("showcase-score.046", Math.round(prev.bpm), Math.round(next.bpm)),
   };
-  return { title: "接过旋律", text: "上一首刚刚淡去。哪种声音让这两首连在了一起？" };
+  return { title: trText("showcase-score.047"), text: trText("showcase-score.048") };
 }
 
 function bridgeParts(bridge) {
@@ -108,11 +110,11 @@ function bridgeParts(bridge) {
     let cue;
     if (!i) {
       const end = steps.at(-1).title;
-      cue = { title: "从这里出发", text: end.length <= 24
-        ? `终点是《${end}》。听听这 ${steps.length} 首歌怎样一步步靠近它。`
-        : `把相隔很远的两种声音连起来。这趟旅程，一共 ${steps.length} 首歌。` };
+      cue = { title: trText("showcase-score.049"), text: end.length <= 24
+        ? trText("showcase-score.050", end, steps.length)
+        : trText("showcase-score.051", steps.length) };
     } else if (i === steps.length - 1) {
-      cue = { title: "抵达另一端", text: "回想起点，你能听出曲风是在哪一首悄悄转向的吗？" };
+      cue = { title: trText("showcase-score.052"), text: trText("showcase-score.053") };
     } else cue = linkCue(steps[i - 1], track, parts.at(-1).title);
     parts.push({ track, label: pad(i + 1), short: steps.length > 3, ...cue });
   }
@@ -155,12 +157,12 @@ export function buildChapters(data) {
   const contrasts = data.contrasts || {};
   const pair = contrasts.same_mood_diff_genre || contrasts.same_genre_diff_mood;
   const opening = ov.bgm_track || anchor?.track || data.highlight_tracks?.[0];
-  const hours = ov.total_hours >= 1 ? `${formatCount(ov.total_hours)} 小时`
-    : `${Math.ceil((ov.total_duration_sec || 0) / 60)} 分钟`;
+  const hours = ov.total_hours >= 1 ? trText("library-display.001", formatCount(ov.total_hours))
+    : trText("library-display.002", Math.ceil((ov.total_duration_sec || 0) / 60));
   let chapters = [
-    chapter("overview", "序曲", "bloom", [{
-      track: opening, number: formatCount(ov.track_count), unit: "首歌",
-      text: `从头听到尾，要 ${hours}。${ov.track_count > 1 ? "先从最能代表这份收藏的一首听起。" : ""}`,
+    chapter("overview", trText("showcase-score.054"), "bloom", [{
+      track: opening, number: formatCount(ov.track_count), unit: trText("showcase-score.055"),
+      text: trText("showcase-score.057", hours, ov.track_count > 1 ? trText("showcase-score.056") : ""),
     }], { hours }),
   ];
 
@@ -170,51 +172,51 @@ export function buildChapters(data) {
     const parts = families.slice(0, 3).map((family, i) => ({
       track: family.rep_track, title: family.name.split(" · ").at(-1),
       label: pad(i + 1), short: families.length > 1,
-      text: `${formatCount(family.count)} 首歌，占这份收藏的 ${family.pct}%。${family.name.includes(" · ") ? `这一组的关键词是「${family.name.split(" · ")[0]}」。` : ""}`,
+      text: trText("showcase-score.059", formatCount(family.count), family.pct, family.name.includes(" · ") ? trText("showcase-score.058", family.name.split(" · ")[0]) : ""),
     }));
-    chapters.push(chapter("genres", "曲风", "fan", parts, { count: ov.family_count }));
+    chapters.push(chapter("genres", trText("showcase-score.060"), "fan", parts, { count: ov.family_count }));
   }
   if (!solo && dom?.rep_track) {
-    chapters.push(chapter("climate", "情绪", "tide", [{
+    chapters.push(chapter("climate", trText("library.045"), "tide", [{
       track: dom.rep_track, title: dom.key,
-      text: `${formatCount(dom.count)} 首歌落在「${dom.desc}」这一侧，占这份收藏的 ${dom.pct}%。`,
+      text: trText("showcase-score.061", formatCount(dom.count), dom.desc, dom.pct),
       share: dom.pct,
     }]));
   }
   if (hottest?.track && darkest?.track && hottest.track.id !== darkest.track.id) {
-    chapters.push(chapter("duel", "两极", "split", [
-      { track: hottest.track, title: "再亮一点", label: "A", prelude: "能量与明朗度综合最高",
-        text: listeningCue(hottest.track) || "先听最热烈的一首。留意旋律和节奏是怎样一起把情绪推高的。" },
-      { track: darkest.track, title: "沉下来", label: "B", prelude: "明朗度最低的一端",
-        text: listeningCue(darkest.track) || "换到另一端。听听刚才那股冲劲，变成了什么。" },
+    chapters.push(chapter("duel", trText("showcase-score.062"), "split", [
+      { track: hottest.track, title: trText("showcase-score.063"), label: "A", prelude: trText("showcase-score.064"),
+        text: listeningCue(hottest.track) || trText("showcase-score.065") },
+      { track: darkest.track, title: trText("showcase-score.066"), label: "B", prelude: trText("showcase-score.067"),
+        text: listeningCue(darkest.track) || trText("showcase-score.068") },
     ]));
   }
 
   const extremes = solo ? [] : data.extremes || [];
-  const fast = extremes.find(x => x.kicker === "心跳最快")?.track;
-  const slow = extremes.find(x => x.kicker === "心跳最缓")?.track;
+  const fast = extremes.find(x => x.kicker === trText("showcase-score.069"))?.track;
+  const slow = extremes.find(x => x.kicker === trText("showcase-score.070"))?.track;
   if (slow?.bpm && fast?.bpm && Math.round(slow.bpm) < Math.round(fast.bpm)) {
     const parts = [slow, fast].map((track, i) => ({
-      track, label: i ? "最快" : "最慢", number: String(Math.round(track.bpm)), unit: "BPM",
-      text: `${i ? "同样数四拍，这次只需" : "跟着最慢的一首数四拍，大约要"} ${(240 / track.bpm).toFixed(1)} 秒。`,
+      track, label: i ? trText("showcase-score.071") : trText("showcase-score.072"), number: String(Math.round(track.bpm)), unit: "BPM",
+      text: trText("showcase-score.075", i ? trText("showcase-score.073") : trText("showcase-score.074"), (240 / track.bpm).toFixed(1)),
     }));
-    chapters.push(chapter("extremes", "速度", "pulse", parts));
+    chapters.push(chapter("extremes", trText("library.020"), "pulse", parts));
   } else if (extremes.length) {
-    const field = extremes.filter(x => x.track && !["心跳最快", "心跳最缓"].includes(x.kicker));
+    const field = extremes.filter(x => x.track && ![trText("showcase-score.069"), trText("showcase-score.070")].includes(x.kicker));
     const samples = field.filter((x, i) => field.findIndex(y => y.track.id === x.track.id) === i);
-    if (samples.length) chapters.push(chapter("extremes", "声场", "strings", samples.slice(0, 2).map((x, i) => ({
+    if (samples.length) chapters.push(chapter("extremes", trText("charts.016"), "strings", samples.slice(0, 2).map((x, i) => ({
       track: x.track, title: x.kicker, label: pad(i + 1), text: x.desc,
     }))));
   }
   if (pair?.track_a && pair.track_b && pair.track_a.id !== pair.track_b.id) {
-    chapters.push(chapter("contrasts", "反差", "weave", contrastParts(pair)));
+    chapters.push(chapter("contrasts", trText("showcase-score.076"), "weave", contrastParts(pair)));
   }
   if (outlier?.track && anchor?.track && outlier.track.id !== anchor.track.id) {
-    chapters.push(chapter("poles", "中心与边缘", "orbit", [
-      { track: anchor.track, label: "中心", title: "回到原点", short: true,
-        text: "还记得开场的这首吗？它的声音特征最接近这份收藏的平均值。" },
-      { track: outlier.track, label: "边缘", title: "离群的一首",
-        prelude: "离听感中心最远", text: listeningCue(outlier.track) || "听听它和开场那首，究竟差在哪儿。" },
+    chapters.push(chapter("poles", trText("showcase-score.077"), "orbit", [
+      { track: anchor.track, label: trText("showcase-details.064"), title: trText("showcase-score.078"), short: true,
+        text: trText("showcase-score.079") },
+      { track: outlier.track, label: trText("showcase-score.080"), title: trText("showcase-score.081"),
+        prelude: trText("showcase-score.082"), text: listeningCue(outlier.track) || trText("showcase-score.083") },
     ], { points: data.center_and_edge.star_points || [] }));
   }
   const signature = data.obsessions?.signatures?.find(s => s.samples?.length);
@@ -222,24 +224,24 @@ export function buildChapters(data) {
   if (!solo && signature) {
     const parts = unique(signature.samples).map((track, i) => ({
       track, title: signature.name, label: i ? "B" : "A",
-      text: i ? "换一首歌，再找一次刚才听到的细节。" :
-        TIMBRE_HINT[signature.id] || `有 ${formatCount(signature.count)} 首歌带有这个特征。听听它藏在旋律里，还是伴奏里。`,
+      text: i ? trText("showcase-score.084") :
+        TIMBRE_HINT[signature.id] || trText("showcase-score.085", formatCount(signature.count)),
     }));
-    chapters.push(chapter("obsessions", "音色", "strings", parts, { signature }));
+    chapters.push(chapter("obsessions", trText("showcase-score.086"), "strings", parts, { signature }));
   } else if (!solo && scene) {
-    chapters.push(chapter("obsessions", "场景", "strings", [{
-      track: scene.rep_track, title: scene.name, text: "闭上眼睛，这些声音会把你带到哪里？",
+    chapters.push(chapter("obsessions", trText("sound-filters.008"), "strings", [{
+      track: scene.rep_track, title: scene.name, text: trText("showcase-score.087"),
     }]));
   }
   const compact = ov.track_count < 8;
   if (compact && opening) chapters = compactChapters(chapters);
-  const [title, texture] = String(ov.persona_title || "声音年鉴").split(" · ");
+  const [title, texture] = String(ov.persona_title || trText("index.012")).split(" · ");
   const recap = {
     recap: true, title, texture, art: "coda",
-    stats: [`${formatCount(ov.track_count)} 首歌`, `${formatCount(ov.family_count)} 个声音家族`,
-      ov.median_bpm ? `中位速度 ${ov.median_bpm} BPM` : hours],
+    stats: [trText("showcase-score.088", formatCount(ov.track_count)), trText("showcase-score.089", formatCount(ov.family_count)),
+      ov.median_bpm ? trText("showcase-score.002", ov.median_bpm) : hours],
   };
-  chapters.push(chapter("finale", "自由探索", "coda", [recap]));
+  chapters.push(chapter("finale", trText("showcase-score.090"), "coda", [recap]));
   return chapters;
 }
 
@@ -249,16 +251,16 @@ function buildEncore(card) {
   let art;
   if (card.kind === "contrast_pair" && card.track_a && card.track_b) {
     parts = [card.track_a, card.track_b].map((track, i) => ({
-      track, label: i ? "B" : "A", title: card.kicker?.split(" · ").at(-1) || "反差",
+      track, label: i ? "B" : "A", title: card.kicker?.split(" · ").at(-1) || trText("showcase-score.076"),
       text: card.subtitle,
     }));
     art = "weave";
   } else if (card.kind === "gem_spotlight" && card.track) {
     // Rare tags also include genres and production techniques.
     const tag = card.kicker?.match(/「(.+?)」/)?.[1];
-    parts = [{ track: card.track, title: tag || "少见的声音", text: card.subtitle, label: "01" },
-      ...(card.companions || []).map((c, i) => ({ track: c.track, title: "相近的声音", label: pad(i + 2),
-        text: c.reason || `这首和《${card.track.title}》有什么相似之处？` }))];
+    parts = [{ track: card.track, title: tag || trText("showcase-score.091"), text: card.subtitle, label: "01" },
+      ...(card.companions || []).map((c, i) => ({ track: c.track, title: trText("showcase-score.092"), label: pad(i + 2),
+        text: c.reason || trText("showcase-score.093", card.track.title) }))];
     art = "strings";
   } else if (card.kind === "mini_bridge" && card.bridge?.steps?.length >= 2) {
     parts = bridgeParts(card.bridge);
@@ -272,18 +274,18 @@ function buildEncore(card) {
 export function buildTopics(data) {
   if (data.overview.track_count < 2) return [];
   const topics = [
-    ["gem_spotlight", "深藏的好歌", "收藏里少见的声音"],
-    ["obsessions", "编曲的细节", "听听旋律背后"],
-    ["contrast_pair", "意外的相似", "两首歌的共同点"],
-    ["poles", "风格的边界", "从中心到最远处"],
-    ["mini_bridge", "音乐的桥梁", "沿途听见曲风转弯"],
+    ["gem_spotlight", trText("showcase-score.094"), trText("showcase-score.095")],
+    ["obsessions", trText("showcase-score.096"), trText("showcase-score.097")],
+    ["contrast_pair", trText("showcase-score.098"), trText("showcase-score.099")],
+    ["poles", trText("showcase-score.100"), trText("showcase-score.101")],
+    ["mini_bridge", trText("showcase-score.102"), trText("showcase-score.103")],
   ].map(([id, name, hint]) => ({ id, name, hint, groups: [], selected: 0 }));
   const [, arrangements, pairs, edge, bridge] = topics;
   for (const signature of data.obsessions?.signatures || []) {
     const parts = unique(signature.samples || []).map((track, i) => ({
       track, title: signature.name, label: pad(i + 1),
-      text: i ? `在《${track.title}》里，这种声音更靠前，还是藏在伴奏里？` :
-        TIMBRE_HINT[signature.id] || `这份收藏里有 ${formatCount(signature.count)} 首歌带有「${signature.name}」。`,
+      text: i ? trText("showcase-score.104", track.title) :
+        TIMBRE_HINT[signature.id] || trText("showcase-score.105", formatCount(signature.count), signature.name),
     }));
     if (parts.length) arrangements.groups.push(chapter("obsessions", arrangements.name, "strings", parts, { signature }));
   }
@@ -297,15 +299,15 @@ export function buildTopics(data) {
   const { anchor, outlier, star_points } = data.center_and_edge || {};
   if (anchor?.track && outlier?.track && anchor.track.id !== outlier.track.id) {
     edge.groups.push(chapter("poles", edge.name, "orbit", [
-      { track: anchor.track, label: "中心", title: "听感的中心", text: "这首歌最接近整份收藏的平均听感。记住它的音色和节奏。" },
-      { track: outlier.track, label: "边缘", title: "最远的一首", text: listeningCue(outlier.track) || "离开熟悉的声音，最先变的是节奏、人声，还是配器？" },
+      { track: anchor.track, label: trText("showcase-details.064"), title: trText("showcase-score.106"), text: trText("showcase-score.107") },
+      { track: outlier.track, label: trText("showcase-score.080"), title: trText("showcase-score.108"), text: listeningCue(outlier.track) || trText("showcase-score.109") },
     ], { points: star_points || [] }));
   }
   if (data.bridge?.steps?.length >= 2) {
     const steps = data.bridge.steps;
     bridge.groups.push(buildEncore({
       kind: bridge.id, bridge: data.bridge, kicker: bridge.name,
-      title: `从《${steps[0].title}》到《${steps.at(-1).title}》`, subtitle: `沿途共 ${steps.length} 站`,
+      title: trText("showcase-score.110", steps[0].title, steps.at(-1).title), subtitle: trText("showcase-score.111", steps.length),
     }));
   }
   return topics;

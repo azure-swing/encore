@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 import { player } from "./player.js";
 
 // Use the temporary preview channel. A/B switches must never replace the current queue.
@@ -46,7 +47,7 @@ class Audition {
       const active = this.track?.id === Number(el.dataset.audition);
       el.setAttribute("aria-pressed", active);
       const label = el.querySelector("[data-audition-label]");
-      if (label) label.textContent = active ? "停止" : "试听";
+      if (label) label.textContent = active ? trText("audition.001") : trText("audition.002");
     }
   }
 }

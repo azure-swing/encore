@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import importlib.util
 import os
 import re
@@ -121,7 +123,7 @@ def task_active() -> bool:
 
 def _require_idle() -> None:
     if task_active():
-        raise HTTPException(409, "任务进行中，请等待或停止后再操作")
+        raise HTTPException(409, msg("api.control.001"))
 
 
 def _db_inventory(db_path: Path = DEFAULT_DB_PATH) -> dict:
@@ -181,7 +183,7 @@ def control_status(request: Request):
     try:
         inventory = _db_inventory(getattr(state, "db_path", DEFAULT_DB_PATH))
     except sqlite3.Error as exc:
-        raise HTTPException(503, "无法读取曲库，请确认数据库可用后重试") from exc
+        raise HTTPException(503, msg("api.control.002")) from exc
     return {
         "settings": cfg.model_dump(),
         "directory_ready": bool(cfg.directory.strip()) and Path(cfg.directory).is_dir(),
@@ -191,16 +193,16 @@ def control_status(request: Request):
         "can_save_key": bool(win32crypt), "ffmpeg": _ready(resolve_ffmpeg_exe),
         "cli": _ready(resolve_gemini_api_exe), "job": job, "inventory": inventory,
         "revision": getattr(state, "revision", 0),
-        "index_error": getattr(state, "index_error", ""),
+        "index_error": msg(getattr(state, "index_error", "")),
     }
 
 
 @router.post("/directory")
 def select_directory(request: Request):
     if not _HAS_DIALOG or request.headers.get("X-Encore-Dialog") != "directory":
-        raise HTTPException(400, "无法使用文件夹选择器，请粘贴完整路径")
+        raise HTTPException(400, msg("api.control.003"))
     if not _dialog_lock.acquire(blocking=False):
-        raise HTTPException(409, "已有文件夹选择窗口，请先完成选择")
+        raise HTTPException(409, msg("api.control.004"))
     try:
         dialog = Path(__file__).with_name("folder_dialog.py")
         cur_dir = load_settings().directory or str(Path.home())
@@ -211,7 +213,7 @@ def select_directory(request: Request):
         )
         return {"directory": proc.stdout.rstrip("\r\n")}
     except (OSError, subprocess.SubprocessError) as exc:
-        raise HTTPException(503, "未能选择文件夹，请直接粘贴完整路径") from exc
+        raise HTTPException(503, msg("api.control.005")) from exc
     finally:
         _dialog_lock.release()
 
@@ -225,9 +227,9 @@ def save_settings(data: Preferences):
             try:
                 path = Path(raw_dir).expanduser()
             except (ValueError, RuntimeError) as exc:
-                raise HTTPException(400, "请检查音乐目录的路径") from exc
+                raise HTTPException(400, msg("api.control.006")) from exc
             if not path.is_absolute() or str(path).startswith("\\\\") or not path.is_dir():
-                raise HTTPException(400, "请填写存在的本机音乐目录绝对路径")
+                raise HTTPException(400, msg("api.control.007"))
             data.directory = str(path.resolve())
         else:
             data.directory = ""
@@ -238,7 +240,7 @@ def save_settings(data: Preferences):
                 if u.scheme not in ("http", "https", "socks5") or not u.hostname or not u.port:
                     raise ValueError()
             except ValueError:
-                raise HTTPException(400, "代理地址格式不正确，留空表示直连")
+                raise HTTPException(400, msg("api.control.008"))
         HOME.mkdir(parents=True, exist_ok=True)
         tmp = SETTINGS_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
         tmp.write_text(data.model_dump_json(indent=2), encoding="utf-8")
@@ -256,7 +258,7 @@ async def update_key(request: Request):
         else:
             value = body.get("value") if isinstance(body, dict) else None
             if not win32crypt or not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value.strip()):
-                raise HTTPException(400, "无法保存密钥，请检查密钥格式和 pywin32 环境")
+                raise HTTPException(400, msg("api.control.009"))
             HOME.mkdir(parents=True, exist_ok=True)
             tmp = KEY_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
             tmp.write_bytes(win32crypt.CryptProtectData(value.strip().encode("utf-8"), "Encore", None, None, None, 1))
@@ -318,9 +320,9 @@ def start_task(task: TaskRequest, request: Request):
         _require_idle()
         cfg = load_settings()
         if task.directory is not None and task.directory != cfg.directory:
-            raise HTTPException(409, "音乐目录已在其他窗口更改，请刷新后确认目录")
+            raise HTTPException(409, msg("api.control.010"))
         if not cfg.directory.strip() or not Path(cfg.directory).is_dir():
-            raise HTTPException(400, "请先在设置里配置存在的音乐目录")
+            raise HTTPException(400, msg("api.control.011"))
 
         env = os.environ.copy()
         secret = ""
@@ -328,7 +330,7 @@ def start_task(task: TaskRequest, request: Request):
         if task.kind == "embed":
             secret = get_api_key_value()
             if not secret or not _ready(resolve_ffmpeg_exe):
-                raise HTTPException(400, "向量化需要可用的 API 密钥和 FFmpeg")
+                raise HTTPException(400, msg("api.control.012"))
             env["GEMINI_API_KEY"] = secret
             cmd = [
                 sys.executable, "-X", "utf8", "-u", str(BACKEND_DIR / "embeddings.py"),
@@ -358,7 +360,7 @@ def start_task(task: TaskRequest, request: Request):
             if task.kind == "run":
                 secret = get_api_key_value()
                 if not secret or not _ready(resolve_ffmpeg_exe):
-                    raise HTTPException(400, "打标需要 API 密钥和 FFmpeg")
+                    raise HTTPException(400, msg("api.control.013"))
                 env["GEMINI_API_KEY"] = secret
                 if task.limit:
                     cmd.extend(["--limit", str(task.limit)])

@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { loading, reveal } from "./motion.js";
 import { onFavoritesChange } from "./favorites.js";
 import { sampleCovers } from "./cover-tint.js";
@@ -9,7 +10,7 @@ import { player } from "./player.js";
 function fileToResizedDataUrl(file, maxEdge = 1280) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onerror = () => reject(new Error(trText("query.001")));
     reader.onload = () => {
       const dataUrl = String(reader.result || "");
       const img = new Image();
@@ -127,7 +128,7 @@ export class QueryView {
     this.mode = "facets";
     this.resetIndex(false);
     this.text = query?.text || "";
-    this.root.innerHTML = loading("正在读取本地条件…");
+    this.root.innerHTML = loading(trText("query.002"));
     try {
       if (await this.sound.replace(query?.conditions || [])) this.render(true);
     } catch (err) { this.render(); toast(err.message); }
@@ -159,17 +160,17 @@ export class QueryView {
     this.cursor = Math.max(0, Math.min(this.cursor, list.length - 1));
     const filtered = this.text.trim() || this.sound.size || this.dismissed.size;
     this.root.querySelector("[data-save-rules]").hidden = !filtered || !!this.source || !!this.sound.vector || !!this.dismissed.size;
-    this.root.querySelector("#find-count").textContent = `${filtered ? "匹配 " : ""}${list.length.toLocaleString("zh-CN")} 首`;
+    this.root.querySelector("#find-count").textContent = trText("query.004", filtered ? trText("query.003") : "", list.length.toLocaleString("zh-CN"));
     const byVector = this.sound.vector && this.sort === "default";
     const ranked = this.sound.ranked;
-    const order = byVector ? "按参考曲相似度排序" : !ranked.length ? "按曲库顺序" :
-      ranked.length === 1 && ranked[0].type === "score" ? "按得分从高到低" : "按符合度从高到低";
+    const order = byVector ? trText("query.005") : !ranked.length ? trText("query.006") :
+      ranked.length === 1 && ranked[0].type === "score" ? trText("query.007") : trText("query.008");
     box.innerHTML = `<div class="sf-count">
       ${list.length ? order : ""}
-      ${this.sound.vector && ranked.length ? `<button class="inline-link" id="switch-rank">${byVector ? "按标签符合度排序" : "按参考曲相似度排序"}</button>` : ""}
+      ${this.sound.vector && ranked.length ? `<button class="inline-link" id="switch-rank">${byVector ? trText("query.009") : trText("query.005")}</button>` : ""}
       ${this._resultsTools(list)}
     </div>${this._renderResultRows(list.slice(0,this.limit),false)}
-    ${list.length > this.limit ? '<button class="btn sm" id="more-hits">显示更多</button>' : ""}`;
+    ${list.length > this.limit ? `<button class="btn sm" id="more-hits">${htmlMsg("history.025")}</button>` : ""}`;
     box.querySelector("#more-hits")?.addEventListener("click", () => { this.limit += 50; this.updateResults(); });
     box.querySelector("#switch-rank")?.addEventListener("click", () => {
       this.sort = this.sort === "default" ? "match" : "default";
@@ -182,11 +183,11 @@ export class QueryView {
   async runEmbed() {
     const text = this.embedText.trim();
     if (!text && !this.embedImageUrl) {
-      toast("请先输入一段描述或上传/粘贴一张图片");
+      toast(trText("query.010"));
       return;
     }
     if (this.embedLoading) return;
-    if (this.localOnly && !text) return toast("本地检索需要歌名、艺人或标签关键词");
+    if (this.localOnly && !text) return toast(trText("query.011"));
     const request = ++this.embedRequest;
     this.embedLoading = true;
     this.embedRes = null;
@@ -214,7 +215,7 @@ export class QueryView {
       this.cursor = 0;
     } catch (err) {
       if (request !== this.embedRequest) return;
-      this.embedError = err.message || "找歌暂时不可用，请重试";
+      this.embedError = err.message || trText("query.012");
     } finally {
       if (request === this.embedRequest) {
         this.embedLoading = false;
@@ -231,9 +232,9 @@ export class QueryView {
   }
 
   async _acceptImageFile(file) {
-    if (this.localOnly) return toast("图片匹配需要关闭「仅本地」");
+    if (this.localOnly) return toast(trText("query.013"));
     if (!file || !file.type.startsWith("image/")) {
-      toast("请上传图片文件（PNG / JPG / WebP）");
+      toast(trText("query.014"));
       return;
     }
     const request = ++this.imageRequest;
@@ -244,7 +245,7 @@ export class QueryView {
       this.embedImageUrl = dataUrl;
       if (this.mode === "embed") this.render();
     } catch (err) {
-      toast(`图片处理失败：${err.message}`);
+      toast(trText("query.015", err.message));
     }
   }
 
@@ -318,9 +319,9 @@ export class QueryView {
 
   _resultsTools(list) {
     if (this.dismissed.size) {
-      return `<button id="q-restore" class="inline-link">恢复略过的 ${this.dismissed.size} 首</button>`;
+      return `<button id="q-restore" class="inline-link">${htmlMsg("query.016", this.dismissed.size)}</button>`;
     }
-    return list.length ? '<span class="q-shortcuts"><kbd>↑↓</kbd> 选曲　<kbd>空格</kbd> 播放　<kbd>Y</kbd> 加入选曲篮　<kbd>N</kbd> 略过</span>' : "";
+    return list.length ? `<span class="q-shortcuts"><kbd>↑↓</kbd> ${htmlMsg("query.017")}　<kbd>${htmlMsg("query.018")}</kbd> ${htmlMsg("spotlight.003")}　<kbd>Y</kbd> ${htmlMsg("selection.008")}　<kbd>N</kbd> ${htmlMsg("query.019")}</span>` : "";
   }
 
   _showMatches() {
@@ -329,28 +330,28 @@ export class QueryView {
 
   _renderResultRows(list, isEmbed) {
     if (!list.length) {
-      if (this.dismissed.size) return '<p class="q-empty">没有可显示的歌曲</p>';
-      return `<p class="q-empty">没有匹配的歌曲，试试减少条件或切换歌单。</p>`;
+      if (this.dismissed.size) return `<p class="q-empty">${htmlMsg("query.020")}</p>`;
+      return `<p class="q-empty">${htmlMsg("query.021")}</p>`;
     }
     return list.map((t, idx) => {
       const bpm = t.bpm ? `${Math.round(t.bpm)} BPM` : "";
       const value = isEmbed
-        ? `<div class="q-sim" title="听感契合度"><div class="q-sim-track"><span class="q-sim-fill" style="width:${Math.round((t.rel_score || 0) * 100)}%"></span></div>${Number(t.similarity || 0).toFixed(3)}</div>`
+        ? `<div class="q-sim" title="${htmlMsg("query.022")}"><div class="q-sim-track"><span class="q-sim-fill" style="width:${Math.round((t.rel_score || 0) * 100)}%"></span></div>${Number(t.similarity || 0).toFixed(3)}</div>`
         : `<span class="q-tempo mono">${esc(bpm || t.language_zh)}</span>`;
       return `<div class="q-row ${idx === this.cursor ? "cursor" : ""}" tabindex="-1" data-row-idx="${idx}" data-preview-id="${t.id}">
-        <button type="button" class="q-play" data-play-idx="${idx}" aria-label="播放《${esc(t.title)}》">
+        <button type="button" class="q-play" data-play-idx="${idx}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
           <img class="q-cover" src="${esc(t.cover_url)}" loading="lazy" alt="">
         </button>
-        <button type="button" class="q-name" data-inspect="${t.id}" title="查看《${esc(t.title)}》的档案">
+        <button type="button" class="q-name" data-inspect="${t.id}" title="${htmlMsg("library.043", esc(t.title))}">
           <strong>${esc(t.title)}</strong><span>${esc(t.artist)}${isEmbed && bpm ? " · " + bpm : ""}</span>
         </button>
         <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t) : esc(t.album)}</div>
         ${value}
         <div class="q-actions">
           ${this.selection.button(t)}
-          <button class="q-roam" data-roam-id="${t.id}" title="从这首歌漫游" aria-label="从这首歌漫游">
+          <button class="q-roam" data-roam-id="${t.id}" title="${htmlMsg("query.023")}" aria-label="${htmlMsg("query.023")}">
             <svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" fill="none" stroke-width="1.45"><circle cx="10" cy="10" r="3"/><circle cx="4" cy="4" r="2"/><circle cx="16" cy="5" r="2"/><circle cx="15" cy="16" r="2"/><path d="M5.5 5.5 8 8m4 0 2.5-2M12 12l2 2.5"/></svg>
-            <span>漫游</span>
+            <span>${htmlMsg("index.010")}</span>
           </button>
         </div>
       </div>`;
@@ -360,13 +361,13 @@ export class QueryView {
   _renderCovers() {
     const covers = this.source ? sampleCovers(this.source.tracks) : this.getCovers();
     if (!covers.length) return "";
-    return `<div class="find-fan" role="group" aria-label="查看曲库中的唱片">
+    return `<div class="find-fan" role="group" aria-label="${htmlMsg("query.025")}">
       ${covers.map((track, i) => {
         const k = i - (covers.length - 1) / 2;
         const t = k / 8;
         const style = `--fan-offset:${k};--fan-y:${t * t * 40}%;--fan-roll:${t * 29}deg;--fan-rank:${Math.round(20 - Math.abs(k))};--fan-wait:${Math.round(Math.abs(k) * 23)}ms`;
         return `<button type="button" style="${style}" data-inspect="${track.id}" data-preview-id="${track.id}"
-          title="${esc(track.title)} · ${esc(track.artist)}" aria-label="查看《${esc(track.title)}》 · ${esc(track.artist)}">
+          title="${esc(track.title)} · ${esc(track.artist)}" aria-label="${htmlMsg("query.024", esc(track.title), esc(track.artist))}">
           <img src="${esc(track.cover_url)}" alt="" draggable="false" decoding="async">
         </button>`;
       }).join("")}
@@ -374,85 +375,79 @@ export class QueryView {
   }
 
   _renderEmbedMain(list) {
-    const modeLabel = { local: "本地关键词", text: "文字", image: "图片", multimodal: "文字 + 图片" };
+    const modeLabel = { local: trText("query.026"), text: trText("query.027"), image: trText("query.028"), multimodal: trText("query.029") };
     return `
       ${this._renderCovers()}
-      <label class="embed-prompt" for="embed-text-input">想听什么样的歌？</label>
+      <label class="embed-prompt" for="embed-text-input">${htmlMsg("query.049")}</label>
       <div class="embed-card" id="embed-drop-zone">
         <div class="embed-inputs ${this.localOnly ? "local-only" : ""}">
           <div class="embed-text-wrap">
             <textarea
               id="embed-text-input" maxlength="4000"
-              class="embed-textarea" aria-label="描述你想听的画面、氛围或情绪"
+              class="embed-textarea" aria-label="${htmlMsg("query.045")}"
               rows="3"
-              placeholder="${this.localOnly ? "输入歌名、艺人、专辑或标签关键词…" : "写一段画面、氛围或情绪，也可以粘贴一张图…"}"
+              placeholder="${this.localOnly ? trText("query.030") : trText("query.031")}"
             >${esc(this.embedText)}</textarea>
           </div>
 
           <div class="embed-img-slot ${this.embedImageUrl ? "has-img" : ""}" id="embed-img-slot">
-            ${
-              this.embedImageUrl
-                ? `<img src="${this.embedImageUrl}" alt="参考图片" />
-                   <button class="embed-img-rm" id="embed-img-rm" type="button" title="移除图片">×</button>`
+            ${this.embedImageUrl
+                ? `<img src="${this.embedImageUrl}" alt="${htmlMsg("query.032")}" />
+                   <button class="embed-img-rm" id="embed-img-rm" type="button" title="${htmlMsg("query.033")}">×</button>`
                 : `<button class="embed-img-pick" id="embed-img-pick" type="button">
                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-11 10"/></svg>
-                     <span>上传或拖入图片</span>
-                   </button>`
-            }
+                     <span>${htmlMsg("query.034")}</span>
+                   </button>`}
             <input type="file" id="embed-file-input" accept="image/*" hidden />
           </div>
         </div>
 
         <div class="embed-bar">
           <div class="embed-hint dim">
-            <label class="query-local" title="只在当前曲库里检索歌名、艺人、专辑和标签，不发送给 Gemini">
+            <label class="query-local" title="${htmlMsg("query.046")}">
               <input type="checkbox" id="embed-local" ${this.localOnly ? "checked" : ""} ${this.embedLoading ? "disabled" : ""}>
-              仅本地
+              ${htmlMsg("query.050")}
             </label>
-            <label id="embed-calibration" title="自动修正图片与音乐之间的跨模态偏差，让氛围匹配更准确" ${!this.embedImageUrl || this.embedText.trim() ? "hidden" : ""}>
+            <label id="embed-calibration" title="${htmlMsg("query.047")}" ${!this.embedImageUrl || this.embedText.trim() ? "hidden" : ""}>
               <input type="checkbox" id="embed-calibrate" ${this.calibrateImage ? "checked" : ""} ${this.embedLoading ? "disabled" : ""}>
-              以图找歌校准
+              ${htmlMsg("query.051")}
             </label>
           </div>
           <div class="embed-options">
-            <select id="embed-limit" aria-label="结果数量" class="lib-select">
-              ${[15, 30, 50].map((n) => `<option value="${n}" ${this.embedLimit === n ? "selected" : ""}>前 ${n} 首</option>`).join("")}
+            <select id="embed-limit" aria-label="${htmlMsg("query.048")}" class="lib-select">
+              ${[15, 30, 50].map((n) => `<option value="${n}" ${this.embedLimit === n ? "selected" : ""}>${htmlMsg("query.035", n)}</option>`).join("")}
             </select>
-            <button class="btn ghost sm" id="embed-clear-btn" ${this.embedText || this.embedImageUrl ? "" : "hidden"} ${this.embedLoading ? "disabled" : ""}>清空</button>
+            <button class="btn ghost sm" id="embed-clear-btn" ${this.embedText || this.embedImageUrl ? "" : "hidden"} ${this.embedLoading ? "disabled" : ""}>${htmlMsg("selection.021")}</button>
             <button class="btn primary sm" id="embed-run-btn" ${this.embedLoading ? "disabled" : ""}>
-              ${this.embedLoading ? "匹配中…" : "开始匹配"}
+              ${this.embedLoading ? trText("query.036") : trText("query.037")}
             </button>
           </div>
         </div>
       </div>
 
       <p class="query-privacy">${this.localOnly
-        ? "仅检索歌名、艺人、专辑和已有标签，图片不会参与匹配。"
-        : "在线匹配会将本次描述和所选图片发送给 Gemini。缺少密钥或向量时，文字自动改用本地检索。"}</p>
-      ${
-        this.embedError
+        ? trText("query.038")
+        : trText("query.039")}</p>
+      ${this.embedError
           ? `<div class="query-hint-bar" style="border-color:var(--coral);color:var(--coral);">
               <span>${esc(this.embedError)}</span>
             </div>`
-          : ""
-      }
+          : ""}
 
-      ${
-        this.embedLoading
-          ? loading(this.localOnly ? "正在检索本地曲库…" : "正在匹配曲库…")
+      ${this.embedLoading
+          ? loading(this.localOnly ? trText("query.040") : trText("query.041"))
           : this.embedRes
             ? `
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
                 <div class="muted tnum" style="font-size:13px;">
-                  ${esc(modeLabel[this.embedRes.mode] || "语义")}匹配 · <strong style="color:var(--text)">${list.length}</strong> 首
+                  ${htmlMsg("query.043", esc(modeLabel[this.embedRes.mode] || trText("query.042")))} <strong style="color:var(--text)">${list.length}</strong> ${htmlMsg("query.044")}
                 </div>
                 ${this._resultsTools(list)}
               </div>
               ${this.embedRes.notice ? `<p class="query-local-note" role="status">${esc(this.embedRes.notice)}</p>` : ""}
               <div class="query-results">${this._renderResultRows(list, this.embedRes.mode !== "local")}</div>
             `
-            : ""
-      }
+            : ""}
     `;
   }
 
@@ -461,13 +456,13 @@ export class QueryView {
       <div class="find-search-row">
         <div class="find-keywords-wrap">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="在当前范围内搜索歌名、艺人或专辑" aria-label="筛选关键词">
+          <input class="find-keywords" type="search" id="query-facet-input" value="${esc(this.text)}" placeholder="${htmlMsg("query.052")}" aria-label="${htmlMsg("query.053")}">
         </div>
         <div class="find-search-acts">
           <span id="find-count" class="tnum" role="status"></span>
           <button type="button" class="btn sm" data-condition aria-controls="query-tags"></button>
-          <button type="button" class="btn sm ghost" data-reset hidden>清除条件</button>
-          <button type="button" class="btn sm ghost" data-save-rules hidden>保存为智能歌单</button>
+          <button type="button" class="btn sm ghost" data-reset hidden>${htmlMsg("library.072")}</button>
+          <button type="button" class="btn sm ghost" data-save-rules hidden>${htmlMsg("library.074")}</button>
         </div>
       </div>
       <div class="tag-browser" id="query-tags"></div>
@@ -483,18 +478,18 @@ export class QueryView {
     this.root.innerHTML = `
       <div class="container query-page${landing ? " query-landing" : ""}${enter ? " query-arrival" : ""}">
         <header class="query-toolbar">
-          <h1 class="section-title"><i lang="en">Find</i> 找歌</h1>
-          <div class="lib-seg" role="group" aria-label="找歌方式">
-            <button class="lib-seg-btn ${this.mode === "embed" ? "active" : ""}" aria-pressed="${this.mode === "embed"}" data-qmode="embed">文字与图片</button>
-            <button class="lib-seg-btn ${this.mode === "facets" ? "active" : ""}" aria-pressed="${this.mode === "facets"}" data-qmode="facets">曲目与条件</button>
+          <h1 class="section-title"><i lang="en">Find</i> ${htmlMsg("index.013")}</h1>
+          <div class="lib-seg" role="group" aria-label="${htmlMsg("query.062")}">
+            <button class="lib-seg-btn ${this.mode === "embed" ? "active" : ""}" aria-pressed="${this.mode === "embed"}" data-qmode="embed">${htmlMsg("query.063")}</button>
+            <button class="lib-seg-btn ${this.mode === "facets" ? "active" : ""}" aria-pressed="${this.mode === "facets"}" data-qmode="facets">${htmlMsg("query.064")}</button>
           </div>
           ${this.selection.trigger("query-selection")}
         </header>
         ${this.source ? `<div class="q-scope q-library-scope">
-          <button class="inline-link" id="q-back-library">← 返回曲库</button>
-          <span>在${this.activePlaylist ? `「${esc(this.activePlaylist.name)}」的` : "曲库的"} <strong class="tnum">${this.source.ids.length} 首</strong> 结果中找歌</span>
-          <button class="inline-link" id="q-release">${this.activePlaylist ? "扩至整份歌单" : "扩至全部曲库"}</button>
-        </div>` : this.activePlaylist ? `<p class="q-scope">当前歌单 · ${esc(this.activePlaylist.name)}　${this.scope().length} 首</p>` : ""}
+          <button class="inline-link" id="q-back-library">${htmlMsg("query.058")}</button>
+          <span>${htmlMsg("query.059", this.activePlaylist ? trText("query.054", esc(this.activePlaylist.name)) : trText("query.055"))} <strong class="tnum">${htmlMsg("library.026", this.source.ids.length)}</strong> ${htmlMsg("query.060")}</span>
+          <button class="inline-link" id="q-release">${this.activePlaylist ? trText("query.056") : trText("query.057")}</button>
+        </div>` : this.activePlaylist ? `<p class="q-scope">${htmlMsg("query.061", esc(this.activePlaylist.name), this.scope().length)}</p>` : ""}
         <div class="query-layout${landing && (this.embedImageUrl || this.embedLoading || this.embedRes || this.embedError) ? " has-query" : ""}">
           ${this.mode === "embed" ? this._renderEmbedMain(list) : this._renderFacetsMain(list)}
         </div>
@@ -626,7 +621,7 @@ export class QueryView {
       const syncBrowser = () => {
         panel.hidden = this.sound.collapsed;
         toggle.setAttribute("aria-expanded", String(!panel.hidden));
-        toggle.textContent = panel.hidden ? "展开标签" : "收起标签";
+        toggle.textContent = panel.hidden ? trText("query.065") : trText("query.066");
         if (!panel.hidden && !panel.hasChildNodes()) this.sound.browseTags(panel, () => {
           toggle.hidden = true;
           panel.hidden = false;

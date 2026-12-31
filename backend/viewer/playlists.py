@@ -15,6 +15,8 @@ Matches remote tracks against Encore's local index using:
 
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import html as html_lib
 import json
 import math
@@ -107,14 +109,14 @@ def detect_playlist_source(raw: str) -> str:
     if "163.com" in low or "163cn.tv" in low or "163cn.link" in low or re.fullmatch(r"\d{4,20}", s):
         return "netease"
     raise ValueError(
-        "未能识别歌单平台，请粘贴网易云 / QQ 音乐 / 酷狗 / Spotify / Apple Music 的公开歌单链接，或在下拉框手动选择平台"
+        msg("api.playlists.001")
     )
 
 
 def _extract_qq_playlist_id(raw: str, proxy_url: str | None = None) -> str:
     s = (raw or "").strip()
     if not s:
-        raise ValueError("请输入 QQ 音乐歌单链接或歌单 ID")
+        raise ValueError(msg("api.playlists.002"))
     if re.fullmatch(r"\d{4,20}", s):
         return s
     candidates = [s]
@@ -135,7 +137,7 @@ def _extract_qq_playlist_id(raw: str, proxy_url: str | None = None) -> str:
             m = re.search(pat, text)
             if m:
                 return m.group(1)
-    raise ValueError("未能识别 QQ 音乐歌单 ID，请粘贴包含 playlist/数字 或 disstid=数字 的公开歌单链接")
+    raise ValueError(msg("api.playlists.003"))
 
 
 def fetch_qq_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> dict[str, Any]:
@@ -155,22 +157,22 @@ def fetch_qq_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> dict[
     with httpx.Client(headers=QQ_HEADERS, timeout=20.0, proxy=proxy, trust_env=False) as client:
         resp = client.get(_QQ_DETAIL_URL, params=params)
         if resp.status_code != 200:
-            raise RuntimeError(f"QQ 音乐歌单接口返回 HTTP {resp.status_code}")
+            raise RuntimeError(msg("api.playlists.004", resp.status_code))
         data = _parse_json_or_jsonp(resp.text)
 
     if int(data.get("code") or 0) != 0:
-        raise RuntimeError(f"无法读取 QQ 音乐歌单（code={data.get('code')}），请确认歌单存在且为公开状态")
+        raise RuntimeError(msg("api.playlists.005", data.get('code')))
     cdlist = data.get("cdlist") or []
     if not cdlist or not isinstance(cdlist[0], dict):
-        raise RuntimeError("QQ 音乐未返回歌单详情，可能是私密歌单或风控拦截")
+        raise RuntimeError(msg("api.playlists.006"))
     pl = cdlist[0]
-    name = html_lib.unescape(str(pl.get("dissname") or f"QQ 音乐歌单 {disstid}").strip())
+    name = html_lib.unescape(str(pl.get("dissname") or msg("api.playlists.007", disstid)).strip())
     cover_url = str(pl.get("logo") or pl.get("picurl") or "").strip()
     if cover_url.startswith("http://"):
         cover_url = "https://" + cover_url[7:]
     songlist = pl.get("songlist") or []
     if not songlist:
-        raise RuntimeError("QQ 音乐歌单为空或未返回歌曲列表（私密歌单无法免登录读取）")
+        raise RuntimeError(msg("api.playlists.008"))
 
     tracks: list[dict[str, Any]] = []
     for s in songlist:
@@ -215,13 +217,13 @@ def _parse_json_or_jsonp(text: str) -> dict[str, Any]:
     m = re.search(r"^[A-Za-z0-9_$.]+\((.*)\)\s*;?\s*$", s, re.S)
     if m:
         return json.loads(m.group(1))
-    raise ValueError("接口返回了非 JSON 内容")
+    raise ValueError(msg("api.playlists.009"))
 
 
 def _extract_kugou_special_id(raw: str, proxy_url: str | None = None) -> str:
     s = (raw or "").strip()
     if not s:
-        raise ValueError("请输入酷狗歌单链接或歌单 ID（specialid）")
+        raise ValueError(msg("api.playlists.010"))
     if re.fullmatch(r"\d{3,20}", s):
         return s
     candidates = [s]
@@ -243,7 +245,7 @@ def _extract_kugou_special_id(raw: str, proxy_url: str | None = None) -> str:
             m = re.search(pat, text)
             if m:
                 return m.group(1)
-    raise ValueError("未能识别酷狗歌单 ID，请粘贴包含 special/single/数字 或 specialid=数字 的公开歌单链接")
+    raise ValueError(msg("api.playlists.011"))
 
 
 def _split_kugou_filename(filename: str) -> tuple[str, str]:
@@ -258,7 +260,7 @@ def fetch_kugou_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> di
     """Fetch track metadata of a public Kugou Music playlist without login."""
     special_id = _extract_kugou_special_id(raw_url_or_id, proxy_url=proxy_url)
     proxy = (proxy_url or "").strip() or None
-    name = f"酷狗歌单 {special_id}"
+    name = msg("api.playlists.012", special_id)
     cover_url = ""
     raw_items: list[dict[str, Any]] = []
     total_reported = 0
@@ -317,7 +319,7 @@ def fetch_kugou_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> di
                 raw_items = [x for x in (((fb.get("list") or {}).get("list") or {}).get("info") or []) if isinstance(x, dict)]
 
     if not raw_items:
-        raise RuntimeError("未能读取酷狗歌单内容：该歌单可能是私密/自建歌单，或酷狗当前要求客户端签名访问")
+        raise RuntimeError(msg("api.playlists.013"))
 
     tracks: list[dict[str, Any]] = []
     for item in raw_items:
@@ -352,7 +354,7 @@ def fetch_kugou_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> di
 def _extract_spotify_playlist_id(raw: str, proxy_url: str | None = None) -> str:
     s = (raw or "").strip()
     if not s:
-        raise ValueError("请输入 Spotify 歌单链接或 ID")
+        raise ValueError(msg("api.playlists.014"))
     m_uri = re.search(r"spotify:playlist:([A-Za-z0-9]{15,30})", s)
     if m_uri:
         return m_uri.group(1)
@@ -371,7 +373,7 @@ def _extract_spotify_playlist_id(raw: str, proxy_url: str | None = None) -> str:
         m = re.search(r"/playlist/([A-Za-z0-9]{15,30})", text)
         if m:
             return m.group(1)
-    raise ValueError("未能识别 Spotify 歌单 ID，请粘贴 open.spotify.com/playlist/... 公开链接")
+    raise ValueError(msg("api.playlists.015"))
 
 
 def _extract_script_json(page_html: str, script_id: str) -> Any:
@@ -397,14 +399,14 @@ def fetch_spotify_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
     ) as client:
         resp = client.get(embed_url)
         if resp.status_code != 200:
-            raise RuntimeError(f"Spotify 歌单页返回 HTTP {resp.status_code}（请确认歌单公开且网络/代理可达）")
+            raise RuntimeError(msg("api.playlists.016", resp.status_code))
         data = _extract_script_json(resp.text, "__NEXT_DATA__")
 
     if not isinstance(data, dict):
-        raise RuntimeError("未能从 Spotify 页面解析出歌单数据，页面结构可能变更或该歌单不可访问")
+        raise RuntimeError(msg("api.playlists.017"))
     entity = (((data.get("props") or {}).get("pageProps") or {}).get("state") or {}).get("data", {}).get("entity")
     if not isinstance(entity, dict):
-        raise RuntimeError("Spotify 未返回歌单信息，请确认歌单已设为公开")
+        raise RuntimeError(msg("api.playlists.018"))
 
     name = str(entity.get("name") or entity.get("title") or f"Spotify Playlist {playlist_id}").strip()
     cover_url = ""
@@ -413,7 +415,7 @@ def fetch_spotify_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
         cover_url = str(images[0].get("url") or "").strip()
     raw_tracks = entity.get("trackList") or []
     if not raw_tracks:
-        raise RuntimeError("Spotify 歌单为空或未公开曲目列表")
+        raise RuntimeError(msg("api.playlists.019"))
 
     tracks: list[dict[str, Any]] = []
     for item in raw_tracks:
@@ -442,7 +444,7 @@ def fetch_spotify_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
 
     warning = ""
     if len(tracks) >= 100:
-        warning = "Spotify 免登录预览接口最多返回前 100 首曲目，超出部分未包含。"
+        warning = msg("api.playlists.020")
     return {
         "source": "spotify",
         "source_id": playlist_id,
@@ -457,14 +459,14 @@ def fetch_spotify_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
 def _extract_apple_playlist_url(raw: str) -> tuple[str, str]:
     url = _extract_first_url(raw or "")
     if not url:
-        raise ValueError("请输入 Apple Music 公开歌单链接（例如 https://music.apple.com/.../playlist/.../pl.xxx）")
+        raise ValueError(msg("api.playlists.021"))
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if "music.apple.com" not in host:
-        raise ValueError("链接不是有效的 music.apple.com 歌单地址")
+        raise ValueError(msg("api.playlists.022"))
     m = re.search(r"(pl\.[A-Za-z0-9._-]+)", parsed.path)
     if not m:
-        raise ValueError("未能从 Apple Music 链接中识别歌单 ID（pl.xxx）")
+        raise ValueError(msg("api.playlists.023"))
     clean_url = f"https://music.apple.com{parsed.path}"
     return clean_url, m.group(1)
 
@@ -547,11 +549,11 @@ def fetch_apple_playlist(raw_url: str, proxy_url: str | None = None) -> dict[str
     ) as client:
         resp = client.get(clean_url)
         if resp.status_code != 200:
-            raise RuntimeError(f"Apple Music 歌单页返回 HTTP {resp.status_code}（请确认歌单公开且网络/代理可达）")
+            raise RuntimeError(msg("api.playlists.024", resp.status_code))
         data = _extract_script_json(resp.text, "serialized-server-data")
 
     if data is None:
-        raise RuntimeError("未能从 Apple Music 页面解析出歌单数据，请确认链接为公开歌单")
+        raise RuntimeError(msg("api.playlists.025"))
 
     name, cover_url = _walk_apple_meta(data)
     name = name or f"Apple Music Playlist {playlist_id}"
@@ -602,7 +604,7 @@ def fetch_apple_playlist(raw_url: str, proxy_url: str | None = None) -> dict[str
             })
 
     if not tracks:
-        raise RuntimeError("未能读取 Apple Music 歌单中的曲目，可能为私密歌单或页面结构已调整")
+        raise RuntimeError(msg("api.playlists.026"))
     return {
         "source": "apple",
         "source_id": playlist_id,
@@ -628,7 +630,7 @@ def fetch_playlist(raw_url_or_id: str, source: str = "auto", proxy_url: str | No
         return fetch_spotify_playlist(raw_url_or_id, proxy_url=proxy_url)
     if src == "apple":
         return fetch_apple_playlist(raw_url_or_id, proxy_url=proxy_url)
-    raise ValueError(f"不支持的歌单平台：{source}")
+    raise ValueError(msg("api.playlists.027", source))
 
 
 def _resolve_short_link(raw: str, proxy_url: str | None) -> str | None:
@@ -652,14 +654,14 @@ def _resolve_short_link(raw: str, proxy_url: str | None) -> str | None:
 def extract_netease_playlist_id(raw: str, proxy_url: str | None = None) -> str:
     """Extract numeric NetEase playlist ID from a URL, share text, short link, or raw ID."""
     if not raw or not raw.strip():
-        raise ValueError("请输入网易云歌单链接或歌单 ID")
+        raise ValueError(msg("api.playlists.028"))
     found = _extract_id_from_text(raw)
     if found:
         return found
     short_found = _resolve_short_link(raw, proxy_url=proxy_url)
     if short_found:
         return short_found
-    raise ValueError("未能从输入中识别网易云歌单 ID，请粘贴包含 playlist?id=... 的链接或纯数字 ID")
+    raise ValueError(msg("api.playlists.029"))
 
 
 def fetch_netease_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> dict[str, Any]:
@@ -675,16 +677,16 @@ def fetch_netease_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
     ) as client:
         resp = client.post(_DETAIL_URL, data={"id": playlist_id, "n": "100000", "s": "0"})
         if resp.status_code != 200:
-            raise RuntimeError(f"网易云歌单接口返回 HTTP {resp.status_code}")
+            raise RuntimeError(msg("api.playlists.030", resp.status_code))
         data = resp.json()
         code = int(data.get("code") or 0)
         if code != 200 or not isinstance(data.get("playlist"), dict):
             if code in (401, 403):
-                raise RuntimeError("该歌单可能是私密歌单，请先在网易云中将其设为公开后再导入")
-            raise RuntimeError(f"无法读取歌单（网易云返回 code={code}），请确认歌单存在且已设为公开")
+                raise RuntimeError(msg("api.playlists.031"))
+            raise RuntimeError(msg("api.playlists.032", code))
 
         pl = data["playlist"]
-        name = str(pl.get("name") or f"网易云歌单 {playlist_id}").strip()
+        name = str(pl.get("name") or msg("api.playlists.033", playlist_id)).strip()
         cover_url = str(pl.get("coverImgUrl") or "").strip()
         privacy = int(pl.get("privacy") or 0)
         track_ids = [int(item["id"]) for item in (pl.get("trackIds") or []) if item.get("id")]
@@ -692,8 +694,8 @@ def fetch_netease_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
 
         if not track_ids:
             if privacy != 0:
-                raise RuntimeError("该歌单为私密状态，无法免登录解析，请先设为公开")
-            raise RuntimeError("歌单为空，或网易云未返回歌曲列表（私密歌单/部分「我喜欢的音乐」需公开）")
+                raise RuntimeError(msg("api.playlists.034"))
+            raise RuntimeError(msg("api.playlists.035"))
 
         songs: list[dict[str, Any]] = []
         chunk_size = 500
@@ -703,10 +705,10 @@ def fetch_netease_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
             c_param = json.dumps([{"id": sid} for sid in chunk], separators=(",", ":"))
             s_resp = client.post(_SONGS_URL, data={"c": c_param})
             if s_resp.status_code != 200:
-                raise RuntimeError(f"获取歌曲详情失败（第 {i + 1}/{total_chunks} 批，HTTP {s_resp.status_code}）")
+                raise RuntimeError(msg("api.playlists.036", i + 1, total_chunks, s_resp.status_code))
             s_data = s_resp.json()
             if int(s_data.get("code") or 0) != 200:
-                raise RuntimeError(f"获取歌曲详情失败（code={s_data.get('code')}）")
+                raise RuntimeError(msg("api.playlists.037", s_data.get('code')))
             songs.extend(s_data.get("songs") or [])
 
     # Preserve trackIds order

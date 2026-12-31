@@ -1,13 +1,15 @@
+import { trText, htmlMsg, onLanguage, getLanguagePreference, guideUrl } from "./i18n.js";
 import { loading, reveal } from "./motion.js";
 import { api, bindDirectoryPicker, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 
-const limits = [
-  ["concurrency", "并发数", 1, 8],
-  ["rpm", "每分钟请求数", 1, 10000],
-  ["tpm", "每分钟 Token 数", 1, 10000000],
-  ["rpd", "每日请求数", 0, 100000],
-];
+let limits;
+onLanguage(() => { limits = [
+  ["concurrency", trText("settings.001"), 1, 8],
+  ["rpm", trText("settings.002"), 1, 10000],
+  ["tpm", trText("settings.003"), 1, 10000000],
+  ["rpd", trText("settings.004"), 0, 100000],
+]; });
 
 function limitFields(cfg, prefix) {
   return limits.map(([name, label, min, max]) => {
@@ -21,9 +23,10 @@ function limitFields(cfg, prefix) {
 }
 
 export class SettingsView {
-  constructor(rootEl, session, history) {
+  constructor(rootEl, session, history, { onLanguageChange } = {}) {
     this.history = history;
     this.session = session;
+    this.onLanguageChange = onLanguageChange;
     this.root = rootEl;
     this.status = null;
     this.advancedOpen = false;
@@ -32,7 +35,7 @@ export class SettingsView {
 
   async ensureLoaded() {
     const request = ++this.request;
-    if (!this.status) this.root.innerHTML = loading("正在读取本地设置…");
+    if (!this.status) this.root.innerHTML = loading(trText("settings.005"));
     const status = await api("/api/control/status").catch(() => null);
     if (request !== this.request) return;
     this.status = status;
@@ -49,115 +52,115 @@ export class SettingsView {
     this.root.innerHTML = `
       <div class="container settings-wrap">
         <header class="am-page-head" style="margin-bottom:24px;">
-          <h1 class="am-page-title"><i lang="en">Settings</i> 设置</h1>
-          <a class="btn ghost sm" href="/guide" target="_blank" rel="noopener">使用手册 ↗</a>
+          <h1 class="am-page-title"><i lang="en">Settings</i> ${htmlMsg("index.017")}</h1>
+          <a class="btn ghost sm" href="${guideUrl()}" target="_blank" rel="noopener">${htmlMsg("settings.045")}</a>
         </header>
 
-        <!-- Playback Preferences -->
+        <label class="settings-card language-picker"><span class="toggle-label">${htmlMsg("settings.046")}</span><select id="language-select"><option value="auto">${htmlMsg("settings.047")}</option><option lang="zh-CN" value="zh-CN">简体中文</option><option lang="en" value="en">English</option><option lang="ja" value="ja">日本語</option></select></label>
         <section class="settings-card playback-card">
-          <h2 class="settings-title">试听与播放 <small>更改后立即生效</small></h2>
+          <h2 class="settings-title">${htmlMsg("settings.048")} <small>${htmlMsg("settings.049")}</small></h2>
 
           <label class="toggle-row">
             <span>
-              <span class="toggle-label">默认从副歌开始播放</span>
-              <span class="toggle-desc">跳至副歌前 2 秒（不足 60 秒从头播）</span>
+              <span class="toggle-label">${htmlMsg("settings.042")}</span>
+              <span class="toggle-desc">${htmlMsg("settings.050")}</span>
             </span>
             <span class="switch">
-              <input type="checkbox" id="pref-preview-chorus" aria-label="默认从副歌开始播放" ${player.previewChorus ? "checked" : ""} />
+              <input type="checkbox" id="pref-preview-chorus" aria-label="${htmlMsg("settings.042")}" ${player.previewChorus ? "checked" : ""} />
               <span class="slider"></span>
             </span>
           </label>
 
           <label class="toggle-row">
             <span>
-              <span class="toggle-label">悬浮 2 秒试听</span>
-              <span class="toggle-desc">未播放时悬停 2 秒临时试听，移开即停</span>
+              <span class="toggle-label">${htmlMsg("settings.043")}</span>
+              <span class="toggle-desc">${htmlMsg("settings.051")}</span>
             </span>
             <span class="switch">
-              <input type="checkbox" id="pref-hover-preview" aria-label="悬浮 2 秒试听" ${player.hoverPreview ? "checked" : ""} />
+              <input type="checkbox" id="pref-hover-preview" aria-label="${htmlMsg("settings.043")}" ${player.hoverPreview ? "checked" : ""} />
               <span class="slider"></span>
             </span>
           </label>
 
           <label class="toggle-row" style="border-bottom:none;padding-bottom:0;">
             <span>
-              <span class="toggle-label">自动连播队列与轨迹</span>
-              <span class="toggle-desc">单曲播完自动切到下一首</span>
+              <span class="toggle-label">${htmlMsg("settings.044")}</span>
+              <span class="toggle-desc">${htmlMsg("settings.052")}</span>
             </span>
             <span class="switch">
-              <input type="checkbox" id="pref-auto-next" aria-label="自动连播队列与轨迹" ${player.autoNext ? "checked" : ""} />
+              <input type="checkbox" id="pref-auto-next" aria-label="${htmlMsg("settings.044")}" ${player.autoNext ? "checked" : ""} />
               <span class="slider"></span>
             </span>
           </label>
         </section>
 
         <section class="settings-card personal-settings">
-          <h2 class="settings-title">本地记录</h2>
+          <h2 class="settings-title">${htmlMsg("settings.053")}</h2>
           <label class="toggle-row">
-            <span><span class="toggle-label">下次继续</span>
-              <span class="toggle-desc">在此浏览器记住曲库位置、筛选与播放队列。打开时暂停，关闭此项会清除恢复记录。</span></span>
+            <span><span class="toggle-label">${htmlMsg("settings.054")}</span>
+              <span class="toggle-desc">${htmlMsg("settings.055")}</span></span>
             <span class="switch"><input type="checkbox" id="pref-resume" ${this.session.enabled ? "checked" : ""}><span class="slider"></span></span>
           </label>
           <label class="toggle-row">
-            <span><span class="toggle-label">记录播放，重新发现</span>
-              <span class="toggle-desc">主播放器听满 10 秒记一次。仅在本地保存次数和最后播放时间，试听不计入。关闭后保留已有记录。</span></span>
+            <span><span class="toggle-label">${htmlMsg("settings.056")}</span>
+              <span class="toggle-desc">${htmlMsg("settings.057")}</span></span>
             <span class="switch"><input type="checkbox" id="pref-history"><span class="slider"></span></span>
           </label>
-          <button class="inline-link" id="clear-history">清空播放记录</button>
+          <button class="inline-link" id="clear-history">${htmlMsg("settings.058")}</button>
         </section>
         <!-- Directory & API Settings -->
         <section class="settings-card config-card">
-          <h2 class="settings-title">音乐目录与分析</h2>
-          <p class="dim">扫描、搜索歌名和播放都可以离线使用。选择本机目录后，前往曲库管理扫描。在线打标与向量分析按需开启。</p>
+          <h2 class="settings-title">${htmlMsg("settings.059")}</h2>
+          <p class="dim">${htmlMsg("settings.060")}</p>
 
           ${!st ? `<div role="alert" class="settings-unavailable">
-            暂时无法读取目录与分析设置 <button class="btn sm" data-retry>重新读取</button>
+            ${htmlMsg("settings.006")} <button class="btn sm" data-retry>${htmlMsg("settings.007")}</button>
           </div>` : `<div class="env-pills">
-            <span class="chip ${st?.ffmpeg ? "env-ok" : "env-bad"}">FFmpeg：${st?.ffmpeg ? "已就绪" : "未找到"}</span>
-            <span class="chip">打标方式：${st?.cli ? "gemini-api" : "内置接口"}</span>
-            <span class="chip ${st?.key_source ? "env-ok" : "env-bad"}">API 密钥：${st?.key_source === "local" ? "本地加密保存" : st?.key_source === "environment" ? "环境变量" : "未配置"}</span>
+            <span class="chip ${st?.ffmpeg ? "env-ok" : "env-bad"}">FFmpeg · ${st?.ffmpeg ? trText("settings.008") : trText("settings.009")}</span>
+            <span class="chip">${htmlMsg("settings.024", st?.cli ? "gemini-api" : trText("settings.010"))}</span>
+            <span class="chip ${st?.key_source ? "env-ok" : "env-bad"}">${htmlMsg("settings.025", st?.key_source === "local" ? trText("settings.011") : st?.key_source === "environment" ? trText("settings.012") : trText("settings.013"))}</span>
           </div>
 
           <div class="form-field">
-            <div class="folder-label"><label for="cfg-dir">音乐目录</label>
-              <button type="button" class="inline-link" data-pick hidden>选择文件夹…</button>
+            <div class="folder-label"><label for="cfg-dir">${htmlMsg("settings.026")}</label>
+              <button type="button" class="inline-link" data-pick hidden>${htmlMsg("settings.027")}</button>
             </div>
-            <input type="text" id="cfg-dir" value="${esc(cfg.directory)}" placeholder="本地音乐目录的绝对路径" />
+            <input type="text" id="cfg-dir" value="${esc(cfg.directory)}" placeholder="${htmlMsg("settings.020")}" />
           </div>
           <details class="config-advanced" ${this.advancedOpen ? "open" : ""}>
-            <summary>代理与任务参数 <small>${cfg.proxy ? "已设代理" : "直连"} · 打标 ${cfg.rpm} RPM</small></summary>
-            <p class="dim">两项任务分别计数。每日请求数填 0 可关闭本地每日限制，服务商限额仍然生效。</p>
+            <summary>${htmlMsg("settings.028")} <small>${htmlMsg("settings.029", cfg.proxy ? trText("settings.014") : trText("settings.015"), cfg.rpm)}</small></summary>
+            <p class="dim">${htmlMsg("settings.030")}</p>
             <div class="form-grid">
               <label class="form-field config-proxy">
-                <span>代理地址</span>
-                <input type="text" id="cfg-proxy" value="${esc(cfg.proxy)}" placeholder="留空直连，如 http://127.0.0.1:7890" />
+                <span>${htmlMsg("settings.031")}</span>
+                <input type="text" id="cfg-proxy" value="${esc(cfg.proxy)}" placeholder="${htmlMsg("settings.021")}" />
               </label>
             </div>
-            <h3>听感标签 · Decisions</h3>
+            <h3>${htmlMsg("settings.032")}</h3>
             <div class="form-grid">${limitFields(cfg, "")}</div>
-            <h3>音频向量 · Embedding</h3>
+            <h3>${htmlMsg("settings.033")}</h3>
             <div class="form-grid">${limitFields(cfg, "embed_")}</div>
             <label class="form-field">
-              <span>音频取样方式</span>
+              <span>${htmlMsg("settings.034")}</span>
               <select id="cfg-embed-mode" class="lib-select">
-                <option value="center" ${cfg.embed_mode !== "mean_pool" ? "selected" : ""}>中间片段 · 每首一次请求</option>
-                <option value="mean_pool" ${cfg.embed_mode === "mean_pool" ? "selected" : ""}>分段取平均 · 长曲会发送多次请求</option>
+                <option value="center" ${cfg.embed_mode !== "mean_pool" ? "selected" : ""}>${htmlMsg("settings.035")}</option>
+                <option value="mean_pool" ${cfg.embed_mode === "mean_pool" ? "selected" : ""}>${htmlMsg("settings.036")}</option>
               </select>
             </label>
-            <p class="dim">仅影响接下来生成的向量。已有向量会保留。</p>
+            <p class="dim">${htmlMsg("settings.037")}</p>
           </details>
           <div class="config-save">
-            ${!st ? `<span>无法读取当前设置，请稍后重试</span>` : ""}
-            <button class="btn primary sm" id="cfg-save-btn">保存目录与参数</button>
+            ${!st ? `<span>${htmlMsg("settings.016")}</span>` : ""}
+            <button class="btn primary sm" id="cfg-save-btn">${htmlMsg("settings.038")}</button>
           </div>
 
           <details class="key-box" ${!st?.key_source ? "open" : ""}>
-            <summary>API 密钥（可选） <small>${st?.key_source === "local" ? "本地加密保存" : st?.key_source === "environment" ? "由环境变量提供" : "未配置"}</small></summary>
-            <p class="dim">${st?.can_save_key ? "密钥会加密保存在本机，仅当前 Windows 用户可以使用。" : "请通过 GEMINI_API_KEY 环境变量配置密钥。"}</p>
+            <summary>${htmlMsg("settings.039")} <small>${st?.key_source === "local" ? trText("settings.011") : st?.key_source === "environment" ? trText("settings.017") : trText("settings.013")}</small></summary>
+            <p class="dim">${st?.can_save_key ? trText("settings.018") : trText("settings.019")}</p>
             <div class="config-key-actions">
-              <input type="password" aria-label="新的 API 密钥" autocomplete="off" id="cfg-key-input" placeholder="输入新的 API 密钥…" ${st?.can_save_key ? "" : "disabled"} />
-              <button class="btn sm" id="cfg-key-save" ${st?.can_save_key ? "" : "disabled"}>加密保存</button>
-              <button class="btn ghost sm" id="cfg-key-del" ${st?.key_source === "local" ? "" : "disabled"}>清除本地密钥</button>
+              <input type="password" aria-label="${htmlMsg("settings.022")}" autocomplete="off" id="cfg-key-input" placeholder="${htmlMsg("settings.023")}" ${st?.can_save_key ? "" : "disabled"} />
+              <button class="btn sm" id="cfg-key-save" ${st?.can_save_key ? "" : "disabled"}>${htmlMsg("settings.040")}</button>
+              <button class="btn ghost sm" id="cfg-key-del" ${st?.key_source === "local" ? "" : "disabled"}>${htmlMsg("settings.041")}</button>
             </div>
           </details>`}
         </section>
@@ -168,19 +171,34 @@ export class SettingsView {
   }
 
   _bindEvents() {
+    const langSelect = this.root.querySelector("#language-select");
+    if (langSelect) {
+      langSelect.value = getLanguagePreference();
+      langSelect.onchange = async (e) => {
+        langSelect.disabled = true;
+        try {
+          await this.onLanguageChange?.(e.target.value);
+        } catch (err) {
+          toast(err.message);
+          langSelect.value = getLanguagePreference();
+        } finally {
+          if (langSelect.isConnected) langSelect.disabled = false;
+        }
+      };
+    }
     this.history.bindSettings(this.root);
     this.root.querySelector("#pref-resume").onchange = e => this.session.setEnabled(e.target.checked);
     this.root.querySelector("#pref-preview-chorus")?.addEventListener("change", (e) => {
       player.setPreference("previewChorus", e.target.checked);
-      toast(e.target.checked ? "已开启：默认从副歌开始播放" : "已关闭：默认从头播放");
+      toast(e.target.checked ? trText("settings.061") : trText("settings.062"));
     });
     this.root.querySelector("#pref-hover-preview")?.addEventListener("change", (e) => {
       player.setPreference("hoverPreview", e.target.checked);
-      toast(e.target.checked ? "已开启悬浮试听" : "已关闭悬浮试听");
+      toast(e.target.checked ? trText("settings.063") : trText("settings.064"));
     });
     this.root.querySelector("#pref-auto-next")?.addEventListener("change", (e) => {
       player.setPreference("autoNext", e.target.checked);
-      toast(e.target.checked ? "已开启自动连播" : "已关闭自动连播");
+      toast(e.target.checked ? trText("settings.065") : trText("settings.066"));
     });
 
     if (!this.status) {
@@ -210,32 +228,32 @@ export class SettingsView {
             )),
           }),
         });
-        toast("已保存目录与限流设置");
+        toast(trText("settings.067"));
         await this.ensureLoaded();
       } catch (err) {
-        toast("保存失败：" + err.message);
+        toast(trText("settings.068") + err.message);
       }
     });
 
     this.root.querySelector("#cfg-key-save")?.addEventListener("click", async () => {
       const val = this.root.querySelector("#cfg-key-input").value.trim();
-      if (!val) return toast("请输入密钥");
+      if (!val) return toast(trText("settings.069"));
       try {
         await api("/api/control/key", { method: "POST", body: JSON.stringify({ value: val }) });
-        toast("密钥已加密保存");
+        toast(trText("settings.070"));
         await this.ensureLoaded();
       } catch (err) {
-        toast("保存密钥失败：" + err.message);
+        toast(trText("settings.071") + err.message);
       }
     });
 
     this.root.querySelector("#cfg-key-del")?.addEventListener("click", async () => {
       try {
         await api("/api/control/key", { method: "POST", body: JSON.stringify({ delete: true }) });
-        toast("已清除本地保存的密钥");
+        toast(trText("settings.072"));
         await this.ensureLoaded();
       } catch (err) {
-        toast("清除失败：" + err.message);
+        toast(trText("settings.073") + err.message);
       }
     });
   }

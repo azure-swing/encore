@@ -7,14 +7,20 @@ from markdown import Markdown
 from markdown.extensions.toc import slugify_unicode
 
 from config import WORKSPACE_DIR
+from viewer.i18n import language, msg
 
 
 def render_guide() -> HTMLResponse:
-    path = WORKSPACE_DIR / "docs" / "README.md"
+    locale = language.get()
+    manual = {"en": "guide.en.md", "ja": "guide.ja.md"}.get(locale, "README.md")
+    path = WORKSPACE_DIR / "docs" / manual
+    if not path.is_file():
+        locale = "zh-CN"
+        path = path.with_name("README.md")
     try:
         source = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise HTTPException(404, "找不到使用手册，请检查 docs 目录") from exc
+        raise HTTPException(404, msg("guide.missing")) from exc
     # The file's first two paragraphs are its Markdown title and repository navigation.
     _, _, article = source.partition("\n## ")
     md = Markdown(extensions=["tables", "toc"], extension_configs={
@@ -22,17 +28,17 @@ def render_guide() -> HTMLResponse:
     })
     body = md.convert("## " + article)
     return HTMLResponse(f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{locale}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Encore · 使用手册</title>
+<title>Encore · {msg("guide.title")}</title>
 <link rel="stylesheet" href="/static/styles/guide.css">
 <body>
-<header><a href="/">Encore</a><span>使用手册</span><small>LISTENING GUIDE</small></header>
+<header><a href="/">Encore</a><span>{msg("guide.title")}</span><small>LISTENING GUIDE</small></header>
 <div class="page">
-<nav aria-label="目录">{md.toc}</nav>
+<nav aria-label="{msg("guide.toc")}">{md.toc}</nav>
 <main>{body}
-<footer>更多启动与批处理选项见项目内的 <code>docs/cli.md</code>。</footer>
+<footer>{msg("guide.cli", "<code>docs/cli.md</code>")}</footer>
 </main>
 </div>
 </body></html>""", headers={

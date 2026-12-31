@@ -1,3 +1,4 @@
+import { trText, htmlMsg, onLanguage } from "./i18n.js";
 import { ENG_ANCHOR, VAL_ANCHOR } from "./palette.js";
 import { adaptPigment, getCanvasTheme } from "./theme.js";
 import { esc } from "./utils.js";
@@ -33,12 +34,12 @@ export function drawMoodScatter(canvas, points, w, h, compact = false) {
   const inset = pad + (compact ? 4 : 6);
   ctx.fillStyle = ct.inkMuted;
   ctx.font = '11px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
-  ctx.fillText(compact ? "激荡" : "激荡 · 低沉 / 高能", inset, inset + 8);
+  ctx.fillText(compact ? trText("library.115") : trText("charts.001"), inset, inset + 8);
   ctx.textAlign = "right";
-  ctx.fillText(compact ? "热烈" : "热烈 · 明朗 / 高能", w - inset, inset + 8);
-  ctx.fillText(compact ? "惬意" : "惬意 · 明朗 / 低能", w - inset, h - inset);
+  ctx.fillText(compact ? trText("library.116") : trText("charts.002"), w - inset, inset + 8);
+  ctx.fillText(compact ? trText("library.118") : trText("charts.003"), w - inset, h - inset);
   ctx.textAlign = "left";
-  ctx.fillText(compact ? "忧郁" : "忧郁 · 低沉 / 低能", inset, h - inset);
+  ctx.fillText(compact ? trText("library.117") : trText("charts.004"), inset, h - inset);
 
   ctx.globalAlpha = compact ? 0.74 : ct.dark ? 0.72 : 0.78;
   for (const p of points) {
@@ -51,36 +52,38 @@ export function drawMoodScatter(canvas, points, w, h, compact = false) {
   return { mapX, mapY };
 }
 
-const SHORT_BASE_LABELS = {
-  aggression_tension: "激烈",
-  arrangement_density: "丰满",
-  danceability_groove: "律动",
-  electronic_ratio: "电子",
-  emotional_valence: "明朗",
-  energy_intensity: "能量",
-  melodic_prominence: "旋律",
-  spatial_reverb: "混响",
-  vintage_texture: "复古",
-  vocal_prominence: "人声",
-};
+let SHORT_BASE_LABELS;
+onLanguage(() => { SHORT_BASE_LABELS = {
+  aggression_tension: trText("charts.005"),
+  arrangement_density: trText("charts.006"),
+  danceability_groove: trText("charts.007"),
+  electronic_ratio: trText("sound-filters.015"),
+  emotional_valence: trText("library.002"),
+  energy_intensity: trText("library.021"),
+  melodic_prominence: trText("charts.008"),
+  spatial_reverb: trText("charts.009"),
+  vintage_texture: trText("charts.010"),
+  vocal_prominence: trText("charts.011"),
+}; });
 
-const CHOICE_KEY_SHORT = {
-  meter_groove: "节拍",
-  tonality_mode: "调性",
-  vocal_language: "语言",
-  era_sonic_feel: "年代",
-  recording_context: "声场",
-};
+let CHOICE_KEY_SHORT;
+onLanguage(() => { CHOICE_KEY_SHORT = {
+  meter_groove: trText("charts.012"),
+  tonality_mode: trText("charts.013"),
+  vocal_language: trText("charts.014"),
+  era_sonic_feel: trText("charts.015"),
+  recording_context: trText("charts.016"),
+}; });
 
 function shortChoiceVal(lbl) {
   if (!lbl) return "";
   return lbl
-    .replace("听感", "")
-    .replace("质感", "")
-    .replace("精制", "")
-    .replace("明亮", "")
-    .replace("暗色", "")
-    .replace(" 拍", "")
+    .replace(trText("charts.017"), "")
+    .replace(trText("charts.018"), "")
+    .replace(trText("charts.019"), "")
+    .replace(trText("charts.020"), "")
+    .replace(trText("charts.021"), "")
+    .replace(trText("charts.022"), "")
     .trim();
 }
 
@@ -131,7 +134,7 @@ export function renderMoodAxes(axes = []) {
           const barExtreme = isExtremeLow || isExtremeHigh ? "extreme" : "";
           const hoverVal = hasRaw
             ? isExtremeLow || isExtremeHigh
-              ? `${a.value.toFixed(2)} / 5（突出特征）`
+              ? trText("charts.023", a.value.toFixed(2))
               : `${a.value.toFixed(2)} / 5`
             : typeof a.left_val === "number" && typeof a.right_val === "number"
               ? `${a.left} ${a.left_val.toFixed(1)} · ${a.right} ${a.right_val.toFixed(1)}`
@@ -175,7 +178,7 @@ export function renderTopScenesBlock(sceneScores = []) {
   if (top.length === 0) return "";
   return `
     <div class="ri-section">
-      <h4 class="profile-block-title">场景</h4>
+      <h4 class="profile-block-title">${htmlMsg("sound-filters.008")}</h4>
       <div class="scene-badges">
         ${top
           .map(
@@ -239,7 +242,7 @@ export function renderRadar10(baseScores = [], comparison = null) {
     .join("");
 
   return `
-    <svg class="radar-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="声学十维图">
+    <svg class="radar-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${htmlMsg("charts.024")}">
       ${rings}
       ${spokes}
       <polygon points="${poly}" class="radar-poly" />

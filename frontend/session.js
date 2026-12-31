@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 import { captureRules, prepareRules } from "./smart-lists.js";
 import { player } from "./player.js";
 import { toast } from "./utils.js";
@@ -22,7 +23,7 @@ export class ListeningSession {
       if (value == null) localStorage.removeItem(this.prefix + key);
       else localStorage.setItem(this.prefix + key, JSON.stringify(value));
     } catch {
-      if (!this.warned) toast("浏览器无法保存恢复记录，请检查本地存储空间");
+      if (!this.warned) toast(trText("session.001"));
       this.warned = true;
     }
   }
@@ -78,7 +79,7 @@ export class ListeningSession {
             app.scrollPositions.set("library", pos || 0);
             if (state.open) app.switchView("library");
           }
-        } catch { toast("上次的曲库条件已失效，已回到发现页"); }
+        } catch { toast(trText("session.002")); }
       }
     }
     player.onChange(() => this.savePlayer());

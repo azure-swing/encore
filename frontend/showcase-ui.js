@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { esc } from "./utils.js";
 import { formatCount, pad } from "./showcase-score.js";
 
@@ -63,46 +64,46 @@ function control(action, label, glyph, cls = "") {
 }
 
 export function stageHtml(data, chapters) {
-  const stats = data.scope.id ? "全库统计与猜歌" : "统计与猜歌";
+  const stats = data.scope.id ? trText("portrait.014") : trText("showcase-ui.001");
   const options = [...(data.playlists || [])];
   if (data.scope.id && !options.some(pl => pl.id === data.scope.id)) {
     options.push({ id: data.scope.id, name: data.scope.label });
   }
   return `
-    <div class="al-stage" aria-label="声音年鉴" role="region" tabindex="-1">
+    <div class="al-stage" aria-label="${htmlMsg("index.012")}" role="region" tabindex="-1">
       <div class="al-paper" aria-hidden="true"></div>
       <header class="al-header">
-        <div class="al-brand">${icon("wave", 23)}<strong>Encore</strong><span> / </span><span>声音年鉴</span></div>
+        <div class="al-brand">${icon("wave", 23)}<strong>Encore</strong><span> / </span><span>${htmlMsg("index.012")}</span></div>
         <div class="al-scope">
-          <select id="sc-scope-select" aria-label="年鉴范围" title="${esc(data.scope.label)}">
-            <option value="">全部曲库</option>
+          <select id="sc-scope-select" aria-label="${htmlMsg("showcase-ui.006")}" title="${esc(data.scope.label)}">
+            <option value="">${htmlMsg("spotlight.001")}</option>
             ${options.map(pl => `<option value="${Number(pl.id)}" ${pl.id === data.scope.id ? "selected" : ""}>${esc(pl.name)}</option>`).join("")}
           </select>${icon("down", 15)}
         </div>
         <div class="al-tools">
           <button type="button" data-act="portrait" id="sc-goto-portrait">${icon("stats", 16)}${stats}</button>
-          <button type="button" data-act="poster" id="sc-poster-btn">${icon("save", 16)}保存展报</button>
-          ${control("expand", "进入沉浸模式", "enter")}
-          <button type="button" class="al-control" data-act="menu" aria-label="更多操作" aria-expanded="false" aria-controls="al-options" title="更多操作">${icon("more")}</button>
+          <button type="button" data-act="poster" id="sc-poster-btn">${htmlMsg("showcase-ui.011", icon("save", 16))}</button>
+          ${control("expand", trText("showcase.020"), "enter")}
+          <button type="button" class="al-control" data-act="menu" aria-label="${htmlMsg("showcase-ui.007")}" aria-expanded="false" aria-controls="al-options" title="${htmlMsg("showcase-ui.007")}">${icon("more")}</button>
           <div id="al-options" hidden>
             <button type="button" data-act="portrait">${stats}</button>
-            <button type="button" data-act="poster">保存展报 PNG</button>
-            <button type="button" data-act="reroll" id="sc-reroll-btn">更换曲目对照与桥梁</button>
-            <button type="button" data-act="export">导出精选歌单 .m3u8</button>
-            <button type="button" data-act="crate">打开唱片架</button>
-            <button type="button" data-act="motion">减少动态效果</button>
+            <button type="button" data-act="poster">${htmlMsg("showcase-ui.012")}</button>
+            <button type="button" data-act="reroll" id="sc-reroll-btn">${htmlMsg("showcase-ui.013")}</button>
+            <button type="button" data-act="export">${htmlMsg("showcase-ui.014")}</button>
+            <button type="button" data-act="crate">${htmlMsg("showcase-ui.015")}</button>
+            <button type="button" data-act="motion">${htmlMsg("showcase.018")}</button>
           </div>
         </div>
       </header>
-      <nav class="al-progress" aria-label="年鉴章节目录">
+      <nav class="al-progress" aria-label="${htmlMsg("showcase-ui.008")}">
         ${chapters.map((ch, i) => `
-          <button type="button" data-jump-sec="${ch.id}" data-index="${i}" aria-label="第 ${i + 1} 章 ${ch.name}">
+          <button type="button" data-jump-sec="${ch.id}" data-index="${i}" aria-label="${htmlMsg("showcase-ui.002", i + 1, ch.name)}">
             <i></i><span>${pad(i + 1)}　${ch.name}</span>
           </button>`).join("")}
       </nav>
-      <nav class="al-switch" hidden aria-label="切换探索主题"></nav>
+      <nav class="al-switch" hidden aria-label="${htmlMsg("showcase-ui.009")}"></nav>
       <div class="al-stage-body">
-        <section class="al-universe" hidden aria-label="你的声音宇宙"></section>
+        <section class="al-universe" hidden aria-label="${htmlMsg("showcase-ui.010")}"></section>
         <div class="al-print" aria-hidden="true">
           <div class="al-stack"><canvas class="al-art"></canvas></div>
         </div>
@@ -111,21 +112,21 @@ export function stageHtml(data, chapters) {
       </div>
       <footer class="al-footer">
         <div class="al-caption"></div>
-        <button class="al-details" data-act="detail" type="button">${icon("list", 17)}<span>本章详览</span></button>
+        <button class="al-details" data-act="detail" type="button">${icon("list", 17)}<span>${htmlMsg("showcase-ui.016")}</span></button>
         <div class="al-controls">
-          ${control("sound", "静音", "sound")}
-          ${control("prev", "上一段（←）", "prev")}
-          ${control("toggle", "播放年鉴", "play", "al-transport")}
-          ${control("next", "下一段（→）", "next")}
+          ${control("sound", trText("showcase.013"), "sound")}
+          ${control("prev", trText("showcase.015"), "prev")}
+          ${control("toggle", trText("showcase.011"), "play", "al-transport")}
+          ${control("next", trText("showcase.016"), "next")}
         </div>
       </footer>
       <div class="al-notice" role="status"></div>
       <dialog class="al-dialog" aria-labelledby="al-detail-title">
         <div class="al-dialog-head">
           <h2 id="al-detail-title"></h2>
-          ${control("detail-prev", "上一章", "prev")}
-          ${control("detail-next", "下一章", "next")}
-          ${control("close", "返回年鉴", "close")}
+          ${control("detail-prev", trText("showcase-ui.003"), "prev")}
+          ${control("detail-next", trText("showcase-ui.004"), "next")}
+          ${control("close", trText("showcase-ui.005"), "close")}
         </div>
         <div class="al-dialog-content"></div>
         <div class="sc-ambient-pill hidden" id="sc-ambient-pill" aria-live="polite"></div>
@@ -150,25 +151,25 @@ export function copyHtml({ chapter, part, art, number, index }, data) {
   const ov = data.overview;
   if (art === "cover") return `
     <div class="al-overline">SONIC ALMANAC</div>
-    <h1 class="al-cover-title"><span>声音</span><span>年鉴</span></h1>
-    <p class="al-caption-line">${formatCount(ov.track_count)} 首歌<i></i>${formatCount(ov.artist_count)} 位艺人<i></i>${chapter.hours}</p>
+    <h1 class="al-cover-title"><span>${htmlMsg("showcase-ui.017")}</span><span>${htmlMsg("showcase-ui.018")}</span></h1>
+    <p class="al-caption-line">${htmlMsg("showcase-score.088", formatCount(ov.track_count))}<i></i>${htmlMsg("showcase-ui.019", formatCount(ov.artist_count))}<i></i>${chapter.hours}</p>
     <div class="al-actions">
-      <button type="button" class="al-primary" data-act="start">${icon("play", 19)}播放年鉴</button>
-      <button type="button" class="al-link" data-act="silent">静音观看 ${icon("next", 16)}</button>
+      <button type="button" class="al-primary" data-act="start">${htmlMsg("showcase-ui.020", icon("play", 19))}</button>
+      <button type="button" class="al-link" data-act="silent">${htmlMsg("showcase-ui.021", icon("next", 16))}</button>
     </div>
-    <button type="button" class="al-explore-link" data-act="universe">${icon("star", 17)} 自由探索 ${icon("open", 13)}</button>`;
+    <button type="button" class="al-explore-link" data-act="universe">${htmlMsg("showcase-ui.022", icon("star", 17), icon("open", 13))}</button>`;
   if (part.recap) return "";
   let extra = part.prelude || "";
-  if (art === "fan") extra = `${chapter.count} 个声音家族 · 第 ${index + 1} 位`;
-  if (art === "bridge") extra = `第 ${index + 1} 站　/　共 ${chapter.parts.filter(p => p.track).length} 站`;
+  if (art === "fan") extra = trText("showcase-ui.023", chapter.count, index + 1);
+  if (art === "bridge") extra = trText("showcase-ui.024", index + 1, chapter.parts.filter(p => p.track).length);
   if (art === "orbit" && !extra) extra = part.label;
-  if (art === "strings" && chapter.signature) extra = `${formatCount(chapter.signature.count)} 首歌里的共同细节`;
+  if (art === "strings" && chapter.signature) extra = trText("showcase-ui.025", formatCount(chapter.signature.count));
   const len = [...(part.title || "")].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.57 : 1), 0);
   const title = part.number
     ? `<h2 class="al-headline al-figure" style="--digits:${Math.max(4, part.number.replaceAll(",", "").length)}" aria-label="${esc(part.number)} ${esc(part.unit)}"><span>${kinetic(part.number)}</span><small>${esc(part.unit)}</small></h2>`
     : `<h2 class="al-headline ${len > 8 ? "is-small" : len > 5 ? "is-medium" : len > 3 ? "is-four" : ""}" aria-label="${esc(part.title)}">${kinetic(part.title)}</h2>`;
   return `
-    <div class="al-overline">${chapter.topic ? "探索" : pad(number)}<i></i>${esc(chapter.name)}　${names[art]}</div>
+    <div class="al-overline">${chapter.topic ? trText("index.044") : pad(number)}<i></i>${esc(chapter.name)}　${names[art]}</div>
     ${extra ? `<div class="al-prelude">${esc(extra)}</div>` : ""}
     ${title}
     ${art === "pulse" && part.number ? '<div class="al-beats" aria-hidden="true"><i></i><i></i><i></i><i></i></div>' : ""}
@@ -181,7 +182,7 @@ export function partHtml({ chapter, index, art }) {
   if (parts.length < 2 || art === "coda") return "";
   return parts.map((part, i) => {
     const label = `${esc(part.label)} · ${esc(part.track.title)}`;
-    return `<button type="button" data-part="${i}" aria-pressed="${i === index}" title="${label}" aria-label="切换到 ${label}">
+    return `<button type="button" data-part="${i}" aria-pressed="${i === index}" title="${label}" aria-label="${htmlMsg("showcase-ui.026", label)}">
       ${art === "bridge" || art === "fan" ? `<img src="${esc(part.track.cover_url)}" alt="" />` : ""}
       <span>${esc(part.label)}</span>
     </button>`;
@@ -189,14 +190,14 @@ export function partHtml({ chapter, index, art }) {
 }
 
 export function captionHtml({ art, chapter, part }, count) {
-  if (art === "cover") return `<div class="al-intro-hint"><strong>${pad(count)} 章</strong><i></i>滑动或用方向键翻阅</div>`;
+  if (art === "cover") return `<div class="al-intro-hint"><strong>${htmlMsg("showcase-ui.027", pad(count))}</strong><i></i>${htmlMsg("showcase-ui.028")}</div>`;
   if (part.recap) return `
-    <button type="button" class="al-save" data-act="poster">${icon("save", 17)} 保存展报</button>
-    <button type="button" data-act="sc-fin-play-all">${icon("play", 17)} 播放精选</button>
-    <button type="button" class="al-replay" data-act="replay" aria-label="重播年鉴">${icon("replay", 17)} <span>重播</span></button>`;
+    <button type="button" class="al-save" data-act="poster">${htmlMsg("showcase-ui.030", icon("save", 17))}</button>
+    <button type="button" data-act="sc-fin-play-all">${htmlMsg("showcase-ui.031", icon("play", 17))}</button>
+    <button type="button" class="al-replay" data-act="replay" aria-label="${htmlMsg("showcase-ui.029")}">${icon("replay", 17)} <span>${htmlMsg("showcase-ui.032")}</span></button>`;
   const track = part.track;
   if (!track) return esc(chapter.name);
-  return `<button type="button" class="al-track" title="完整播放《${esc(track.title)}》" data-act="full">
+  return `<button type="button" class="al-track" title="${htmlMsg("showcase-ui.033", esc(track.title))}" data-act="full">
       <img alt="" src="${esc(track.cover_url)}" />
       <span><strong>${esc(track.title)}</strong><span>${esc(track.artist)}</span></span>
       ${icon("open", 16)}
@@ -268,21 +269,21 @@ export function universeHtml(part, topics, pending) {
     <div class="al-core">
       <div class="al-grooves" aria-hidden="true"></div>
       <div class="al-label">
-        <span>${icon("star", 15)} 你的声音宇宙</span>
+        <span>${htmlMsg("showcase-ui.036", icon("star", 15))}</span>
         <h2>${esc(part.title)}</h2>
         <strong>${esc(part.texture || "")}</strong>
         <small>${esc(tracks)} · ${esc(families)}<br>${esc(tempo)}</small>
       </div>
     </div>
     ${topics.map((t, i) => destination(t, points[i])).join("")}
-    ${!topics.length ? `<p class="al-solo">${pending ? "正在寻找更多声音…" : "这份收藏的声音画像"}</p>` : ""}
+    ${!topics.length ? `<p class="al-solo">${pending ? trText("showcase-ui.034") : trText("showcase-ui.035")}</p>` : ""}
   </div>`;
 }
 
 export function switchHtml(topics, active, canRefresh) {
-  return `<button type="button" class="al-back" data-act="universe">${icon("prev", 16)} 全部主题</button>
+  return `<button type="button" class="al-back" data-act="universe">${htmlMsg("showcase-ui.039", icon("prev", 16))}</button>
     <div class="al-tabs">${topics.map(t => `<button type="button" data-topic="${t.id}" aria-pressed="${t === active}">${t.name}</button>`).join("")}</div>
-    <select aria-label="选择探索主题" class="al-pick">${topics.map(t => `<option value="${t.id}" ${t === active ? "selected" : ""}>${t.name}</option>`).join("")}</select>
-    ${canRefresh ? `<button type="button" data-act="more" class="al-refresh">${icon("shuffle", 16)} 换一组</button>` : ""}
+    <select aria-label="${htmlMsg("showcase-ui.038")}" class="al-pick">${topics.map(t => `<option value="${t.id}" ${t === active ? "selected" : ""}>${t.name}</option>`).join("")}</select>
+    ${canRefresh ? `<button type="button" data-act="more" class="al-refresh">${htmlMsg("showcase-ui.037", icon("shuffle", 16))}</button>` : ""}
     <span class="al-topic-progress" aria-hidden="true"><i></i></span>`;
 }

@@ -1,3 +1,4 @@
+import { trText, htmlMsg, onLanguage } from "./i18n.js";
 import { landCover, loading, reveal } from "./motion.js";
 import { api, esc, fmtTime, setAmbientColor } from "./utils.js";
 import { player } from "./player.js";
@@ -13,7 +14,8 @@ function representative(artist) {
     Math.abs(b.bpm - artist.avg_bpm) < Math.abs(a.bpm - artist.avg_bpm) ? b : a);
 }
 
-const back = `<button class="artist-back" type="button" data-detail-back>← 返回</button>`;
+let back;
+onLanguage(() => { back = `<button class="artist-back" type="button" data-detail-back>${htmlMsg("artist.001")}</button>`; });
 
 function albumCards(albums, artist) {
   return `<div class="am-album-row">
@@ -21,7 +23,7 @@ function albumCards(albums, artist) {
       <span class="am-album-art"><img src="${esc(a.cover_url)}" alt="" loading="lazy" /></span>
       <span class="am-album-meta">
         <span class="am-album-title">${esc(a.name)}</span>
-        <span class="am-album-artist">${a.count} 首${a.era_zh ? ` · ${esc(a.era_zh)}` : ""}</span>
+        <span class="am-album-artist">${htmlMsg("artist.002", a.count, a.era_zh ? ` · ${esc(a.era_zh)}` : "")}</span>
       </span>
     </button>`).join("")}
   </div>`;
@@ -70,7 +72,7 @@ export class ArtistView {
     const { mode, name, artistHint = "", scroll = 0 } = route;
     const artist = mode === "artist";
     const path = artist ? `/api/artist/${encodeURIComponent(name)}` : `/api/album?${new URLSearchParams({ name, artist: artistHint })}`;
-    this.root.innerHTML = `<div class="lib-wrap muted">${back}${loading(artist ? "正在读取艺人作品…" : "正在读取专辑…", "record")}</div>`;
+    this.root.innerHTML = `<div class="lib-wrap muted">${back}${loading(artist ? trText("artist.003") : trText("artist.004"), "record")}</div>`;
     try {
       const data = await api(path);
       if (this.route !== route || !this.root.classList.contains("active")) return;
@@ -95,7 +97,7 @@ export class ArtistView {
       if (this.route === route) this.root.querySelector(".artist-page")?.style.setProperty("--hero-accent", tint);
     } catch (error) {
       if (this.route !== route) return;
-      this.root.innerHTML = `<div class="lib-wrap muted">${back}<p>无法载入${artist ? "艺人" : "专辑"}「${esc(name)}」。</p></div>`;
+      this.root.innerHTML = `<div class="lib-wrap muted">${back}<p>${htmlMsg("artist.005", artist ? trText("library.015") : trText("library.016"), esc(name))}</p></div>`;
     }
   }
 
@@ -112,10 +114,10 @@ export class ArtistView {
     const mixedTitle = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u.test(a.name);
     const albums = artist ? a.albums.filter(alb => alb.tracks?.[0]?.album) : [];
     const shelves = [
-      ["tracks", "歌曲", a.track_count],
-      ...(albums.length ? [["albums", "专辑与单曲", albums.length]] : []),
-      ["profile", "声音特征"],
-      ...(a.similar_artists?.length ? [["similar", "相似艺人", a.similar_artists.length]] : []),
+      ["tracks", trText("library.058"), a.track_count],
+      ...(albums.length ? [["albums", trText("artist.006"), albums.length]] : []),
+      ["profile", trText("artist.007")],
+      ...(a.similar_artists?.length ? [["similar", trText("artist.008"), a.similar_artists.length]] : []),
     ];
     this.root.innerHTML = `
       <div class="artist-page" style="--hero-accent:${esc(a.accent_color)}">
@@ -128,31 +130,31 @@ export class ArtistView {
               ${covers.map(u => `<img class="album-hero-cover" src="${esc(u)}" alt="" />`).join("")}
             </div>
             <div class="artist-hero-info">
-              <div class="eyebrow">${artist ? "艺人" : a.track_count > 1 ? "专辑" : "单曲"}</div>
+              <div class="eyebrow">${artist ? trText("library.015") : a.track_count > 1 ? trText("library.016") : trText("artist.009")}</div>
               <h1 class="artist-name${a.name.length > 16 ? " long-title" : ""}${mixedTitle ? " mixed-title" : ""}">${esc(a.name)}</h1>
               <div class="artist-meta">
                 ${artist ? "" : artists.map(ar => `<button class="inline-link" data-artist-link="${esc(ar)}">${esc(ar)}</button>`).join(" · ") + (artists.length ? "　" : "")}
-                ${a.track_count} 首${artist && albums.length ? ` · ${albums.length} 张专辑与单曲` : ""} · ${duration ? `约 ${duration} 分钟` : fmtTime(a.total_duration_sec)}
-                ${artist && a.avg_bpm ? ` · 平均 ${Math.round(a.avg_bpm)} BPM` : ""}
+                ${htmlMsg("artist.017", a.track_count, artist && albums.length ? trText("artist.010", albums.length) : "", duration ? trText("artist.011", duration) : fmtTime(a.total_duration_sec))}
+                ${artist && a.avg_bpm ? trText("selection.003", Math.round(a.avg_bpm)) : ""}
               </div>
               <div class="artist-sound">${moods.map(t => esc(t)).join("　")}</div>
               <div class="artist-actions">
-                <button class="btn primary" data-play-index="0"><i class="sample-glyph"></i>${artist ? "播放全部" : a.track_count > 1 ? "播放专辑" : "播放单曲"}</button>
-                ${artist && a.track_count > 1 ? `<button class="btn" data-play-index="shuffle">随机播放</button>` : ""}
-                ${artist ? `<button class="btn ghost" data-roam-random>随机漫游</button>` : `<button class="btn ghost" data-roam-id="${pick.id}">从这里漫游</button>`}
+                <button class="btn primary" data-play-index="0"><i class="sample-glyph"></i>${artist ? trText("library.032") : a.track_count > 1 ? trText("artist.012") : trText("artist.013")}</button>
+                ${artist && a.track_count > 1 ? `<button class="btn" data-play-index="shuffle">${htmlMsg("player.001")}</button>` : ""}
+                ${artist ? `<button class="btn ghost" data-roam-random>${htmlMsg("index.020")}</button>` : `<button class="btn ghost" data-roam-id="${pick.id}">${htmlMsg("artist.014")}</button>`}
               </div>
             </div>
-            <button class="artist-sample" data-audition="${pick.id}" aria-pressed="false" title="试听《${esc(pick.title)}》">
+            <button class="artist-sample" data-audition="${pick.id}" aria-pressed="false" title="${htmlMsg("inspector.007", esc(pick.title))}">
               <img src="${esc(pick.cover_url)}" alt="">
-              <span><small><i class="sample-glyph"></i> <span data-audition-label>试听</span> · 12 秒</small><b>${esc(pick.title)}</b></span>
+              <span><small><i class="sample-glyph"></i> <span data-audition-label>${htmlMsg("audition.002")}</span> ${htmlMsg("artist.018")}</small><b>${esc(pick.title)}</b></span>
             </button>
           </div>
           </div>
         </div>
         <div class="artist-body">
-          ${artist ? `<div class="artist-tabs" role="group" aria-label="艺人内容">
+          ${artist ? `<div class="artist-tabs" role="group" aria-label="${htmlMsg("artist.015")}">
             ${shelves.map(([id,label,n]) => `<button data-shelf="${id}">${label}${n ? ` <small>${n}</small>` : ""}</button>`).join("")}
-          </div>` : `<h2 class="am-shelf-title">曲目</h2>`}
+          </div>` : `<h2 class="am-shelf-title">${htmlMsg("artist.016")}</h2>`}
           <div id="artist-shelf"></div>
           <div id="artist-more"></div>
         </div>
@@ -172,10 +174,9 @@ export class ArtistView {
       area.innerHTML = `
             <div class="artist-profile-grid">
               <div class="chart-card">
-                <h3 style="font-size:16px;margin:4px 0 12px;font-weight:500;">整体情绪底色</h3>
+                <h3 style="font-size:16px;margin:4px 0 12px;font-weight:500;">${htmlMsg("artist.020")}</h3>
                 <div class="score-bar-list">
-                  ${
-                    a.top_moods.length
+                  ${a.top_moods.length
                       ? (() => {
                           const isUnitScale = a.top_moods.every((s) => Number(s.score) <= 1.0);
                           return a.top_moods
@@ -192,12 +193,11 @@ export class ArtistView {
                             })
                             .join("");
                         })()
-                      : `<div class="dim" style="font-size:12.5px;">暂无显著情绪标签</div>`
-                  }
+                      : `<div class="dim" style="font-size:12.5px;">${htmlMsg("artist.019")}</div>`}
                 </div>
               </div>
               <div class="chart-card">
-                <h3 style="font-size:16px;margin:4px 0 12px;font-weight:500;">高频风格与编曲特征</h3>
+                <h3 style="font-size:16px;margin:4px 0 12px;font-weight:500;">${htmlMsg("artist.021")}</h3>
                 <div style="display:flex;flex-wrap:wrap;gap:7px;">
                   ${a.top_tags
                     .map(
@@ -217,7 +217,7 @@ export class ArtistView {
                   <button class="sim-artist-card" data-artist-link="${esc(sa.name)}">
                     <img src="${esc(sa.cover_url)}" alt="${esc(sa.name)}" loading="lazy" />
                     <div class="sim-artist-name">${esc(sa.name)}</div>
-                    <div class="dim tnum" style="font-size:11.5px;">${Math.round(sa.similarity * 100)}% · ${sa.count} 首</div>
+                    <div class="dim tnum" style="font-size:11.5px;">${htmlMsg("artist.022", Math.round(sa.similarity * 100), sa.count)}</div>
                   </button>
                 `
                   )
@@ -233,7 +233,7 @@ export class ArtistView {
     return list.map((t, idx) => `
       <div class="lib-row artist-track-row" data-preview-id="${t.id}">
         <div class="col-song">
-          <button class="lib-cover" data-play-index="${idx}" aria-label="播放《${esc(t.title)}》">
+          <button class="lib-cover" data-play-index="${idx}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
             <img src="${esc(t.cover_url)}" alt="" loading="lazy">
             <span class="lib-play-ov"><i class="sample-glyph"></i></span>
           </button>
@@ -249,7 +249,7 @@ export class ArtistView {
         <div class="col-mood">${esc(t.top_moods?.[0]?.name || "—")}</div>
         <div class="col-family"><span class="lib-family-tag"><span class="lib-fam-name">${esc(t.cluster_name)}</span></span></div>
         <div class="col-bpm tnum">${t.bpm ? Math.round(t.bpm) + " BPM" : fmtTime(t.duration_sec)}</div>
-        <div class="col-actions">${this.selection.button(t)}<button class="btn sm ghost" data-roam-id="${t.id}">漫游</button></div>
+        <div class="col-actions">${this.selection.button(t)}<button class="btn sm ghost" data-roam-id="${t.id}">${htmlMsg("index.010")}</button></div>
       </div>`).join("");
   }
 
@@ -265,11 +265,11 @@ export class ArtistView {
     if (route !== this.route) return;
     const area = this.root.querySelector("#artist-more");
     if (other.length) {
-      area.innerHTML = `<h2 class="am-shelf-title">${esc(artist)} 的其他作品</h2>${albumCards(other, artist)}`;
+      area.innerHTML = `<h2 class="am-shelf-title">${htmlMsg("artist.023", esc(artist))}</h2>${albumCards(other, artist)}`;
     } else {
       const ids = new Set(album.tracks.map(t => t.id));
       const neighbors = this.related(album.tracks[0].id).filter(t => !ids.has(t.id));
-      if (neighbors.length) area.innerHTML = `<h2 class="am-shelf-title">听感相近</h2><div class="am-album-row">
+      if (neighbors.length) area.innerHTML = `<h2 class="am-shelf-title">${htmlMsg("inspector.005")}</h2><div class="am-album-row">
         ${neighbors.map(t => `<button class="am-album-card" data-inspect-id="${t.id}">
           <span class="am-album-art"><img src="${esc(t.cover_url)}" alt="" loading="lazy"></span>
           <span class="am-album-meta"><span class="am-album-title">${esc(t.title)}</span><span class="am-album-artist">${esc(t.artist)}</span></span>

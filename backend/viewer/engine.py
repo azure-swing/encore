@@ -8,6 +8,9 @@ and local BPM) using IDF rarity weighting for genuinely surprising explanations.
 
 from __future__ import annotations
 
+from copy import copy
+from viewer.i18n import DEFAULT, LANGUAGES, aliases, language, messages, msg
+
 import gzip
 import hashlib
 import heapq
@@ -50,6 +53,11 @@ GENRE_CATEGORIES = {
 }
 TIMBRE_CATEGORIES = {"instruments_timbres", "production_structure", "vocals"}
 GENERIC_CATEGORIES = {"macro_genres"}
+
+CHOICE_FIELDS = (
+    ("language", "vocal_language"), ("era", "era_sonic_feel"), ("tonality", "tonality_mode"),
+    ("meter", "meter_groove"), ("recording", "recording_context"),
+)
 
 CATEGORY_LABELS_ZH = {
     "base": "基础声学",
@@ -138,13 +146,14 @@ CHOICE_VALUE_ZH: dict[str, dict[str, str]] = {
     },
 }
 
-LENS_META = [
-    {"id": "hybrid", "label": "综合共鸣", "short": "综合", "color": "#e5a654", "desc": "综合整体听感与音乐细节，推荐最投缘的相似歌曲"},
-    {"id": "vector", "label": "纯听感", "short": "听感", "color": "#6c9bd2", "desc": "只凭声音本身的相似感找歌，再用乐评解释为什么像"},
-    {"id": "mood", "label": "情绪同频", "short": "情绪", "color": "#c97da0", "desc": "跨越流派与时代，寻找情绪轮廓与氛围最像的歌"},
-    {"id": "timbre", "label": "编曲音色", "short": "编曲", "color": "#6fb39a", "desc": "聚焦乐器编制、音色质感与制作手法上的默契"},
-    {"id": "contrast", "label": "反差惊喜", "short": "反差", "color": "#d97c6c", "desc": "风格跨界却同频，或编曲相似却情绪相反的意外碰撞"},
-]
+def lens_meta():
+    return [
+        {"id": "hybrid", "label": msg("api.engine.001"), "short": msg("api.engine.002"), "color": "#e5a654", "desc": msg("api.engine.003")},
+        {"id": "vector", "label": msg("api.engine.004"), "short": msg("charts.017"), "color": "#6c9bd2", "desc": msg("api.engine.005")},
+        {"id": "mood", "label": msg("api.engine.006"), "short": msg("library.045"), "color": "#c97da0", "desc": msg("api.engine.007")},
+        {"id": "timbre", "label": msg("api.engine.008"), "short": msg("api.engine.009"), "color": "#6fb39a", "desc": msg("api.engine.010")},
+        {"id": "contrast", "label": msg("api.engine.011"), "short": msg("showcase-score.076"), "color": "#d97c6c", "desc": msg("api.engine.012")},
+    ]
 
 CLUSTER_PALETTE = [
     "#d47575",  # 0 珊瑚红
@@ -213,14 +222,15 @@ MAP_ERA_PALETTE: dict[str, str] = {
     "__unknown__": "#4c5261",
 }
 
-MAP_BPM_BANDS: list[dict[str, str]] = [
-    {"id": "slow", "label": "慢速 <90", "color": "#6a96e0"},
-    {"id": "mid_slow", "label": "中慢 90–115", "color": "#62c5e8"},
-    {"id": "mid", "label": "中速 115–140", "color": "#78c99d"},
-    {"id": "fast", "label": "偏快 140–170", "color": "#e6cf6a"},
-    {"id": "very_fast", "label": "高速 170+", "color": "#e87b68"},
-    {"id": "unknown", "label": "未测", "color": "#4c5261"},
-]
+def map_bpm_bands():
+    return [
+        {"id": "slow", "label": msg("map.048"), "color": "#6a96e0"},
+        {"id": "mid_slow", "label": msg("map.049"), "color": "#62c5e8"},
+        {"id": "mid", "label": msg("map.050"), "color": "#78c99d"},
+        {"id": "fast", "label": msg("map.051"), "color": "#e6cf6a"},
+        {"id": "very_fast", "label": msg("map.052"), "color": "#e87b68"},
+        {"id": "unknown", "label": msg("map.053"), "color": "#4c5261"},
+    ]
 
 # Deprecated static set kept empty for import compatibility.
 # Common/uninformative tags are now detected dynamically per database via DF/IDF.
@@ -326,7 +336,70 @@ class MusicEngine:
         self._projection_lock = Lock()
         self._galaxy_lock = Lock()
         self._galaxy_gzip: bytes | None = None
+        self._locale = DEFAULT
+        self._views = {}
+        self._views_lock = Lock()
         self._load(empty)
+
+    def localized(self) -> MusicEngine:
+        """Share the index, projections, confidence cache and scores across UI languages."""
+        locale = language.get()
+        if locale == self._locale:
+            return self
+        with self._views_lock:
+            if locale not in self._views:
+                view = copy(self)
+                view._views = {}
+                view._locale = locale
+                view._galaxy_gzip = None
+                view._localize_labels()
+                self._views[locale] = view
+            return self._views[locale]
+
+    def _localize_labels(self) -> None:
+        labels = messages(self._locale)
+        names = {"声景": msg("family.soundscape")}
+        for attr in ("choice_qs", "score_qs", "noul_qs"):
+            translated = []
+            for q in getattr(self, attr):
+                name = labels.get("tax." + q["id"], q["name"])
+                names[q["name"]] = name
+                item = dict(q, name=name)
+                if "category_zh" in q:
+                    item["category_zh"] = labels.get("category." + q["category"], q["category_zh"])
+                translated.append(item)
+            setattr(self, attr, translated)
+        self.common_explain_tag_names = {q["name"] for q in self.noul_qs if q["is_common"]}
+
+        # Translate only the tag fragments originally chosen by _describe_clusters.
+        # Preserve the original name as the identity in previously saved smart lists.
+        clusters = []
+        for c in self.clusters:
+            words = {}
+            for tag in (c["mood_label"], c["scene_label"], *c["tags"]):
+                for short in (_clean_cluster_word(tag, 6), _clean_cluster_word(tag, 8),
+                              _clean_cluster_word(tag.split("配乐")[0], 6)):
+                    if short:
+                        words[short] = names.get(tag, tag)
+            base, sep, suffix = c["name"].partition(" #")
+            if base == "本地曲库":
+                title = msg("family.local")
+            elif base.startswith("听感分组 "):
+                title = msg("family.group", base.split()[-1])
+            else:
+                title = " · ".join(words.get(w, w) for w in base.split(" · "))
+            clusters.append(dict(c, canonical_name=c["name"], name=title + sep + suffix,
+                                 tags=[names.get(t, t) for t in c["tags"]],
+                                 mood_label=names.get(c["mood_label"], c["mood_label"]),
+                                 scene_label=names.get(c["scene_label"], c["scene_label"])))
+        self.clusters = clusters
+        self.tracks = [dict(t) for t in self.tracks]
+        for t in self.tracks:
+            t["cluster_name"] = (clusters[t["cluster_id"]]["name"]
+                                 if t["has_tags"] or t["has_embedding"] else msg("family.track"))
+            for field, qid in CHOICE_FIELDS:
+                t[field + "_zh"] = self.choice_label(qid, t[field])
+        self._build_track_summaries()
 
     def _read_catalogue(self, conn: sqlite3.Connection | None) -> None:
         active_qids, fallback_q_rows = _load_default_taxonomy_rows()
@@ -586,10 +659,7 @@ class MusicEngine:
 
         # Attach quick choice labels to track objects
         for track, choices in zip(self.tracks, self.choices):
-            for key, qid in (
-                ("language", "vocal_language"), ("era", "era_sonic_feel"), ("tonality", "tonality_mode"),
-                ("meter", "meter_groove"), ("recording", "recording_context"),
-            ):
+            for key, qid in CHOICE_FIELDS:
                 track[key] = choices.get(qid, "")
                 track[key + "_zh"] = self.choice_label(qid, track[key])
 
@@ -911,6 +981,7 @@ class MusicEngine:
                 {
                     "id": cid,
                     "name": fam_name,
+                    "canonical_name": fam_name,
                     "color": CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
                     "count": count,
                     "sound_count": sound_count,
@@ -1126,13 +1197,18 @@ class MusicEngine:
                 " ".join(x["name"] for x in scenes),
                 " ".join(x["name"] for x in tags),
             ]
+            blob_parts.extend(aliases("tax." + x["id"]) for x in (*moods, *scenes, *tags))
+            blob_parts.extend(aliases(f"option.{qid}.{t[field]}") for field, qid in CHOICE_FIELDS if t[field])
             self.search_blobs.append(" ".join(blob_parts).lower())
 
     # ------------------------------------------------------------------
     # Public Helpers
     # ------------------------------------------------------------------
     def choice_label(self, qid: str, val: str) -> str:
-        return CHOICE_VALUE_ZH.get(qid, {}).get(val, val)
+        fallback = CHOICE_VALUE_ZH.get(qid, {}).get(val, val)
+        if self._locale == DEFAULT or not val:
+            return fallback
+        return messages(self._locale).get(f"option.{qid}.{val}", fallback)
 
     def is_same_artist(self, i: int, j: int) -> bool:
         ti, tj = self.artist_tokens[i], self.artist_tokens[j]
@@ -1180,11 +1256,11 @@ class MusicEngine:
         ]
         # Build 5 bipolar emotion axes: prefer native v1.6 mood_axis (0-5, 2.5 neutral), fallback to v1.5
         native_axis_defs = [
-            ("axis_valence", "低沉", "明朗", "#5d87c9", "#f0b454"),
-            ("axis_tension", "松弛", "紧绷", "#56aca6", "#e46b5c"),
-            ("axis_warmth", "清冷", "温暖", "#6a9fd0", "#e38c95"),
-            ("axis_scale", "私密", "宏大", "#7c8599", "#b781cc"),
-            ("axis_tone", "庄重", "俏皮", "#7289ad", "#e59f58"),
+            ("axis_valence", msg("library.001"), msg("library.002"), "#5d87c9", "#f0b454"),
+            ("axis_tension", msg("library.003"), msg("library.004"), "#56aca6", "#e46b5c"),
+            ("axis_warmth", msg("library.005"), msg("library.006"), "#6a9fd0", "#e38c95"),
+            ("axis_scale", msg("library.007"), msg("library.008"), "#7c8599", "#b781cc"),
+            ("axis_tone", msg("library.009"), msg("library.010"), "#7289ad", "#e59f58"),
         ]
         has_native_axes = any(
             qid in self.score_id_to_col and self.score_present[idx, self.score_id_to_col[qid]]
@@ -1230,11 +1306,11 @@ class MusicEngine:
                 }
 
             mood_axes = [
-                _axis("低沉", "明朗", ["mood_melancholic", "mood_dark_brooding"], ["mood_happy_sunny", "mood_euphoric"], "#5d87c9", "#f0b454", 0.9),
-                _axis("松弛", "紧绷", ["mood_chill_lazy", "mood_cozy_healing"], ["mood_tense_suspense", "mood_aggressive"], "#56aca6", "#e46b5c", 0.85),
-                _axis("清冷", "温暖", ["mood_lonely", "mood_mysterious"], ["mood_cozy_healing", "mood_romantic_sweet"], "#6a9fd0", "#e38c95", 0.9),
-                _axis("私密", "宏大", ["mood_lonely", "mood_cozy_healing"], ["mood_epic_heroic", "mood_empowering"], "#7c8599", "#b781cc", 0.85),
-                _axis("庄重", "俏皮", ["mood_sacred_solemn", "mood_dramatic"], ["mood_playful_quirky", "mood_groovy_sexy"], "#7289ad", "#e59f58", 0.85),
+                _axis(msg("library.001"), msg("library.002"), ["mood_melancholic", "mood_dark_brooding"], ["mood_happy_sunny", "mood_euphoric"], "#5d87c9", "#f0b454", 0.9),
+                _axis(msg("library.003"), msg("library.004"), ["mood_chill_lazy", "mood_cozy_healing"], ["mood_tense_suspense", "mood_aggressive"], "#56aca6", "#e46b5c", 0.85),
+                _axis(msg("library.005"), msg("library.006"), ["mood_lonely", "mood_mysterious"], ["mood_cozy_healing", "mood_romantic_sweet"], "#6a9fd0", "#e38c95", 0.9),
+                _axis(msg("library.007"), msg("library.008"), ["mood_lonely", "mood_cozy_healing"], ["mood_epic_heroic", "mood_empowering"], "#7c8599", "#b781cc", 0.85),
+                _axis(msg("library.009"), msg("library.010"), ["mood_sacred_solemn", "mood_dramatic"], ["mood_playful_quirky", "mood_groovy_sexy"], "#7289ad", "#e59f58", 0.85),
             ]
 
         mood_tags = sorted(
@@ -1322,11 +1398,11 @@ class MusicEngine:
         ti, tj = self.tracks[i], self.tracks[j]
         if not (self.has_tags[i] and self.has_tags[j]):
             sound = bool(self.has_emb_mask[i] and self.has_emb_mask[j])
-            reason = "听感相近" if sound else self.similarity.local_reason(i, j)
+            reason = msg("inspector.005") if sound else self.similarity.local_reason(i, j)
             return {
                 "basis": "vector" if sound else "local",
                 "short_reason": reason,
-                "summary": "依据两首歌的音频向量推荐。" if sound else f"{reason}。本次按本地曲目信息推荐。",
+                "summary": msg("api.engine.013") if sound else msg("api.engine.014", reason),
                 "contrast_type": None, "shared": [], "diffs": [], "comparison": [],
                 "metrics": {"vector": round(self._vec_sim_pair(i, j), 3)} if sound else {},
             }
@@ -1403,7 +1479,7 @@ class MusicEngine:
             if q["category"] == "mood_axis" and "—" in lbl:
                 left_p, right_p = [x.strip() for x in lbl.split("—", 1)]
                 axis_pole = right_p if (a + b) * 0.5 >= 2.5 else left_p
-                lbl = f"偏{axis_pole}"
+                lbl = msg("api.crate.012", axis_pole)
             shared.append(
                 {
                     "kind": "score",
@@ -1428,20 +1504,20 @@ class MusicEngine:
                         "kind": "bpm",
                         "id": "bpm",
                         "label": bpm_note,
-                        "category": "速度",
+                        "category": msg("library.020"),
                         "rare": False,
                         "val_a": ti["bpm"],
                         "val_b": tj["bpm"],
                     }
                 )
             elif 0.47 <= ratio <= 0.53 or 1.88 <= ratio <= 2.12:
-                bpm_note = f"倍半速 {ti['bpm']:.0f} ↔ {tj['bpm']:.0f} BPM"
+                bpm_note = msg("api.engine.015", format(ti['bpm'], '.0f'), format(tj['bpm'], '.0f'))
                 shared.append(
                     {
                         "kind": "bpm",
                         "id": "bpm_half",
                         "label": bpm_note,
-                        "category": "速度",
+                        "category": msg("library.020"),
                         "rare": True,
                         "val_a": ti["bpm"],
                         "val_b": tj["bpm"],
@@ -1462,7 +1538,7 @@ class MusicEngine:
                         "kind": "choice",
                         "id": qid,
                         "label": lbl,
-                        "category": CHOICE_LABELS_ZH.get(qid, "属性"),
+                        "category": messages(self._locale).get("tax." + qid, msg("category.choice")),
                         "rare": freq <= 0.12,
                     }
                 )
@@ -1478,7 +1554,7 @@ class MusicEngine:
                 diff_candidates.append((gap, a, b, q))
         diff_candidates.sort(key=lambda x: -x[0])
         for _gap, a, b, q in diff_candidates[:3]:
-            direction = "更强" if b > a else "更克制"
+            direction = msg("api.engine.016") if b > a else msg("api.engine.017")
             diffs.append(
                 {
                     "kind": "score_diff",
@@ -1486,7 +1562,7 @@ class MusicEngine:
                     "label": q["name"],
                     "val_a": round(a, 1),
                     "val_b": round(b, 1),
-                    "hint": f"对方{direction}",
+                    "hint": msg("api.engine.018", direction),
                 }
             )
 
@@ -1497,9 +1573,9 @@ class MusicEngine:
 
         if lens == "contrast":
             if contrast_type == "same_mood_diff_genre":
-                short_reason = "跨界同魂" + (f" · {_trim_pill(top_score_items[0]['label'], 8)}" if top_score_items else "")
+                short_reason = msg("api.crate.036") + (f" · {_trim_pill(top_score_items[0]['label'], 8)}" if top_score_items else "")
             else:
-                short_reason = "同衣反心" + (f" · {_trim_pill(diffs[0]['label'], 8)}" if diffs else "")
+                short_reason = msg("api.crate.037") + (f" · {_trim_pill(diffs[0]['label'], 8)}" if diffs else "")
         elif lens == "groove" and bpm_note:
             short_reason = bpm_note
         elif lens == "mood" and top_score_items:
@@ -1515,46 +1591,46 @@ class MusicEngine:
         elif bpm_note:
             short_reason = bpm_note
         elif top_choice_names:
-            short_reason = f"同属{top_choice_names[0]}"
+            short_reason = msg("api.engine.019", top_choice_names[0])
         elif self.embed_dim > 0 and self.has_emb_mask[i] and self.has_emb_mask[j]:
-            short_reason = f"听感接近 {int(self._vec_sim_pair(i, j)*100)}%"
+            short_reason = msg("api.engine.020", int(self._vec_sim_pair(i, j) * 100))
         else:
-            short_reason = f"特征契合 {int(max(0.0, self._hybrid_sim_pair(i, j))*100)}%"
+            short_reason = msg("api.engine.021", int(max(0.0, self._hybrid_sim_pair(i, j)) * 100))
 
         # Conversational summary sentence
         parts = []
         if lens == "contrast" and contrast_type == "same_mood_diff_genre":
-            parts.append("风格和配器拉开很大距离，但听起来的情绪底色却出奇一致")
+            parts.append(msg("api.engine.022"))
         elif lens == "contrast" and contrast_type == "same_genre_diff_mood":
-            parts.append("骨子里穿着相似的编曲外衣，表达的情绪却截然相反")
+            parts.append(msg("api.engine.023"))
 
         clean_tags = [s["label"] for s in shared if s["kind"] == "tag" and not self.is_common_tag(s["label"])][:2]
         if clean_tags:
-            rare_mark = "罕见地" if any(s["rare"] and s.get("category") in ("乐器音色", "制作结构", "唱法质感") for s in shared if s["kind"] == "tag" and s["label"] in clean_tags) else ""
-            parts.append(f"都{rare_mark}带着「{'」「'.join(clean_tags)}」")
+            rare_mark = msg("api.engine.024") if any(s["rare"] and s.get("category") in (msg("sound-filters.012"), msg("sound-filters.013"), msg("sound-filters.011")) for s in shared if s["kind"] == "tag" and s["label"] in clean_tags) else ""
+            parts.append(msg("api.engine.025", rare_mark, '」「'.join(clean_tags)))
         if top_score_items:
             s0 = top_score_items[0]
             if s0.get("axis_pole"):
-                parts.append(f"听感都偏「{s0['axis_pole']}」")
+                parts.append(msg("api.engine.026", s0['axis_pole']))
             else:
-                parts.append(f"「{s0['label']}」同样突出")
+                parts.append(msg("api.engine.027", s0['label']))
         if bpm_note and (lens == "groove" or not clean_tags):
-            parts.append(f"律动速度也很合拍，{bpm_note}")
+            parts.append(msg("api.engine.028", bpm_note))
         if top_choice_names:
-            parts.append(f"且同样带有「{top_choice_names[0]}」")
+            parts.append(msg("api.engine.029", top_choice_names[0]))
 
         if parts:
             summary = "，".join(parts) + "。"
         elif self.embed_dim > 0 and self.has_emb_mask[i] and self.has_emb_mask[j]:
-            summary = f"整体听感契合度高达 {int(self._vec_sim_pair(i, j)*100)}%，声学轮廓非常接近。"
+            summary = msg("api.engine.030", int(self._vec_sim_pair(i, j) * 100))
         else:
-            summary = "多项情绪与编曲特征高度契合。"
+            summary = msg("api.engine.031")
         if diffs and lens != "groove":
             d0 = diffs[0]
             if lens == "contrast" and contrast_type == "same_genre_diff_mood":
-                summary += f" 但在「{d0['label']}」上一个达到 {d0['val_a']}，另一个只有 {d0['val_b']}。"
+                summary += msg("api.engine.032", d0['label'], d0['val_a'], d0['val_b'])
             else:
-                summary += f" 不过两者在「{d0['label']}」上拉开了差距。"
+                summary += msg("api.engine.033", d0['label'])
 
         # Mini comparison bars (top 5 differentiating + shared base/mood dims)
         comp_ids = ["energy_intensity", "emotional_valence", "danceability_groove", "electronic_ratio", "melodic_prominence"]
@@ -1920,7 +1996,7 @@ class MusicEngine:
                 "lang": MAP_LANG_PALETTE,
                 "era": MAP_ERA_PALETTE,
                 "era_order": MAP_ERA_ORDER,
-                "bpm_bands": MAP_BPM_BANDS,
+                "bpm_bands": map_bpm_bands(),
             },
         }
 
@@ -1992,32 +2068,32 @@ class MusicEngine:
             v_vals = self.score_mat[:, vc]
             low_idx = int(np.argmin(np.where(valid, v_vals, np.inf)))
             high_idx = int(np.argmax(np.where(valid, v_vals, -np.inf)))
-            extremes.append(extreme_item("最低沉阴郁", "情绪底色最沉静冷暗的一首", low_idx, f"{float(v_vals[low_idx]):.2f} / 5", "#6c9bd2"))
-            extremes.append(extreme_item("最明朗阳光", "旋律与和声最灿烂明亮", high_idx, f"{float(v_vals[high_idx]):.2f} / 5", "#e5a654"))
+            extremes.append(extreme_item(msg("api.engine.034"), msg("api.engine.035"), low_idx, f"{float(v_vals[low_idx]):.2f} / 5", "#6c9bd2"))
+            extremes.append(extreme_item(msg("api.engine.036"), msg("api.engine.037"), high_idx, f"{float(v_vals[high_idx]):.2f} / 5", "#e5a654"))
             tc = self.score_id_to_col.get("axis_tension")
             if tc is not None and self.score_present[:, tc].any():
                 best = int(np.argmax(np.where(self.score_present[:, tc], self.score_mat[:, tc], -1.0)))
-                extremes.append(extreme_item("最紧绷高压", "冲突感与神经张力拉满", best, f"{float(self.score_mat[best, tc]):.2f} / 5", "#d97c6c"))
+                extremes.append(extreme_item(msg("api.showcase.026"), msg("api.engine.038"), best, f"{float(self.score_mat[best, tc]):.2f} / 5", "#d97c6c"))
             sc = self.score_id_to_col.get("axis_scale")
             if sc is not None and self.score_present[:, sc].any():
                 best = int(np.argmax(np.where(self.score_present[:, sc], self.score_mat[:, sc], -1.0)))
-                extremes.append(extreme_item("最宏大史诗", "声场与编制格局最开阔", best, f"{float(self.score_mat[best, sc]):.2f} / 5", "#9c8ec7"))
+                extremes.append(extreme_item(msg("api.showcase.017"), msg("api.engine.039"), best, f"{float(self.score_mat[best, sc]):.2f} / 5", "#9c8ec7"))
             th = self.noul_id_to_col.get("mood_theatrical")
             if th is not None and float(self.noul_mat[self.has_tags, th].max()) > 0.0:
                 best = int(np.argmax(np.where(self.has_tags, self.noul_mat[:, th], -1.0)))
-                extremes.append(extreme_item("最具舞台咏叹", "歌剧与戏剧叙事感最鲜明", best, f"{int(round(float(self.noul_mat[best, th])*100))}%", "#c97da0"))
+                extremes.append(extreme_item(msg("api.engine.040"), msg("api.engine.041"), best, f"{int(round(float(self.noul_mat[best, th])*100))}%", "#c97da0"))
             sl = self.score_id_to_col.get("scene_sleep_relax")
             if sl is not None:
                 best = int(np.argmax(np.where(self.has_tags, self.score_mat[:, sl], -1.0)))
-                extremes.append(extreme_item("最助眠放松", "最适合在深夜关灯躺平", best, f"{float(self.score_mat[best, sl]):.2f} / 5", "#6fb39a"))
+                extremes.append(extreme_item(msg("api.engine.042"), msg("api.engine.043"), best, f"{float(self.score_mat[best, sl]):.2f} / 5", "#6fb39a"))
         else:
             for qid, label, desc, color in [
-                ("mood_melancholic", "最忧郁催泪", "曲库里悲伤浓度最高的歌", "#6c9bd2"),
-                ("mood_happy_sunny", "最欢快明媚", "阳光值拉满的情绪灯塔", "#e5a654"),
-                ("energy_intensity", "最高能量燃点", "把能量指针推到最右端", "#d97c6c"),
-                ("scene_sleep_relax", "最助眠放松", "最适合在深夜关灯躺平", "#6fb39a"),
-                ("vintage_texture", "最有复古质感", "像从旧磁带里飘出的声音", "#b88a68"),
-                ("mood_dramatic", "最具戏剧张力", "情绪起伏最有画面感", "#c97da0"),
+                ("mood_melancholic", msg("api.engine.044"), msg("api.engine.045"), "#6c9bd2"),
+                ("mood_happy_sunny", msg("api.engine.046"), msg("api.engine.047"), "#e5a654"),
+                ("energy_intensity", msg("api.engine.048"), msg("api.engine.049"), "#d97c6c"),
+                ("scene_sleep_relax", msg("api.engine.042"), msg("api.engine.043"), "#6fb39a"),
+                ("vintage_texture", msg("api.engine.050"), msg("api.engine.051"), "#b88a68"),
+                ("mood_dramatic", msg("api.engine.052"), msg("api.engine.053"), "#c97da0"),
             ]:
                 col = self.score_id_to_col.get(qid)
                 if col is not None:
@@ -2027,7 +2103,7 @@ class MusicEngine:
 
         # Outlier (furthest from library vector centroid)
         out_idx = int(np.argmax(self.outlier_scores))
-        extremes.append(extreme_item("最特立独行", "整片曲库里风格最自成一派的一首", out_idx, "异类之王", "#9c8ec7"))
+        extremes.append(extreme_item(msg("api.engine.054"), msg("api.engine.055"), out_idx, msg("api.engine.056"), "#9c8ec7"))
 
         # Fastest / Slowest BPM
         bpm_pairs = [(t["bpm"], idx) for idx, t in enumerate(self.tracks) if t["bpm"] and 45 <= t["bpm"] <= 230]
@@ -2035,8 +2111,8 @@ class MusicEngine:
             bpm_pairs.sort()
             slow_bpm, slow_idx = bpm_pairs[0]
             fast_bpm, fast_idx = bpm_pairs[-1]
-            extremes.append(extreme_item("心跳最慢", "最从容缓步的律动", slow_idx, f"{slow_bpm:.0f} BPM", "#5ca8b3"))
-            extremes.append(extreme_item("心跳最快", "全场最狂飙的速度", fast_idx, f"{fast_bpm:.0f} BPM", "#d8b35e"))
+            extremes.append(extreme_item(msg("api.engine.057"), msg("api.engine.058"), slow_idx, f"{slow_bpm:.0f} BPM", "#5ca8b3"))
+            extremes.append(extreme_item(msg("showcase-score.069"), msg("api.engine.059"), fast_idx, f"{fast_bpm:.0f} BPM", "#d8b35e"))
 
         # Language & Era distributions (tagged tracks only so untagged entries do not skew as "未知")
         lang_counts: dict[str, int] = {}
@@ -2044,9 +2120,9 @@ class MusicEngine:
         for t in self.tracks:
             if not t["has_tags"]:
                 continue
-            lzh = t["language_zh"] or "未知"
+            lzh = t["language_zh"] or msg("map.056")
             lang_counts[lzh] = lang_counts.get(lzh, 0) + 1
-            ezh = t["era_zh"] or "未知"
+            ezh = t["era_zh"] or msg("map.056")
             era_counts[ezh] = era_counts.get(ezh, 0) + 1
 
         languages = [
@@ -2203,7 +2279,10 @@ class MusicEngine:
         def matches(question: dict) -> bool:
             # Split bilingual labels at their own punctuation, never invent intent.
             words = re.split(r"[\s/、·（）()，,｜|]+", question["name"].casefold())
-            return any(len(w) >= 2 and w in text for w in [*words, question["en"].casefold()])
+            return any(len(w) >= 2 and w in text for w in [*words, question["en"].casefold()]) or any(
+                name and name.casefold() in text for name in
+                (messages(lang).get("tax." + question["id"]) for lang in LANGUAGES)
+            )
 
         facets = []
         for q in self.noul_qs:
@@ -2233,15 +2312,15 @@ class MusicEngine:
         out: list[dict[str, Any]] = []
 
         # Quick natural-word aliases
-        if not q or any(k in q for k in ("慢", "缓", "bpm", "快", "速")):
-            if not q or "慢" in q or "缓" in q:
-                out.append({"type": "bpm", "id": "bpm_slow", "label": "慢速 (≤95 BPM)", "max": 95})
-            if not q or "快" in q or "速" in q:
-                out.append({"type": "bpm", "id": "bpm_fast", "label": "快速 (≥140 BPM)", "min": 140})
+        if not q or any(k in q for k in ("慢", "缓", "bpm", "快", "速", "slow", "fast", "遅", "速い")):
+            if not q or "慢" in q or "缓" in q or "slow" in q or "遅" in q:
+                out.append({"type": "bpm", "id": "bpm_slow", "label": msg("api.engine.060"), "max": 95})
+            if not q or "快" in q or "速" in q or "fast" in q:
+                out.append({"type": "bpm", "id": "bpm_fast", "label": msg("api.engine.061"), "min": 140})
 
         # Scores (mood, scene, base)
         for sq in self.score_qs:
-            if not q or q in sq["name"].lower() or q in sq["en"].lower() or q in sq["category_zh"]:
+            if not q or q in sq["name"].lower() or q in sq["en"].lower() or q in sq["category_zh"].lower() or q in aliases("tax." + sq["id"]):
                 out.append(
                     {
                         "type": "score",
@@ -2257,9 +2336,9 @@ class MusicEngine:
 
         # Choices (language, era, meter, tonality)
         for cq_id, mapping in CHOICE_VALUE_ZH.items():
-            c_name = CHOICE_LABELS_ZH.get(cq_id, cq_id)
+            c_name = messages(self._locale).get("tax." + cq_id, cq_id)
             for val, zh in mapping.items():
-                if not q or q in zh.lower() or q in val.lower() or q in c_name:
+                if not q or q in aliases(f"option.{cq_id}.{val}") or q in val.lower() or q in c_name.lower():
                     cnt = self.choice_df.get(cq_id, {}).get(val, 0)
                     if cnt == 0:
                         continue
@@ -2269,7 +2348,7 @@ class MusicEngine:
                             "id": f"{cq_id}:{val}",
                             "choice_id": cq_id,
                             "value": val,
-                            "label": zh,
+                            "label": self.choice_label(cq_id, val),
                             "category": c_name,
                             "count": cnt,
                         }
@@ -2280,7 +2359,7 @@ class MusicEngine:
         for nq in self.noul_qs:
             if nq["df"] == 0:
                 continue
-            if not q or q in nq["name"].lower() or q in nq["en"].lower() or q in nq["category_zh"]:
+            if not q or q in nq["name"].lower() or q in nq["en"].lower() or q in nq["category_zh"].lower() or q in aliases("tax." + nq["id"]):
                 noul_hits.append(nq)
         noul_hits.sort(key=lambda x: -x["df"])
         for nq in noul_hits[:limit]:
@@ -2461,7 +2540,7 @@ class MusicEngine:
         # Group by album
         album_map: dict[str, list[dict[str, Any]]] = {}
         for tb in tracks_brief:
-            alb = tb["album"] or "未归类单曲"
+            alb = tb["album"] or msg("api.engine.062")
             album_map.setdefault(alb, []).append(tb)
         albums = [
             {
@@ -2697,7 +2776,7 @@ class MusicEngine:
     ) -> tuple[np.ndarray, int]:
         """Cosines for the entire scope so local filters can run before any top-k cut."""
         if self.n == 0 or self.embed_dim == 0 or self.emb_count == 0:
-            raise ValueError("当前曲库尚未生成音频向量，请先在「曲库管理」点击「补全音频向量」")
+            raise ValueError(msg("api.engine.063"))
         q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
         if q.shape[0] != self.embed_dim:
             raise ValueError(f"Query vector dim {q.shape[0]} != library dim {self.embed_dim}")
@@ -2760,7 +2839,7 @@ class MusicEngine:
             else [{"id": self.score_qs[c]["id"], "label": self.score_qs[c]["name"]} for c in self.mood_cols]
         )
         return {
-            "lenses": LENS_META,
+            "lenses": lens_meta(),
             "clusters": self.clusters,
             "top_scenes": [
                 {"id": self.score_qs[c]["id"], "label": self.score_qs[c]["name"]}

@@ -2,7 +2,7 @@
 #sidebar-pl-list { display: grid; gap: 2px; }
 .smart-row { display:flex; align-items:center; border-radius:4px; }
 .smart-row.selected { background: var(--tonal-pill); }
-.smart-row.modified .sidebar-pl-name::after { content:" · 已修改"; font-size:10px; }
+.smart-row.modified .sidebar-pl-name::after { content: " · " var(--i18n-modified, "已修改"); font-size:10px; }
 .lib-filter-chip.smart-chip { color:var(--on-tonal); background:var(--tonal-pill); }
 .lib-filter-chip.smart-chip > span { max-width:18ch; overflow:hidden; text-overflow:ellipsis; }
 .smart-row .sidebar-pl-item { min-width:0; flex:1; }

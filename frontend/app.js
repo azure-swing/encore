@@ -1,9 +1,10 @@
+import { trText, htmlMsg, initLanguage, setLanguage } from "./i18n.js";
 import { api, applyCoverAmbient, bindLibrary, esc, hasCoverAmbient, setAmbientColor, toast } from "./utils.js";
 import { needsTracks, showCollectionPrompt } from "./onboarding.js";
 import { loading, takeCover, cancelTransfer, landCover } from "./motion.js";
 import { refreshFavorites } from "./favorites.js";
 import { applyTheme, initTheme } from "./theme.js";
-import { ACCENT_HEX } from "./palette.js";
+import { ACCENT_HEX, quadIdOf, quadLabelOf } from "./palette.js";
 import { player } from "./player.js";
 import { localShelf, DiscoveryView } from "./discovery.js";
 import { LibraryView } from "./library.js";
@@ -54,15 +55,16 @@ class App {
   }
 
   async init() {
+    await initLanguage();
     initTheme();
     document.querySelectorAll("[data-theme-opt]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const next = applyTheme(btn.dataset.themeOpt);
-        toast(next === "light" ? "已切换至浅色外观" : "已切换至深色外观");
+        toast(next === "light" ? trText("app.001") : trText("app.002"));
       });
     });
 
-    document.getElementById("view-home").innerHTML = loading("正在打开本地曲库…", "record");
+    document.getElementById("view-home").innerHTML = loading(trText("app.003"), "record");
     await this._loadData();
     bindLibrary(this.meta.library_id);
     refreshFavorites().catch(() => {});
@@ -123,7 +125,7 @@ class App {
     });
 
     this.roamView = new RoamView(document.getElementById("view-roam"), {
-      onPick: () => this.openSpotlight(track => this.jumpToRoam(track.id), "选择漫游的中心曲目…"),
+      onPick: () => this.openSpotlight(track => this.jumpToRoam(track.id), trText("app.004")),
       selection: this.selection,
       meta: this.meta,
       onJumpToQuery,
@@ -216,7 +218,7 @@ class App {
             if (request === this.smart.request && generation === this.libraryView.sound.generation) apply();
           } catch {
             this.smart.active = null;
-            toast("索引已更新，部分条件已失效，请重新选择");
+            toast(trText("app.005"));
           }
         }
         if (document.getElementById("view-empty").classList.contains("active")) {
@@ -246,7 +248,9 @@ class App {
       },
     });
     this.session = new ListeningSession(this);
-    this.settingsView = new SettingsView(document.getElementById("view-settings"), this.session, this.history);
+    this.settingsView = new SettingsView(document.getElementById("view-settings"), this.session, this.history, {
+      onLanguageChange: (pref) => this.switchLanguage(pref),
+    });
 
     player.onRoamClick = onRoam;
     player.onEmptyPlay = () => {
@@ -254,7 +258,7 @@ class App {
       if (list.length === 0) return;
       const pick = list[Math.floor(Math.random() * list.length)];
       player.play(pick, { queue: list });
-      toast(`开始播放：${pick.title}`);
+      toast(trText("app.006", pick.title));
     };
     player.onDetailClick = (forceOpen = null) => {
       if (forceOpen === true) {
@@ -361,7 +365,7 @@ class App {
       // A scope change in the almanac should not build a hidden page of covers.
       if (this.currentView === "home") this.renderHome();
     } catch {
-      if (request === this.homeRequest) toast("暂时无法载入首页发现内容");
+      if (request === this.homeRequest) toast(trText("app.007"));
     }
   }
 
@@ -378,7 +382,7 @@ class App {
         this.renderHome();
       }
     } catch {
-      if (request === this.homeRequest) toast("暂时无法刷新随手翻翻");
+      if (request === this.homeRequest) toast(trText("app.008"));
     }
   }
 
@@ -401,7 +405,7 @@ class App {
     if (!listEl) return;
     const items = this.sidebarPlaylists || [];
     if (items.length === 0) {
-      listEl.innerHTML = `<button class="sidebar-pl-empty" id="sidebar-pl-empty-btn" type="button">导入外部歌单…</button>`;
+      listEl.innerHTML = `<button class="sidebar-pl-empty" id="sidebar-pl-empty-btn" type="button">${htmlMsg("index.048")}</button>`;
       listEl.querySelector("#sidebar-pl-empty-btn")?.addEventListener("click", () => {
         this.switchView("manage", { focusImport: true });
       });
@@ -410,7 +414,7 @@ class App {
     listEl.innerHTML = items
       .map(
         (pl) => `
-      <button class="sidebar-pl-item" data-pl-id="${pl.id}" type="button" title="${esc(pl.name)}（匹配 ${pl.matched_count}/${pl.total_count}）">
+      <button class="sidebar-pl-item" data-pl-id="${pl.id}" type="button" title="${htmlMsg("app.009", esc(pl.name), pl.matched_count, pl.total_count)}">
         ${pl.cover_url ? `<img class="sidebar-pl-cover" src="${esc(pl.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : `<span class="sidebar-pl-cover sidebar-pl-ph">♪</span>`}
         <span class="sidebar-pl-name">${esc(pl.name)}</span>
         <span class="sidebar-pl-cnt tnum">${pl.matched_count}</span>
@@ -425,6 +429,60 @@ class App {
         this._openPlaylist(pl);
       });
     });
+  }
+
+  async switchLanguage(pref) {
+    const quadId = quadIdOf(this.libraryView?.quadFilter);
+    const rules = this.libraryView ? captureRules(this.libraryView) : null;
+    const changed = await setLanguage(pref);
+    if (!changed) {
+      if (this.currentView === "settings") this.settingsView.render();
+      return;
+    }
+    player.refreshLanguage();
+    this._renderSidebarPlaylists();
+    this.smart?.render();
+    this.selection?.sync();
+    if (this.selection?.dialog?.open) this.selection.render();
+
+    await this._loadData();
+    this.roamView.meta = this.meta;
+    this.roamView.data = null;
+    this.bridgeView.result = null;
+    this.libraryView.meta = this.meta;
+    this.libraryView.galaxy = this.galaxy;
+    this.libraryView.clusterMap = new Map(this.meta.clusters.map((c) => [c.id, c]));
+    this.libraryView.sound.reset();
+    this.queryView.resetIndex(false);
+    this.libraryView._prepareRows();
+    this.libraryView.quadFilter = quadLabelOf(quadId);
+    this.portraitView.data = null;
+    this.portraitView.quiz = null;
+    this.crateView.invalidate();
+    this.showcaseView.invalidate();
+    this.mapView.resetLocale();
+    this.mapView.setGalaxy(this.galaxy);
+    if (rules?.entries?.length) {
+      const request = ++this.smart.request;
+      const generation = this.libraryView.sound.generation;
+      try {
+        const apply = await prepareRules(this, rules);
+        if (request === this.smart.request && generation === this.libraryView.sound.generation) apply();
+      } catch {
+        this.smart.active = null;
+      }
+    }
+    if (this.rightInspector?.currentId) {
+      const id = this.rightInspector.currentId;
+      this.rightInspector.profile = null;
+      if (this.rightInspector.isOpen) this.rightInspector.loadTrack(id, { autoOpen: false });
+    }
+    this.history?.paint();
+    if (this.currentView === "settings") await this.settingsView.ensureLoaded();
+    else if (this.currentView === "home") this.renderHome();
+    else if (this.currentView === "library") this.libraryView.render(this.libraryView.viewport.position());
+    else if (this.currentView === "manage") await this.manageView.ensureLoaded();
+    else if (this.currentView === "map") await this.mapView.ensureLoaded();
   }
 
   async _loadData() {
@@ -495,7 +553,7 @@ class App {
     const updateRail = (compact) => {
       document.body.classList.toggle("rail-only", compact);
       collapse.setAttribute("aria-expanded", String(!compact));
-      collapse.title = compact ? "展开侧栏" : "收起侧栏";
+      collapse.title = compact ? trText("app.010") : trText("index.004");
       collapse.setAttribute("aria-label", collapse.title);
     };
     try { updateRail(localStorage.getItem("encore.rail") === "1"); } catch {}
@@ -515,7 +573,7 @@ class App {
 
     // Global Search Mode (null callback = play immediately or inspect/roam)
     document.getElementById("spotlight-btn").addEventListener("click", () => {
-      this.openSpotlight(null, "搜索歌名、艺人、专辑或情绪…");
+      this.openSpotlight(null, trText("app.011"));
     });
     document.getElementById("random-roam-btn").addEventListener("click", (e) => {
       e.currentTarget.blur();
@@ -539,7 +597,7 @@ class App {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        this.openSpotlight(null, "搜索歌名、艺人、专辑或情绪…");
+        this.openSpotlight(null, trText("app.011"));
       } else if (e.key === "Escape") {
         if (this.rightInspector.isOpen) this.rightInspector.setOpen(false);
       } else if (e.key === " " && !["INPUT", "TEXTAREA", "SELECT", "BUTTON", "SUMMARY"].includes(document.activeElement?.tagName) && this.currentView !== "query") {
@@ -655,7 +713,7 @@ class App {
         this.loadRoam(player.current?.id || this.quickPicks[0].id);
       } else {
         this.roamView.renderEmptyState(this.quickPicks.slice(0, 6), () => this.randomRoam(), () => {
-          this.openSpotlight((track) => this.jumpToRoam(track.id), "挑选一首歌开始漫游…");
+          this.openSpotlight((track) => this.jumpToRoam(track.id), trText("app.012"));
         });
       }
     } else if (name === "roam" && prev !== name) {
@@ -713,9 +771,9 @@ class App {
       await view.load(trackId, { lens });
     } catch {
       if (!view.data) view.renderEmptyState(this.quickPicks.slice(0, 6), () => this.randomRoam(), () => {
-        this.openSpotlight(track => this.jumpToRoam(track.id), "挑选一首歌开始漫游…");
+        this.openSpotlight(track => this.jumpToRoam(track.id), trText("app.012"));
       });
-      toast("暂时无法载入这首歌的关联");
+      toast(trText("app.013"));
     }
   }
 
@@ -765,7 +823,7 @@ class App {
       const res = await api(`/api/random${q}`);
       await this.jumpToRoam(res.track.id);
     } catch {
-      toast("曲库为空，请先扫描音乐目录");
+      toast(trText("app.014"));
     }
   }
 
@@ -803,7 +861,7 @@ class App {
     await this.queryView.openWithQuery(queryObj);
   }
 
-  openSpotlight(callback = null, placeholder = "搜索歌名、艺人、专辑或情绪…") {
+  openSpotlight(callback = null, placeholder = trText("app.011")) {
     this.spotlight.open(callback, placeholder, this.activePlaylist);
   }
 
@@ -826,9 +884,9 @@ window.addEventListener("DOMContentLoaded", () => {
     console.error(err);
     const home = document.getElementById("view-home");
     home.innerHTML = `<div class="empty-folio" role="alert">
-      <h2 class="empty-folio-title">暂时无法打开曲库</h2>
+      <h2 class="empty-folio-title">${htmlMsg("app.015")}</h2>
       <p class="empty-folio-desc">${esc(err.message)}</p>
-      <button class="btn primary" type="button">重新连接</button>
+      <button class="btn primary" type="button">${htmlMsg("app.016")}</button>
     </div>`;
     home.querySelector("button").onclick = () => location.reload();
   });

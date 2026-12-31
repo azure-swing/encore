@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { loading, reveal, takeCover, landCover } from "./motion.js";
 import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
 import { bindFavorite } from "./favorites.js";
@@ -64,14 +65,14 @@ export class RightInspector {
     const previous = this.trail.at(-1);
     this.backBtn.hidden = !previous;
     this.backBtn.textContent = previous ? `← ${previous.title}` : "";
-    this.backBtn.title = previous ? `返回《${previous.title}》` : "";
+    this.backBtn.title = previous ? trText("inspector.001", previous.title) : "";
     if (this.body.querySelector('[data-audition][aria-pressed="true"]')) audition.stop();
     const request = ++this.request;
     this.currentId = trackId;
     if (this.isOpen) this.onInspected?.(trackId);
     this.profile = null;
     this.body.scrollTop = 0;
-    this.body.innerHTML = loading("正在读取曲目…", "record");
+    this.body.innerHTML = loading(trText("inspector.002"), "record");
     try {
       const profile = await api(`/api/track/${trackId}`);
       if (request !== this.request) return;
@@ -92,14 +93,14 @@ export class RightInspector {
         reveal(this.body, ".ri-info", { from: { translate: "10px 0", opacity: .25 }, duration: 260 });
       }
     } catch {
-      if (request === this.request) this.body.innerHTML = '<div class="dim ri-status">曲目暂时不可用</div>';
+      if (request === this.request) this.body.innerHTML = `<div class="dim ri-status">${htmlMsg("inspector.003")}</div>`;
     }
   }
 
   render() {
     const p = this.profile;
     if (!p) {
-      this.body.innerHTML = `<div class="dim" style="padding:28px 18px;text-align:center;">选择一首歌查看详情</div>`;
+      this.body.innerHTML = `<div class="dim" style="padding:28px 18px;text-align:center;">${htmlMsg("inspector.004")}</div>`;
       return;
     }
 
@@ -114,7 +115,7 @@ export class RightInspector {
     this.body.innerHTML = `
       <div class="ri-content">
         <div class="ri-song">
-          <button type="button" class="ri-cover-wrap" id="ri-full" aria-label="播放整首">
+          <button type="button" class="ri-cover-wrap" id="ri-full" aria-label="${htmlMsg("inspector.015")}">
             <img src="${esc(p.cover_url)}" alt="" /><span>▶</span>
           </button>
           <div class="ri-info">
@@ -126,13 +127,13 @@ export class RightInspector {
           </div>
         </div>
         <div class="ri-actions">
-          <button class="btn primary sm" id="ri-sample" data-audition="${p.id}" title="试听约 12 秒"><span data-audition-label>试听</span></button>
-          <button class="btn ghost sm" id="ri-roam-btn">漫游</button>
+          <button class="btn primary sm" id="ri-sample" data-audition="${p.id}" title="${htmlMsg("inspector.016")}"><span data-audition-label>${htmlMsg("audition.002")}</span></button>
+          <button class="btn ghost sm" id="ri-roam-btn">${htmlMsg("index.010")}</button>
           ${this.selection.button(p)}
-          <button class="icon-btn" id="ri-fav-btn" title="收藏">
+          <button class="icon-btn" id="ri-fav-btn" title="${htmlMsg("index.028")}">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
           </button>
-          <button class="icon-btn ${p.user?.important ? "active-star" : ""}" id="ri-imp-btn" title="标记重要">
+          <button class="icon-btn ${p.user?.important ? "active-star" : ""}" id="ri-imp-btn" title="${htmlMsg("track-notes.002")}">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="${p.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
           </button>
         </div>
@@ -140,35 +141,35 @@ export class RightInspector {
         <div class="ri-summary">
           <span class="lib-fam-dot" style="background:${esc(p.cluster_color)}"></span>
           ${esc(p.cluster_name)}${p.bpm ? `<span class="mono track-bpm">${Math.round(p.bpm)} BPM</span>` : ""}
-          <button class="inline-link" id="ri-compare">双曲对比 ↗</button>
+          <button class="inline-link" id="ri-compare">${htmlMsg("inspector.017")}</button>
         </div>
         ${summary.length ? `<p class="ri-timbre">${esc(summary.join(" · "))}</p>` : ""}
         ${renderMoodTags(p.mood_tags)}
         ${next.length ? `<section class="ri-section">
-          <div class="ri-line"><h4 class="profile-block-title">${p.has_tags || p.has_embedding ? "听感相近" : "接着听"}</h4>
-          <button class="am-text-btn" id="ri-bridge">找桥梁 ↗</button></div>
+          <div class="ri-line"><h4 class="profile-block-title">${p.has_tags || p.has_embedding ? trText("inspector.005") : trText("inspector.006")}</h4>
+          <button class="am-text-btn" id="ri-bridge">${htmlMsg("inspector.008")}</button></div>
           ${next.map((t,i) => `<div class="ri-neighbor">
-            <button data-ri-track="${i}" title="查看《${esc(t.title)}》的档案"><img alt="" src="${esc(t.cover_url)}">
+            <button data-ri-track="${i}" title="${htmlMsg("library.043", esc(t.title))}"><img alt="" src="${esc(t.cover_url)}">
             <span><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></span></button>
-            <button class="icon-btn" data-audition="${t.id}" data-ri-listen="${i}" aria-label="试听《${esc(t.title)}》"><span class="sample-glyph"></span></button>
+            <button class="icon-btn" data-audition="${t.id}" data-ri-listen="${i}" aria-label="${htmlMsg("inspector.007", esc(t.title))}"><span class="sample-glyph"></span></button>
           </div>`).join("")}
         </section>` : ""}
         ${p.has_tags === false ? `<p class="ri-section dim">${p.has_embedding
-          ? "已按音频向量推荐。补充听感标签后，可查看情绪和配器。"
-          : "已加入本地曲库。可在曲库管理中按需分析这首歌的听感。"} </p>` :
+          ? trText("inspector.009")
+          : trText("inspector.010")} </p>` :
         `<details class="ri-section acoustic-fold">
-          <summary>声音分析与标签</summary>
+          <summary>${htmlMsg("inspector.012")}</summary>
           ${renderMoodAxes(p.mood_axes)}
           ${renderTopScenesBlock(p.scene_scores)}
           ${renderSpecStrip(p.bpm, p.choices)}
-          ${tags.length ? `<h4 class="profile-block-title">风格与乐器</h4>
+          ${tags.length ? `<h4 class="profile-block-title">${htmlMsg("inspector.011")}</h4>
             <div class="ri-tags">${tagButtons(tags)}</div>` : ""}
-          <h4 class="profile-block-title">声学轮廓</h4>
+          <h4 class="profile-block-title">${htmlMsg("inspector.013")}</h4>
           ${renderRadar10(p.base_scores)}
         </details>`}
 
         <div class="ri-section" style="margin-bottom:0;">
-          ${noteEditor("ri-note-input", p, "记一句与这首歌有关的记忆…")}
+          ${noteEditor("ri-note-input", p, trText("inspector.014"))}
         </div>
       </div>
     `;

@@ -1,6 +1,8 @@
 """Shared scoring for roam, related records, and bridge edges."""
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import numpy as np
 
 
@@ -15,9 +17,9 @@ class Similarity:
         self.duration = np.array([t["duration_sec"] for t in tracks], dtype=np.float32)
         self.fields = []
         for field, weight, label in (
-            ("album", 0.17, "同一张专辑"),
-            ("artist", 0.12, "同一位艺人"),
-            ("rel_dir", 0.06, "同一文件夹"),
+            ("album", 0.17, "api.similarity.001"),
+            ("artist", 0.12, "api.similarity.002"),
+            ("rel_dir", 0.06, "api.similarity.003"),
         ):
             codes = {"": 0, ".": 0, "未知艺人": 0, "未知专辑": 0}
             values = [codes.setdefault((t[field] or "").casefold().strip(), len(codes)) for t in tracks]
@@ -26,10 +28,10 @@ class Similarity:
     def local_reason(self, i: int, j: int) -> str:
         for codes, _, label in self.fields:
             if codes[i] and codes[i] == codes[j]:
-                return label
+                return msg(label)
         if self.duration[i] and self.duration[j] and abs(self.duration[i] - self.duration[j]) <= 30:
-            return "曲长相近"
-        return "曲库漫游"
+            return msg("api.similarity.004")
+        return msg("api.similarity.005")
 
     def _local(self, i, j):
         a, b = self.duration[i], self.duration[j]

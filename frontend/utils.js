@@ -1,3 +1,4 @@
+import { trText, getLanguage } from "./i18n.js";
 export function esc(str) {
   return String(str ?? "")
     .replaceAll("&", "&amp;")
@@ -22,6 +23,7 @@ export function bindLibrary(id) {
 
 export async function api(url, opts = {}) {
   const headers = { ...opts.headers };
+  headers["X-Encore-Language"] ??= getLanguage();
   if (opts.body && !(opts.body instanceof FormData)) headers["Content-Type"] ??= "application/json";
   if (libraryId) headers["X-Encore-Library"] = libraryId;
   const { timeout = 30000, ...request } = opts;
@@ -32,7 +34,7 @@ export async function api(url, opts = {}) {
     res = await fetch(url, { ...request, headers, signal: request.signal || controller.signal });
   } catch (error) {
     if (request.signal?.aborted) throw error;
-    throw new Error(controller.signal.aborted ? "本地服务响应超时，请稍后重试" : "连接不到 Encore，请检查启动窗口是否仍在运行");
+    throw new Error(controller.signal.aborted ? trText("utils.001") : trText("utils.002"));
   } finally {
     window.clearTimeout(timer);
   }
@@ -40,10 +42,10 @@ export async function api(url, opts = {}) {
     const payload = await res.json().catch(() => null);
     const detail = payload?.detail;
     const missingFacet = res.status === 404 && detail === "Not Found" && url.startsWith("/api/facets/");
-    const message = missingFacet ? "当前服务缺少筛选接口，请关闭 Encore 启动窗口，重新启动后刷新页面。" :
+    const message = missingFacet ? trText("utils.003") :
       typeof detail === "string" ? detail :
-      Array.isArray(detail) ? "请检查输入内容和参数范围" :
-      res.status === 404 ? "找不到对应的内容，请刷新曲库" : "服务暂时不可用，请稍后重试";
+      Array.isArray(detail) ? trText("utils.004") :
+      res.status === 404 ? trText("utils.005") : trText("utils.006");
     const error = new Error(message);
     error.status = res.status;
     throw error;
@@ -251,7 +253,7 @@ export function applyCoverAmbient(coverUrl, target = document.documentElement) {
 
 export async function downloadExport(endpoint, trackIds, name, fallbackExt) {
   if (!trackIds || trackIds.length === 0) {
-    toast("列表为空，先挑几首歌吧");
+    toast(trText("utils.007"));
     return;
   }
   let blob;
@@ -262,7 +264,7 @@ export async function downloadExport(endpoint, trackIds, name, fallbackExt) {
     });
     blob = await res.blob();
   } catch (error) {
-    toast(error.message || "导出失败");
+    toast(error.message || trText("manage.128"));
     return;
   }
   const a = document.createElement("a");
@@ -273,5 +275,5 @@ export async function downloadExport(endpoint, trackIds, name, fallbackExt) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  toast(`已导出 ${trackIds.length} 首曲目`);
+  toast(trText("utils.008", trackIds.length));
 }

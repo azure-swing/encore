@@ -8,22 +8,25 @@ shortest-path bridge engine. Strictly read-only against ``music_tags.db``.
 
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import math
 import random
 from typing import Any
 
 import numpy as np
 
-from viewer.crate import _NATIVE_AXIS_DEFS, _compose_liner_note, _track_mood_axes, _track_rare_tags
+from viewer.crate import _native_axis_defs, _compose_liner_note, _track_mood_axes, _track_rare_tags
 from viewer.engine import MusicEngine, seed_int
 
-_QUAD_DEFS = (
-    ("热烈", "#cf835c", "明朗 · 高能量"),
-    ("激荡", "#a47cc0", "低沉 · 高能量"),
-    ("忧郁", "#6c8ec4", "低沉 · 低能量"),
-    ("惬意", "#75ab8a", "明朗 · 低能量"),
-    ("平和", "#9b9890", "情绪均衡"),
-)
+def _quad_defs():
+    return (
+        (msg("library.116"), "#cf835c", msg("palette.001")),
+        (msg("library.115"), "#a47cc0", msg("palette.004")),
+        (msg("library.117"), "#6c8ec4", msg("palette.003")),
+        (msg("library.118"), "#75ab8a", msg("palette.002")),
+        (msg("palette.005"), "#9b9890", msg("api.showcase.001")),
+    )
 
 
 def _track_card(eng: MusicEngine, idx: int, notes_map: dict[int, dict[str, Any]]) -> dict[str, Any]:
@@ -53,14 +56,14 @@ def _classify_quadrant(valence: float, energy: float) -> str:
     dv = valence - 2.5
     de = energy - 2.75
     if abs(dv) <= 0.30 and abs(de) <= 0.30:
-        return "平和"
+        return msg("palette.005")
     if dv >= 0 and de >= 0:
-        return "热烈"
+        return msg("library.116")
     if dv < 0 and de >= 0:
-        return "激荡"
+        return msg("library.115")
     if dv < 0 and de < 0:
-        return "忧郁"
-    return "惬意"
+        return msg("library.117")
+    return msg("library.118")
 
 
 def _mine_contrast_pairs(
@@ -161,14 +164,14 @@ def _mine_contrast_pairs(
         "same_mood_diff_genre": _pack(
             best_soul,
             "same_mood_diff_genre",
-            "跨界同魂",
-            "曲风与配器相隔十万八千里，情绪底色和听感却惊人同频",
+            msg("api.crate.036"),
+            msg("api.showcase.002"),
         ),
         "same_genre_diff_mood": _pack(
             best_coat,
             "same_genre_diff_mood",
-            "同衣反心",
-            "披着极相似的编曲外衣，传递出的情绪温度却南辕北辙",
+            msg("api.crate.037"),
+            msg("api.showcase.003"),
         ),
     }
 
@@ -261,7 +264,7 @@ def build_showcase_payload(
     if eng.n == 0:
         return {
             "empty": True,
-            "scope": {"kind": "library", "id": None, "label": "全部曲库", "count": 0},
+            "scope": {"kind": "library", "id": None, "label": msg("spotlight.001"), "count": 0},
             "playlists": pl_options,
         }
 
@@ -273,7 +276,7 @@ def build_showcase_payload(
     else:
         pool = np.flatnonzero(eng.has_tags).tolist()
         allowed_ids = {eng.tracks[i]["id"] for i in pool} if len(pool) < eng.n else None
-        scope_meta = {"kind": "library", "id": None, "label": "全部曲库", "count": len(pool)}
+        scope_meta = {"kind": "library", "id": None, "label": msg("spotlight.001"), "count": len(pool)}
 
     if not pool:
         return {
@@ -300,8 +303,8 @@ def build_showcase_payload(
     lang_counts: dict[str, int] = {}
     era_counts: dict[str, int] = {}
     for i in pool:
-        lzh = eng.tracks[i]["language_zh"] or "未知"
-        ezh = eng.tracks[i]["era_zh"] or "未知"
+        lzh = eng.tracks[i]["language_zh"] or msg("map.056")
+        ezh = eng.tracks[i]["era_zh"] or msg("map.056")
         lang_counts[lzh] = lang_counts.get(lzh, 0) + 1
         era_counts[ezh] = era_counts.get(ezh, 0) + 1
 
@@ -319,7 +322,7 @@ def build_showcase_payload(
     for i in pool:
         fam_members.setdefault(eng.tracks[i]["cluster_id"], []).append(i)
     fam_count = len(fam_members)
-    dispersion_label = "纯血聚焦"
+    dispersion_label = msg("api.showcase.004")
     dispersion_pct = 20
     if fam_count >= 2:
         probs = np.array([len(v) for v in fam_members.values()], dtype=np.float64) / n_scope
@@ -327,16 +330,16 @@ def build_showcase_payload(
         norm_ent = entropy / max(math.log(min(max(2, len(eng.clusters)), n_scope)), 1e-6)
         dispersion_pct = int(round(max(10.0, min(100.0, norm_ent * 100.0))))
         if norm_ent >= 0.78:
-            dispersion_label = "广域漫游"
+            dispersion_label = msg("api.crate.014")
         elif norm_ent >= 0.52:
-            dispersion_label = "多元平衡"
+            dispersion_label = msg("api.crate.015")
         else:
-            dispersion_label = "主题集中"
+            dispersion_label = msg("api.crate.016")
 
     cluster_by_id = {c["id"]: c for c in eng.clusters}
     top_families: list[dict[str, Any]] = []
     for cid, members in sorted(fam_members.items(), key=lambda x: -len(x[1]))[:6]:
-        cmeta = cluster_by_id.get(cid, {"id": cid, "name": f"家族 #{cid}", "color": "#d9a85c", "avg_bpm": None})
+        cmeta = cluster_by_id.get(cid, {"id": cid, "name": msg("api.showcase.005", cid), "color": "#d9a85c", "avg_bpm": None})
         rep_idx = members[0]
         if feat_space.shape[1] > 0 and len(members) > 1:
             sub_f = feat_space[members]
@@ -395,7 +398,7 @@ def build_showcase_payload(
     # 5 Bipolar Mood Axes across whole scope (strictly 1-4 display range)
     avg_axes: list[dict[str, Any]] = []
     axis_leans: list[tuple[float, str]] = []
-    for qid, left_lbl, right_lbl, lc, rc in _NATIVE_AXIS_DEFS:
+    for qid, left_lbl, right_lbl, lc, rc in _native_axis_defs():
         col = eng.score_id_to_col.get(qid)
         if col is None:
             continue
@@ -431,28 +434,28 @@ def build_showcase_payload(
     elec_mean = _mean_score("electronic_ratio")
     vint_mean = _mean_score("vintage_texture")
     if vint_mean is not None and vint_mean >= 2.65:
-        tex_word = "复古模拟系"
+        tex_word = msg("api.showcase.006")
     elif elec_mean is None:
         tex_word = ""
     elif elec_mean >= 3.25:
-        tex_word = "都市电子派"
+        tex_word = msg("api.showcase.007")
     elif elec_mean <= 1.85:
-        tex_word = "原声器乐派"
+        tex_word = msg("api.showcase.008")
     else:
-        tex_word = "原声与电子交融"
+        tex_word = msg("api.crate.011")
 
     mood_word = ""
     if len(axis_leans) >= 2 and axis_leans[0][0] >= 0.22:
         mood_word = f"{axis_leans[0][1]}{axis_leans[1][1]}"
     elif axis_leans and axis_leans[0][0] >= 0.14:
-        mood_word = f"偏{axis_leans[0][1]}"
+        mood_word = msg("api.crate.012", axis_leans[0][1])
     elif axis_leans:
-        mood_word = "全谱均衡"
-    persona_title = " · ".join(x for x in (mood_word, tex_word) if x) or "曲库声景"
+        mood_word = msg("api.showcase.009")
+    persona_title = " · ".join(x for x in (mood_word, tex_word) if x) or msg("api.showcase.010")
 
     # Mood Quadrants + Energy x Valence scatter sample (matching library compass)
-    quad_counts = {k: 0 for k, _, _ in _QUAD_DEFS}
-    quad_members: dict[str, list[int]] = {k: [] for k, _, _ in _QUAD_DEFS}
+    quad_counts = {k: 0 for k, _, _ in _quad_defs()}
+    quad_members: dict[str, list[int]] = {k: [] for k, _, _ in _quad_defs()}
     ev_points: list[dict[str, Any]] = []
     pool_val: list[float | None] = []
     pool_ene: list[float | None] = []
@@ -479,7 +482,7 @@ def build_showcase_payload(
             "count": quad_counts[k],
             "pct": round(quad_counts[k] * 100.0 / quad_total, 1) if quad_total else 0.0,
         }
-        for k, col, desc in _QUAD_DEFS
+        for k, col, desc in _quad_defs()
     ]
     dominant_quad = max(quadrants, key=lambda x: x["count"])
 
@@ -522,14 +525,14 @@ def build_showcase_payload(
     used_featured.add(hottest_idx)
     hot_bits = []
     if hot_e is not None:
-        hot_bits.append(f"能量 {hot_e:.1f}")
+        hot_bits.append(msg("api.showcase.011", format(hot_e, '.1f')))
     if hot_v is not None:
-        hot_bits.append(f"明朗 {hot_v:.1f}")
+        hot_bits.append(msg("api.showcase.012", format(hot_v, '.1f')))
     hottest_card = {
         "role": "hottest",
-        "kicker": "最热烈燃点",
-        "badge": " · ".join(hot_bits) if hot_bits else "核心代表",
-        "desc": "能量与明朗度双双推到顶格，是你整片曲库里最炙热的声波核心。",
+        "kicker": msg("showcase-poster.009"),
+        "badge": " · ".join(hot_bits) if hot_bits else msg("api.showcase.013"),
+        "desc": msg("api.showcase.014"),
         "track": _track_card(eng, hottest_idx, notes_map),
     }
 
@@ -543,9 +546,9 @@ def build_showcase_payload(
         used_featured.add(dark_idx)
         darkest_card = {
             "role": "darkest",
-            "kicker": "最沉静低谷",
-            "badge": f"明暗 {dv:.2f} / 5",
-            "desc": "把情绪明暗轴压到最深沉克制的一端，关掉主灯时最有重量的一张。",
+            "kicker": msg("showcase-poster.010"),
+            "badge": msg("api.showcase.015", format(dv, '.2f')),
+            "desc": msg("api.showcase.016"),
             "track": _track_card(eng, dark_idx, notes_map),
         }
 
@@ -580,10 +583,10 @@ def build_showcase_payload(
             }
         )
 
-    _pick_extreme(scale_col, True, "最宏大史诗", "声场格局与器乐编制最开阔的一张", lambda v: f"格局 {v:.1f}", "#9f82bf")
-    _pick_extreme(scale_col, False, "最私密耳语", "空间最贴耳克制，像在深夜近距离独奏", lambda v: f"私密 {v:.1f}", "#6c8ec4")
-    _pick_extreme(vint_col, True, "最模拟复古", "磁带饱和与旧年代质感最浓烈的一张", lambda v: f"复古 {v:.1f}", "#d9a85c")
-    _pick_extreme(tension_col, True, "最紧绷高压", "冲突感与神经张力拉到极致的一张", lambda v: f"张力 {v:.1f}", "#cf7d6e")
+    _pick_extreme(scale_col, True, msg("api.showcase.017"), msg("api.showcase.018"), lambda v: msg("api.showcase.019", format(v, '.1f')), "#9f82bf")
+    _pick_extreme(scale_col, False, msg("api.showcase.020"), msg("api.showcase.021"), lambda v: msg("api.showcase.022", format(v, '.1f')), "#6c8ec4")
+    _pick_extreme(vint_col, True, msg("api.showcase.023"), msg("api.showcase.024"), lambda v: msg("api.showcase.025", format(v, '.1f')), "#d9a85c")
+    _pick_extreme(tension_col, True, msg("api.showcase.026"), msg("api.showcase.027"), lambda v: msg("api.showcase.028", format(v, '.1f')), "#cf7d6e")
 
     # Fastest & Slowest BPM
     bpm_pairs = [(float(eng.tracks[i]["bpm"]), i) for i in pool if eng.tracks[i]["bpm"] and 45 <= eng.tracks[i]["bpm"] <= 230]
@@ -593,18 +596,18 @@ def build_showcase_payload(
         fast_bpm, fast_idx = bpm_pairs[-1]
         extremes.append(
             {
-                "kicker": "心跳最快",
+                "kicker": msg("showcase-score.069"),
                 "badge": f"{fast_bpm:.0f} BPM",
-                "desc": "全场脉冲最疾骤的狂飙速度线",
+                "desc": msg("api.showcase.029"),
                 "color": "#cf835c",
                 "track": _track_card(eng, fast_idx, notes_map),
             }
         )
         extremes.append(
             {
-                "kicker": "心跳最缓",
+                "kicker": msg("showcase-score.070"),
                 "badge": f"{slow_bpm:.0f} BPM",
-                "desc": "最从容缓步、留白深长的呼吸律动",
+                "desc": msg("api.showcase.030"),
                 "color": "#5e9fa8",
                 "track": _track_card(eng, slow_idx, notes_map),
             }
@@ -631,9 +634,9 @@ def build_showcase_payload(
             anchor_idx = int(pool_arr[a_local])
             anchor_sim = int(round(max(0.0, min(1.0, float(sims[a_local]))) * 100))
             anchor_card = {
-                "kicker": "曲库原点 · 灵魂代表",
-                "badge": f"整体契合 {anchor_sim}%",
-                "desc": "最贴近整片曲库听感中心的一张。如果只能留一张黑胶向朋友介绍你的曲库，就是它。",
+                "kicker": msg("api.showcase.031"),
+                "badge": msg("api.showcase.032", anchor_sim),
+                "desc": msg("api.showcase.033"),
                 "track": _track_card(eng, anchor_idx, notes_map),
             }
             if n_scope >= 2:
@@ -642,16 +645,16 @@ def build_showcase_payload(
                 out_idx = int(pool_arr[o_local])
                 out_sim = int(round(max(0.0, min(1.0, float(sims[o_local]))) * 100))
                 outlier_card = {
-                    "kicker": "星海孤星 · 秘密异类",
-                    "badge": f"常规契合仅 {out_sim}%",
-                    "desc": "离你平时听歌习惯最远的一颗边缘卫星——自成一派，却依然被你留在曲库里。",
+                    "kicker": msg("api.showcase.034"),
+                    "badge": msg("api.showcase.035", out_sim),
+                    "desc": msg("api.showcase.036"),
                     "track": _track_card(eng, out_idx, notes_map),
                 }
     if anchor_card is None:
         anchor_card = {
-            "kicker": "宇宙重心",
-            "badge": "核心代表",
-            "desc": "这片曲库的代表入口曲目。",
+            "kicker": msg("showcase-poster.008"),
+            "badge": msg("api.showcase.013"),
+            "desc": msg("api.showcase.037"),
             "track": _track_card(eng, pool[0], notes_map),
         }
 
@@ -741,11 +744,11 @@ def build_showcase_payload(
     ]
 
     # Persona sentence
-    p_bits = [f"情绪重心偏向「{dominant_quad['key']}」（占 {dominant_quad['pct']:.0f}%）"]
+    p_bits = [msg("api.showcase.038", dominant_quad['key'], format(dominant_quad['pct'], '.0f'))]
     if median_bpm:
-        p_bits.append(f"中位律动 {median_bpm} BPM")
+        p_bits.append(msg("api.showcase.039", median_bpm))
     if signatures:
-        p_bits.append("偏爱「" + "」「".join(x["name"] for x in signatures[:2]) + "」")
+        p_bits.append(msg("api.showcase.040") + "」「".join(x["name"] for x in signatures[:2]) + "」")
     persona_line = "，".join(p_bits) + "。"
 
     # Deduplicated highlight playlist across the entire exhibition
@@ -865,7 +868,7 @@ def build_showcase_more(
         cards.append(
             {
                 "kind": "contrast_pair",
-                "kicker": f"深潜切片 · {pair['title']}",
+                "kicker": msg("api.showcase.041", pair['title']),
                 "title": f"{pair['track_a']['title']} × {pair['track_b']['title']}",
                 "subtitle": pair["tagline"],
                 "summary": pair["explain"].get("summary", ""),
@@ -905,9 +908,9 @@ def build_showcase_more(
         cards.append(
             {
                 "kind": "gem_spotlight",
-                "kicker": f"深潜切片 · 稀有音色「{rtags[0]['name']}」",
+                "kicker": msg("api.showcase.042", rtags[0]['name']),
                 "title": tr["title"],
-                "subtitle": f"{tr['artist']} · 全库仅 {rtags[0]['df']} 首带有「{rtags[0]['name']}」",
+                "subtitle": msg("api.showcase.043", tr['artist'], rtags[0]['df'], rtags[0]['name']),
                 "track": tr,
                 "companions": companions,
                 "bgm_track": tr,
@@ -922,8 +925,8 @@ def build_showcase_more(
             cards.append(
                 {
                     "kind": "mini_bridge",
-                    "kicker": f"深潜航线 · {br['hop_count']} 步跨越两极",
-                    "title": f"从《{br['src']['title']}》漂流到《{br['dst']['title']}》",
+                    "kicker": msg("api.showcase.044", br['hop_count']),
+                    "title": msg("api.showcase.045", br['src']['title'], br['dst']['title']),
                     "subtitle": f"{br['src']['cluster_name']} → {br['dst']['cluster_name']}",
                     "bridge": br,
                     "bgm_track": br["src"],

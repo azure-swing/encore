@@ -1,0 +1,234 @@
+"""Offline regression tests for Encore multi-language localization (zh-CN / en / ja)."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "backend") not in sys.path:
+    sys.path.insert(0, str(ROOT / "backend"))
+
+import db  # noqa: E402
+import embeddings  # noqa: E402
+from viewer import server as viewer_server  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("check_i18n", ROOT / "scripts" / "check_i18n.py")
+check_i18n = importlib.util.module_from_spec(_spec)
+assert _spec and _spec.loader
+_spec.loader.exec_module(check_i18n)
+
+
+def _write_wav(path: Path, seconds: int = 62) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((1, 1, 8000, 0, "NONE", ""))
+        audio.writeframes(b"\x80" * (8000 * seconds))
+
+
+def _seed_isolated_db(root: Path) -> Path:
+    db_path = root / "index" / "i18n_sample.db"
+    music_dir = root / "music"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    db.init_db(db_path)
+    embeddings.init_embedding_table(db_path)
+    conn = db.get_connection(db_path)
+    try:
+        questions = [
+            ("vocal_language", "choice", "Vocal Language / 演唱语言", "base", "Primary vocal language"),
+            ("era_sonic_feel", "choice", "Sonic Era / 听感年代", "base", "Era feel"),
+            ("energy_intensity", "score", "Energy / 能量", "base", "Energy intensity"),
+            ("emotional_valence", "score", "Valence / 情绪明朗度", "mood_axis", "Valence"),
+            ("inst_grand_piano", "noul", "Grand Piano / 三角钢琴", "instruments_timbres", "Grand piano"),
+            ("city_pop", "noul", "City Pop / 城市流行", "pop_rock_indie", "City pop"),
+        ]
+        conn.executemany(
+            "INSERT OR REPLACE INTO taxonomy_questions (question_id, question_type, name, category, desc, meta_json) VALUES (?, ?, ?, ?, ?, '{}')",
+            questions,
+        )
+
+        tracks = [
+            ("Midnight Avenue", "Artist A", "Album 1", "japanese", "1980s", 4.2, 4.1, 0.92, 0.88, [0.9, 0.1, 0.2, 0.1]),
+            ("Rain on Keys", "Artist B", "Album 2", "mandarin", "2000s", 2.1, 1.8, 0.95, 0.10, [0.2, 0.9, 0.1, 0.2]),
+            ("Neon Coastline", "Artist C", "Album 3", "english", "1980s", 4.0, 3.9, 0.20, 0.91, [0.85, 0.2, 0.3, 0.1]),
+            ("Quiet Prelude", "Artist D", "Album 4", "none_wordless", "2010s", 1.7, 2.2, 0.89, 0.05, [0.1, 0.85, 0.2, 0.3]),
+        ]
+        track_payloads = []
+        for idx, (title, artist, album, lang, era, energy, valence, p_piano, p_city, vec) in enumerate(tracks, 1):
+            wav = music_dir / f"track_{idx}.wav"
+            _write_wav(wav, 62 + idx)
+            st = wav.stat()
+            cur = conn.execute(
+                """
+                INSERT INTO tracks (
+                    file_path, file_name, rel_dir, ext, file_size, file_mtime, file_sha256,
+                    title, artist, album, duration_sec, dedup_key, bpm, status, tag_version,
+                    created_at, updated_at
+                ) VALUES (?, ?, '.', '.wav', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '1.6', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+                """,
+                (
+                    str(wav), wav.name, st.st_size, st.st_mtime, f"sha-{idx}",
+                    title, artist, album, 62 + idx, f"dedup-{idx}", 108.0 + idx * 5,
+                ),
+            )
+            tid = int(cur.lastrowid)
+            answers = {
+                "vocal_language": {"type": "choice", "choice": lang, "confidence": 0.9},
+                "era_sonic_feel": {"type": "choice", "choice": era, "confidence": 0.85},
+                "energy_intensity": {"type": "score", "score": energy, "confidence": 0.9},
+                "emotional_valence": {"type": "score", "score": valence, "confidence": 0.9},
+                "inst_grand_piano": {"type": "noul", "noul": p_piano, "confidence": 0.88},
+                "city_pop": {"type": "noul", "noul": p_city, "confidence": 0.86},
+            }
+            arr = np.asarray(vec, dtype=np.float32)
+            arr = arr / np.linalg.norm(arr)
+            conn.execute(
+                """
+                INSERT INTO track_embeddings (
+                    track_id, model, dimensions, segment_mode,
+                    segment_start_sec, segment_duration_sec, chunk_count,
+                    vector_blob, l2_norm, raw_norm,
+                    prompt_tokens, audio_bytes_sent,
+                    status, error_message, created_at, updated_at
+                ) VALUES (?, 'gemini-embedding-2-exp', ?, 'center', 0.0, 60.0, 1, ?, 1.0, 1.0, 0, 0, 'done', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+                """,
+                (tid, len(arr), arr.tobytes()),
+            )
+            track_payloads.append((tid, 108.0 + idx * 5, answers))
+        conn.commit()
+    finally:
+        conn.close()
+
+    for tid, bpm, answers in track_payloads:
+        db.save_decision_result(
+            db_path, tid, "gemini-decision-2", 0, {"answers": answers}, bpm=bpm, tag_version="1.6",
+        )
+    return db_path
+
+
+class LocalizationTests(unittest.TestCase):
+    def test_i18n_catalogue_and_references(self):
+        errors, _ = check_i18n.validate()
+        self.assertEqual(errors, [])
+
+    def test_server_script_runs_standalone(self):
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "backend" / "viewer" / "server.py"), "--help"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_api_and_guide_localization_roundtrip(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        db_path = _seed_isolated_db(root)
+        self.enterContext(patch.dict(os.environ, {
+            "ENCORE_CONFIG_DIR": str(root / "config"),
+            "ENCORE_STOP_FILE": "",
+            "GEMINI_API_KEY": "",
+        }))
+
+        prev_db = getattr(viewer_server.app.state, "db_path", None)
+        viewer_server.app.state.db_path = db_path
+        try:
+            with TestClient(viewer_server.app) as client:
+                # 1. Message catalogues
+                for loc in ("zh-CN", "en", "ja"):
+                    res = client.get(f"/api/i18n/{loc}")
+                    self.assertEqual(res.status_code, 200)
+                    self.assertEqual(res.headers.get("cache-control"), "no-store")
+                    self.assertGreater(len(res.json()), 2000)
+                self.assertEqual(client.get("/api/i18n/xx").status_code, 404)
+
+                # 2. Meta & lens localization + cluster canonical_name stability across switches
+                meta_zh = client.get("/api/meta", headers={"X-Encore-Language": "zh-CN"}).json()
+                meta_en = client.get("/api/meta", headers={"X-Encore-Language": "en"}).json()
+                meta_ja = client.get("/api/meta", headers={"X-Encore-Language": "ja"}).json()
+                meta_zh_again = client.get("/api/meta", headers={"X-Encore-Language": "zh-CN"}).json()
+
+                self.assertEqual(meta_zh["lenses"][0]["label"], "综合共鸣")
+                self.assertNotEqual(meta_en["lenses"][0]["label"], meta_zh["lenses"][0]["label"])
+                self.assertNotEqual(meta_ja["lenses"][0]["label"], meta_zh["lenses"][0]["label"])
+                self.assertEqual(meta_zh_again["lenses"], meta_zh["lenses"])
+
+                self.assertEqual(
+                    [c["canonical_name"] for c in meta_zh["clusters"]],
+                    [c["canonical_name"] for c in meta_en["clusters"]],
+                )
+                self.assertEqual(
+                    [c["canonical_name"] for c in meta_zh["clusters"]],
+                    [c["canonical_name"] for c in meta_ja["clusters"]],
+                )
+
+                # 3. Facets catalog & cross-language tag search (Piano <-> 钢琴)
+                cat_zh = client.get("/api/facets/catalog", headers={"X-Encore-Language": "zh-CN"}).json()["items"]
+                cat_en = client.get("/api/facets/catalog", headers={"X-Encore-Language": "en"}).json()["items"]
+                cat_ja = client.get("/api/facets/catalog", headers={"X-Encore-Language": "ja"}).json()["items"]
+                self.assertEqual({i["id"] for i in cat_zh}, {i["id"] for i in cat_en})
+                self.assertEqual({i["id"] for i in cat_zh}, {i["id"] for i in cat_ja})
+
+                # Cross-language search: query English "Piano" in zh-CN UI and Chinese "钢琴" in en UI
+                sug_zh = client.get("/api/facets/suggest?q=Piano", headers={"X-Encore-Language": "zh-CN"}).json()
+                sug_en = client.get("/api/facets/suggest?q=钢琴", headers={"X-Encore-Language": "en"}).json()
+                self.assertTrue(any(item["id"] == "inst_grand_piano" for item in sug_zh["items"]))
+                self.assertTrue(any(item["id"] == "inst_grand_piano" for item in sug_en["items"]))
+
+                # Conventional music term preserved: City Pop stays "City Pop" in en and ja
+                city_en = next(i for i in cat_en if i["id"] == "city_pop")
+                city_ja = next(i for i in cat_ja if i["id"] == "city_pop")
+                self.assertEqual(city_en["label"], "City Pop")
+                self.assertEqual(city_ja["label"], "City Pop")
+
+                # 4. Core viewer endpoints & localized CSV export in all 3 locales
+                expected_csv_header = {"zh-CN": "标题", "en": "Title", "ja": "タイトル"}
+                for loc in ("zh-CN", "en", "ja"):
+                    hdrs = {"X-Encore-Language": loc}
+                    for url in ("/api/galaxy", "/api/home", "/api/crate", "/api/showcase", "/api/track/1", "/api/roam/1", "/api/bridge?src=1&dst=2"):
+                        resp = client.get(url, headers=hdrs)
+                        self.assertEqual(resp.status_code, 200, f"{loc} {url} failed: {resp.text}")
+                    csv_resp = client.post("/api/export/csv", json={"track_ids": [1, 2]}, headers=hdrs)
+                    self.assertEqual(csv_resp.status_code, 200)
+                    first_line = csv_resp.text.splitlines()[0]
+                    self.assertIn(expected_csv_header[loc], first_line)
+
+                # 5. Offline user guides
+                for loc in ("zh-CN", "en", "ja"):
+                    g = client.get(f"/guide?lang={loc}")
+                    self.assertEqual(g.status_code, 200)
+                    self.assertIn(f'<html lang="{loc}">', g.text)
+
+                # 6. Localized 400 error & invalid-locale fallback to zh-CN
+                err_zh = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "zh-CN"}).json()["detail"]
+                err_en = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "en"}).json()["detail"]
+                err_ja = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "ja"}).json()["detail"]
+                err_bad = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "fr-FR"}).json()["detail"]
+                self.assertNotEqual(err_zh, err_en)
+                self.assertNotEqual(err_zh, err_ja)
+                self.assertEqual(err_bad, err_zh)
+        finally:
+            if prev_db is None:
+                if hasattr(viewer_server.app.state, "db_path"):
+                    delattr(viewer_server.app.state, "db_path")
+            else:
+                viewer_server.app.state.db_path = prev_db
+
+
+if __name__ == "__main__":
+    unittest.main()

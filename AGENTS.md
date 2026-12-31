@@ -26,6 +26,8 @@
 | `run_tagging.bat` / `run_embeddings.bat` | 调用命令行批处理。与网页分别读取参数，打标脚本会提交待处理音频 |
 | `docs/skills/encore-taxonomy-designer/SKILL.md` | 自定义 `gemini-decision-2` MIR 打标题目的设计规范与校准方法 |
 | `docs/skills/encore-sound-feature/SKILL.md` | 声音特写（Sound Feature）编排规范与本地候选提取脚本（`scripts/topics.py`） |
+| `docs/skills/encore-localization/SKILL.md` | 多语种本地化规范、术语约定与 Agent 自动补译工作流 |
+| `scripts/check_i18n.py` | 本地化词条完整性、占位符、键引用与硬编码中文静态检查脚本（已接入 CI） |
 
 ### `backend/` — 离线扫描、DSP、MIR 打标与向量化
 
@@ -58,7 +60,8 @@
 | `backend/viewer/home.py` / `crate.py` / `showcase.py` | 发现首页（声音特写/随手翻翻/曲库一瞥）、黑胶翻箱策展（Crate）与声音年鉴（Showcase）只读编排引擎 |
 | `backend/viewer/similarity.py` / `projections.py` / `cache.py` | 特征缺失时的逐对回退、分块近邻计算、星图投影与原子缓存 |
 | `backend/viewer/folder_dialog.py` | 用户主动选择目录时在独立进程中打开本机文件夹选择器 |
-| `backend/viewer/guide.py` | 离线渲染 `docs/README.md` 为 `/guide` 使用手册页面 |
+| `backend/viewer/guide.py` | 离线渲染多语言使用手册（`docs/README.md` / `docs/guide.{en,ja}.md`）为 `/guide` 页面 |
+| `backend/viewer/i18n.py` | 后端请求级本地化词典加载（`X-Encore-Language`）、`msg()` 格式化与跨语言检索别名索引 |
 | `backend/viewer/spectrum.py` | 整曲相对音高走势缩略图生成与 `/api/spectrum/{track_id}` 只读校验 |
 | `backend/viewer/control.py` | `/api/control/*` 管理接口：读写 `%LOCALAPPDATA%\Encore\preferences.json`、Windows DPAPI 密钥存储、曲库统计、子进程启停 `main.py` / `embeddings.py` 及日志解析 |
 | `backend/viewer/media.py` | 私有格式内存解密 LRU 缓存（默认 8 首）、封面提取（插件 / `mutagen` / 同目录图 / SVG 兜底）与缩略图缓存 |
@@ -70,7 +73,8 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、模块化样式清单、路由与视图协调 |
+| `frontend/index.html` / `styles.css` / `app.js` / `i18n.js` | 单页应用骨架、模块化样式清单、路由视图协调与零构建本地化运行时 |
+| `frontend/locales/{zh-CN,en,ja}/*.json` | 前后端共用的分域语言包（`shell` / `browse` / `explore` / `editorial` / `almanac` / `service` / `taxonomy`） |
 | `frontend/spotlight.js` / `favorites.js` / `track-notes.js` / `motion.js` | 全库搜索与范围选歌、收藏同步、备注草稿与评分、入场动画及加载提示 |
 | `frontend/smart-lists.js` / `session.js` / `compare.js` / `history.js` | 智能歌单条件保存与重算、按曲库恢复浏览和播放、双曲对比、主播放器计数及重新发现 |
 | `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `motion` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |
@@ -163,3 +167,12 @@ def extract_cover(path: Path) -> bytes | None:
 
 - **`backend/viewer/engine.py` 关键入口**：相似度与融合权重 `_*_sim_row` / `_hybrid_sim_row`；漫游透镜 `LENS_META` / `get_neighbors()`；关联解释 `explain_pair()`；桥梁寻路 `find_bridge()` / `_build_knn_graph()`；星图与聚类命名 `_build_or_load_galaxy()` / `_projection_feature_matrix()` / `_describe_clusters()`。
 - **新增外部歌单平台**：在 `backend/viewer/playlists.py` 新增平台拉取函数并注册进 `fetch_playlist()` / `detect_playlist_source()`（已支持网易云、QQ 音乐、酷狗、Spotify、Apple Music），复用 `match_playlist_tracks()` → `backend/viewer/server.py` 的 `/api/playlists/import` 统一入库。
+
+### 5.4 多语种本地化工作流（Agent 自动补译 + CI 兜底）
+
+所有新增或修改的界面与查看器后端文案都必须接入本地化词典，禁止在 `frontend/` 或 `backend/viewer/` 中新增硬编码中文：
+
+1. **先维护简体中文基础词条**：将新文案写入 `frontend/locales/zh-CN/*.json`，前端使用 `trText` / `htmlMsg` / `data-i18n*`，后端使用 `viewer.i18n.msg`。
+2. **运行本地化检查**：执行 `python scripts/check_i18n.py --json`，定位缺失词条、占位符不一致或遗漏的硬编码文本。
+3. **优先使用 Gemini 模型补齐目标语言**：遵循 `docs/skills/encore-localization/SKILL.md` 的术语约定（约定俗成的音乐流派与专业术语如 `City Pop`、`Drum & Bass`、`Lo-Fi`、`BPM` 等不强行意译），在 T3 Code 中优先由 Gemini 完成或委派翻译，本地终端可通过 `agy` 调用 Gemini。不得消耗曲库分析用的 `GEMINI_API_KEY` 额度。
+4. **提交前复核**：执行 `python scripts/check_i18n.py` 与离线测试全部通过；GitHub Actions CI 会在每次 push / PR 时自动运行同一检查脚本兜底。

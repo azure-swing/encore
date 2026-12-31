@@ -39,6 +39,7 @@ from viewer import spectrum
 from viewer.control import get_api_key_value, load_settings, router as control_router, stop_task, task_active
 from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
 from viewer.guide import render_guide
+from viewer.i18n import DEFAULT, LANGUAGES, language, messages, msg
 from viewer.media import MediaCache, guess_audio_mime
 from viewer.user_store import UserStore, annotated_ids
 
@@ -55,7 +56,7 @@ media_cache: MediaCache | None = None
 
 def _get_engine() -> MusicEngine:
     assert engine is not None
-    return engine
+    return engine.localized()
 
 
 def _get_store() -> UserStore:
@@ -79,7 +80,7 @@ def refresh_catalogue() -> bool:
             updated = MusicEngine(db_path=db_path, cache_dir=CACHE_DIR)
         except Exception:
             log.exception("Could not refresh catalogue")
-            app.state.index_error = "索引更新失败，请检查曲库文件与磁盘空间后重试。已有索引仍可使用。"
+            app.state.index_error = "api.server.001"
             return False
         updated.revision = uuid.uuid4().hex
         engine = updated
@@ -103,7 +104,7 @@ async def lifespan(app: FastAPI):
         user_store.stats()
     except (OSError, sqlite3.Error):
         log.exception("Personal library unavailable. Running without personal data.")
-        app.state.user_error = "个人数据暂不可用。请检查个人数据库和目录写入权限后重启。收藏、备注和歌单更改已暂停。"
+        app.state.user_error = "api.server.002"
         user_store = UserStore(None)
     media_cache = MediaCache(CACHE_DIR / "covers")
     app.state.refresh_catalogue = refresh_catalogue
@@ -137,7 +138,28 @@ def _extract_hostname(host_header: str) -> str:
     return raw.split(":", 1)[0].strip().lower()
 
 
+@app.get("/api/i18n/{locale}")
+def api_messages(locale: str):
+    if locale not in LANGUAGES:
+        raise HTTPException(404)
+    return JSONResponse(messages(locale), headers={"Cache-Control": "no-store"})
+
+
 @app.middleware("http")
+async def _request_context(request: Request, call_next):
+    locale = request.headers.get("x-encore-language")
+    if request.url.path == "/guide":
+        locale = request.query_params.get("lang", locale)
+    token = language.set(locale if locale in LANGUAGES else DEFAULT)
+    try:
+        response = await _security_and_cache_headers(request, call_next)
+        if request.url.path.startswith("/api/"):
+            response.headers.add_vary_header("X-Encore-Language")
+        return response
+    finally:
+        language.reset(token)
+
+
 async def _security_and_cache_headers(request: Request, call_next):
     allowed = set(_LOCAL_HOSTS)
     extra_host = getattr(request.app.state, "allowed_host", "")
@@ -150,7 +172,7 @@ async def _security_and_cache_headers(request: Request, call_next):
 
     library = request.headers.get("x-encore-library")
     if library and library != getattr(request.app.state, "library_id", None):
-        return JSONResponse({"detail": "此地址已切换曲库，请刷新页面后再操作"}, status_code=409)
+        return JSONResponse({"detail": msg("api.server.003")}, status_code=409)
 
     if request.method in ("POST", "PUT", "DELETE", "PATCH"):
         sec_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
@@ -163,7 +185,7 @@ async def _security_and_cache_headers(request: Request, call_next):
                 return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
 
         if getattr(request.app.state, "user_error", "") and request.url.path.startswith(("/api/user/", "/api/playlists/")):
-            return JSONResponse({"detail": request.app.state.user_error}, status_code=503)
+            return JSONResponse({"detail": msg(request.app.state.user_error)}, status_code=503)
 
     resp = await call_next(request)
     p = request.url.path
@@ -190,8 +212,8 @@ def api_meta():
     data["default_library"] = getattr(app.state, "default_library", False)
     data["revision"] = getattr(eng, "revision", "")
     data["result_scope"] = True
-    data["index_error"] = getattr(app.state, "index_error", "")
-    data["user_error"] = getattr(app.state, "user_error", "")
+    data["index_error"] = msg(getattr(app.state, "index_error", ""))
+    data["user_error"] = msg(getattr(app.state, "user_error", ""))
     data["task_active"] = task_active()
     data["user_stats"] = store.stats()
     data["spectrum_ids"] = spectrum.available_ids(CACHE_DIR / "spectra", eng.tracks, eng.id_to_idx)
@@ -228,7 +250,7 @@ def api_home(
 def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
     eng = _get_engine()
     if eng.n == 0:
-        raise HTTPException(404, "曲库为空，请先在「曲库管理」扫描音乐目录")
+        raise HTTPException(404, msg("api.server.004"))
     allowed = _get_store().playlist_ids(playlist_id)
     pool = [
         i
@@ -237,7 +259,7 @@ def api_random(cluster_id: int | None = None, playlist_id: int | None = None):
         and (allowed is None or t["id"] in allowed)
     ]
     if not pool:
-        raise HTTPException(404, "当前范围内没有可播放的歌曲")
+        raise HTTPException(404, msg("api.server.005"))
     idx = random.choice(pool)
     return {"track": eng.brief_track(idx)}
 
@@ -323,7 +345,7 @@ def api_bridge_random_pair(playlist_id: int | None = None):
     allowed = _get_store().playlist_ids(playlist_id)
     pair = eng.random_distant_pair(allowed_ids=allowed)
     if pair is None:
-        raise HTTPException(404, "曲库至少需要 2 首曲目才能寻找桥梁")
+        raise HTTPException(404, msg("api.server.006"))
     a, b = pair
     return {"src": eng.brief_track(eng.id_to_idx[a]), "dst": eng.brief_track(eng.id_to_idx[b])}
 
@@ -482,7 +504,7 @@ def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
 def api_facet_catalog(playlist_id: int | None = None):
     eng = _get_engine()
     allowed = _get_store().playlist_ids(playlist_id)
-    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
+    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed, presentation=eng)}
 
 
 class ResultScope(BaseModel):
@@ -494,7 +516,7 @@ class ResultScope(BaseModel):
 
     def resolve(self, eng: MusicEngine, store: UserStore) -> set[int] | None:
         if self.revision is not None and self.revision != eng.revision:
-            raise HTTPException(409, "曲库已更新，请返回曲库刷新后再找歌")
+            raise HTTPException(409, msg("api.server.007"))
         allowed = store.playlist_ids(self.playlist_id)
         if self.track_ids is None:
             return allowed
@@ -507,7 +529,7 @@ class ResultScope(BaseModel):
 def api_facet_subset(scope: ResultScope):
     eng = _get_engine()
     allowed = scope.resolve(eng, _get_store())
-    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed)}
+    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed, presentation=eng)}
 
 
 @app.get("/api/facets/values")
@@ -587,20 +609,20 @@ _MAX_EMBED_IMAGE_BYTES = 6 * 1024 * 1024
 def _decode_image_data_url(data_url: str) -> tuple[bytes, str]:
     m = re.match(r"^data:([a-zA-Z0-9/+.-]+);base64,(.+)$", data_url.strip(), flags=re.DOTALL)
     if not m:
-        raise HTTPException(400, "图片格式无效，请上传 PNG / JPG / WebP / GIF 图片")
+        raise HTTPException(400, msg("api.server.008"))
     mime = m.group(1).lower()
     if mime == "image/jpg":
         mime = "image/jpeg"
     if mime not in _ALLOWED_IMAGE_MIMES:
-        raise HTTPException(400, f"不支持的图片类型：{mime}")
+        raise HTTPException(400, msg("api.server.009", mime))
     try:
         raw = base64.b64decode(m.group(2), validate=True)
     except Exception:
-        raise HTTPException(400, "图片 Base64 解码失败")
+        raise HTTPException(400, msg("api.server.010"))
     if not raw:
-        raise HTTPException(400, "图片内容为空")
+        raise HTTPException(400, msg("api.server.011"))
     if len(raw) > _MAX_EMBED_IMAGE_BYTES:
-        raise HTTPException(413, "图片过大，请控制在 6 MB 以内")
+        raise HTTPException(413, msg("api.server.012"))
     return raw, mime
 
 
@@ -615,17 +637,17 @@ async def api_query_embed(req: EmbedQueryRequest):
         image_bytes, image_mime = _decode_image_data_url(req.image_data_url)
 
     if not text and not image_bytes:
-        raise HTTPException(400, "请输入描述文字或上传一张图片")
+        raise HTTPException(400, msg("api.server.013"))
 
     eng = _get_engine()
     if not eng.n:
-        raise HTTPException(400, "请先扫描本地音乐目录")
+        raise HTTPException(400, msg("api.server.014"))
     store = _get_store()
     allowed = req.resolve(eng, store)
 
     def local_result(reason: str) -> dict:
         if not text:
-            raise HTTPException(400, f"{reason}。图片需要在线匹配，请添加文字或改用标签筛选。")
+            raise HTTPException(400, msg("api.server.015", reason))
         items = eng.search_local(text, eng.n if req.compact else req.limit, allowed)
         if req.compact:
             items = [{"id": item["id"], "hit_reasons": item.get("hit_reasons", [])} for item in items]
@@ -635,21 +657,21 @@ async def api_query_embed(req: EmbedQueryRequest):
                 _attach_note(item, notes)
         return {
             "mode": "local", "model": None, "centered": False, "prompt_tokens": 0,
-            "notice": reason + ("，此次仅使用文字" if image_bytes else ""),
+            "notice": reason + (msg("api.server.016") if image_bytes else ""),
             "total": len(items), "items": items,
         }
 
     if req.local_only:
-        return local_result("仅匹配本地曲目信息和已有标签")
+        return local_result(msg("api.server.017"))
     if not eng.emb_count or (allowed is not None and not any(
         t["has_embedding"] and t["id"] in allowed for t in eng.tracks
     )):
-        return local_result("当前范围还没有音频向量")
+        return local_result(msg("api.server.018"))
     if eng.embedding_model != DEFAULT_EMBED_MODEL:
-        return local_result("本地向量与当前检索模型不兼容")
+        return local_result(msg("api.server.019"))
     api_key = get_api_key_value()
     if not api_key:
-        return local_result("未设置 Gemini 密钥")
+        return local_result(msg("api.server.020"))
 
     cfg = load_settings()
     emb_cfg = EmbeddingConfig(
@@ -669,7 +691,7 @@ async def api_query_embed(req: EmbedQueryRequest):
             config=emb_cfg,
         )
     except Exception:
-        return local_result("在线检索暂时不可用，请检查密钥、网络或配额")
+        return local_result(msg("api.server.021"))
 
     mode = "multimodal" if (text and image_bytes) else ("image" if image_bytes else "text")
     ranking_mode = mode
@@ -687,7 +709,7 @@ async def api_query_embed(req: EmbedQueryRequest):
         else:
             items = eng.search_by_embedding(qvec, limit=req.limit, allowed_ids=allowed, mode=ranking_mode)
     except ValueError:
-        return local_result("返回的向量与曲库不兼容")
+        return local_result(msg("api.server.022"))
     if not req.compact:
         notes = store.get_all_notes()
         for item in items:
@@ -715,7 +737,7 @@ def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str,
 
     raw = (raw_url_or_id or "").strip()
     if not raw:
-        raise HTTPException(400, "请粘贴歌单链接或歌单 ID")
+        raise HTTPException(400, msg("api.server.023"))
 
     src = (source or "auto").strip().lower()
     if src == "auto":
@@ -743,7 +765,7 @@ def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str,
             last_exc = exc
 
     if remote is None:
-        raise HTTPException(502, str(last_exc or "导入歌单失败"))
+        raise HTTPException(502, str(last_exc or msg("api.server.024")))
 
     eng = _get_engine()
     res = match_playlist_tracks(remote["tracks"], eng.tracks, source=remote["source"])
@@ -776,7 +798,7 @@ def api_list_playlists():
 def api_get_playlist(playlist_id: int):
     pl = _get_store().get_playlist(playlist_id)
     if not pl:
-        raise HTTPException(404, "歌单不存在")
+        raise HTTPException(404, msg("api.server.025"))
     return pl
 
 
@@ -789,7 +811,7 @@ def api_import_playlist(req: PlaylistImportRequest):
 def api_delete_playlist(playlist_id: int):
     ok = _get_store().delete_playlist(playlist_id)
     if not ok:
-        raise HTTPException(404, "歌单不存在")
+        raise HTTPException(404, msg("api.server.025"))
     return {"ok": True}
 
 
@@ -810,7 +832,7 @@ def listening_history():
 @app.post("/api/user/history/{track_id}")
 def record_play(track_id: int):
     if track_id not in _get_engine().id_to_idx:
-        raise HTTPException(404, "曲目已移除")
+        raise HTTPException(404, msg("api.server.026"))
     return {"item": _get_store().record_play(track_id)}
 
 
@@ -843,13 +865,13 @@ def save_smart_playlist(item: SmartPlaylist):
     entries = rules.get("entries")
     if (not item.name.strip() or rules.get("version") != 1 or not isinstance(entries, list)
             or len(json.dumps(rules, ensure_ascii=False)) > 65536):
-        raise HTTPException(400, "请检查智能歌单名称和筛选条件")
+        raise HTTPException(400, msg("api.server.027"))
     try:
         pid = _get_store().save_smart_playlist(item.id, item.name.strip(), rules)
     except sqlite3.IntegrityError:
-        raise HTTPException(409, "已有同名智能歌单，请换一个名字") from None
+        raise HTTPException(409, msg("api.server.028")) from None
     if pid is None:
-        raise HTTPException(404, "这份智能歌单已被删除")
+        raise HTTPException(404, msg("api.server.029"))
     return {"id": pid}
 
 
@@ -923,7 +945,7 @@ def api_user_favorites(ids_only: bool = False):
 @app.post("/api/admin/reload")
 def api_admin_reload():
     if not refresh_catalogue():
-        raise HTTPException(503, app.state.index_error)
+        raise HTTPException(503, msg(app.state.index_error))
     eng = _get_engine()
     return {"ok": True, "track_count": eng.n, "tagged_count": eng.tagged_count,
             "clusters": len(eng.clusters), "revision": eng.revision}
@@ -983,7 +1005,7 @@ def api_export_csv(req: ExportRequest):
     eng = _get_engine()
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["ID", "标题", "艺人", "专辑", "时长(秒)", "BPM", "语言", "年代", "调性", "声音家族", "能量", "明朗度", "文件路径"])
+    writer.writerow(["ID", msg("api.server.030"), msg("library.015"), msg("library.016"), msg("api.server.031"), "BPM", msg("charts.014"), msg("charts.015"), msg("charts.013"), msg("library.060"), msg("library.021"), msg("map.024"), msg("api.server.032")])
     for tid in req.track_ids:
         idx = eng.id_to_idx.get(int(tid))
         if idx is None:
@@ -1069,7 +1091,7 @@ def _parse_range(range_header: str | None, total_len: int) -> tuple[int, int] | 
 def _checked_range(header: str | None, size: int) -> tuple[int, int] | None:
     result = _parse_range(header, size)
     if header and header.startswith("bytes=") and result is None:
-        raise HTTPException(416, "请求的音频位置超出范围", headers={"Content-Range": f"bytes */{size}"})
+        raise HTTPException(416, msg("api.server.033"), headers={"Content-Range": f"bytes */{size}"})
     return result
 
 
@@ -1082,7 +1104,7 @@ def api_audio(track_id: int, request: Request, compat: bool = False):
     t = eng.tracks[idx]
     fpath = Path(t["file_path"])
     if not fpath.is_file():
-        raise HTTPException(404, "找不到音频文件，请检查磁盘或重新扫描目录")
+        raise HTTPException(404, msg("api.server.034"))
 
     range_header = request.headers.get("range")
     track_ext = t["ext"].lower()
@@ -1090,14 +1112,14 @@ def api_audio(track_id: int, request: Request, compat: bool = False):
         if not is_common_audio_ext(track_ext) and not has_decryptor(track_ext):
             raise HTTPException(
                 501,
-                f"本机暂不支持 {track_ext} 文件，请使用可直接播放的音频格式",
+                msg("api.server.035", track_ext),
             )
         try:
             audio_bytes, mime = _get_media().audio_bytes(track_id, fpath, compatible=compat)
         except DecryptorNotFoundError as exc:
-            raise HTTPException(501, "缺少此音频格式的本地插件") from exc
+            raise HTTPException(501, msg("api.server.036")) from exc
         except Exception as exc:
-            raise HTTPException(422, "无法读取此音频，请检查文件或本地插件") from exc
+            raise HTTPException(422, msg("api.server.037")) from exc
         total = len(audio_bytes)
         rng = _checked_range(range_header, total)
         if rng:

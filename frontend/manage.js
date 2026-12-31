@@ -1,3 +1,4 @@
+import { trText, htmlMsg, getLanguage } from "./i18n.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
 import { api, downloadExport, esc, toast } from "./utils.js";
 
@@ -37,7 +38,7 @@ export class ManageView {
   }
 
   async ensureLoaded({ focusImport = false } = {}) {
-    if (!this.status) this.root.innerHTML = loading("正在核对曲库状态…");
+    if (!this.status) this.root.innerHTML = loading(trText("manage.001"));
     if (!await this.refresh()) return;
     this._startPolling();
     reveal(this.root, ".am-page-title");
@@ -59,7 +60,7 @@ export class ManageView {
     } catch (err) {
       if (request !== this.refreshId) return false;
       this.status = null;
-      toast("读取曲库状态失败：" + err.message);
+      toast(trText("manage.002") + err.message);
     }
     try {
       const plRes = await api("/api/playlists");
@@ -109,12 +110,12 @@ export class ManageView {
         else {
           this.render();
           if (!this.root.classList.contains("active")) {
-            toast(status.job.state === "done" ? "曲库已更新" : "任务已结束，请在曲库管理中查看详情");
+            toast(status.job.state === "done" ? trText("manage.003") : trText("manage.004"));
           }
         }
       } catch {
         const state = this.root.querySelector(".mgr-state");
-        if (state) state.textContent = "暂时无法获取进度，正在重试";
+        if (state) state.textContent = trText("manage.005");
       } finally {
         this._startPolling();
       }
@@ -125,23 +126,23 @@ export class ManageView {
     const inv = this.status?.inventory || {};
     const job = this.status?.job || { state: "idle" };
     const running = ["running", "stopping"].includes(job.state);
-    const states = { idle: "暂无运行中的任务", running: "运行中", stopping: "正在停止", stopped: "已停止", done: "已完成", failed: "任务失败", error: "出错" };
-    const task = { scan: "扫描", run: "听感标签分析", embed: "音频向量生成" }[job.kind];
+    const states = { idle: trText("manage.006"), running: trText("manage.007"), stopping: trText("manage.008"), stopped: trText("manage.009"), done: trText("manage.010"), failed: trText("manage.011"), error: trText("manage.012") };
+    const task = { scan: trText("manage.013"), run: trText("manage.014"), embed: trText("manage.015") }[job.kind];
     this.root.querySelectorAll("[data-inventory]").forEach(el => {
       const n = inv[el.dataset.inventory];
-      el.textContent = n == null ? "—" : n.toLocaleString("zh-CN");
+      el.textContent = n == null ? "—" : n.toLocaleString(getLanguage());
     });
     const pitch = this.getMeta().spectrum_ids?.length;
-    this.root.querySelector("[data-pitch-count]").textContent = pitch == null ? "—" : pitch.toLocaleString("zh-CN");
+    this.root.querySelector("[data-pitch-count]").textContent = pitch == null ? "—" : pitch.toLocaleString(getLanguage());
     this.root.querySelectorAll(".mgr-stage").forEach(el => {
       el.classList.toggle("running", running && el.dataset.kind === job.kind);
       const bar = el.querySelector(".mgr-meter");
       const count = bar.dataset.key ? inv[bar.dataset.key] : this.loadedCount;
       const total = el.dataset.kind === "scan" ? inv.total : inv.eligible;
       const part = count != null && total ? count / total : 0;
-      if (!bar.dataset.key) el.querySelector("strong").textContent = this.loadedCount?.toLocaleString("zh-CN") ?? "—";
+      if (!bar.dataset.key) el.querySelector("strong").textContent = this.loadedCount?.toLocaleString(getLanguage()) ?? "—";
       bar.style.setProperty("--level", `${Math.min(1, Math.max(0, part)) * 100}%`);
-      bar.title = count != null && total ? `完成度  ${(part * 100).toFixed(1)}%` : "";
+      bar.title = count != null && total ? trText("manage.016", (part * 100).toFixed(1)) : "";
     });
     this.root.querySelectorAll("[data-job-control]").forEach(el => el.disabled = running || this.starting || !this.status);
     this.root.querySelector("#mgr-open-library").disabled = !this.loadedCount;
@@ -149,7 +150,7 @@ export class ManageView {
     stop.hidden = !running;
     stop.disabled = job.state === "stopping";
     const state = this.root.querySelector(".mgr-state");
-    state.textContent = this.status ? [task, states[job.state] || job.state].filter(Boolean).join(" · ") : "暂时无法获取曲库状态";
+    state.textContent = this.status ? [task, states[job.state] || job.state].filter(Boolean).join(" · ") : trText("manage.017");
     state.dataset.state = job.state;
     const progress = this.root.querySelector(".mgr-progress");
     progress.hidden = !running && !job.total;
@@ -158,14 +159,14 @@ export class ManageView {
     else progress.removeAttribute("value");
     this.root.querySelector(".mgr-job-result").textContent = [
       job.total ? `${job.completed || 0} / ${job.total}` : "",
-      job.failed ? `失败 ${job.failed}` : "",
-      this.status?.index_error || (job.state === "done" ? "索引已更新" : ""),
-      job.state === "failed" || job.state === "stopped" ? "进度已保留，请查看日志" : "",
+      job.failed ? trText("manage.018", job.failed) : "",
+      this.status?.index_error || (job.state === "done" ? trText("manage.019") : ""),
+      job.state === "failed" || job.state === "stopped" ? trText("manage.020") : "",
     ].filter(Boolean).join(" · ");
     const log = this.root.querySelector(".mgr-log");
     if (job.state === "failed" || job.state === "stopped") log.closest("details").open = true;
     const atBottom = log.scrollHeight - log.offsetHeight - log.scrollTop < 12;
-    const lines = job.lines?.join("\n") || "暂无任务日志";
+    const lines = job.lines?.join("\n") || trText("manage.021");
     if (log.textContent !== lines) {
       log.textContent = lines;
       if (atBottom) log.scrollTop = log.scrollHeight;
@@ -176,77 +177,77 @@ export class ManageView {
     const inv = this.status?.inventory || {};
     const ust = this.userStats || {};
     const steps = [
-      ["scan", "已扫描", "total", "扫描新文件", "mgr-scan-btn"],
-      ["run", "已打标", "done", "分析听感标签", "mgr-tag-btn"],
-      ["embed", "已向量化", "embed_done", "生成音频向量", "mgr-embed-btn"],
-      ["browse", "当前可浏览", null, "打开曲库 →", "mgr-open-library"],
+      ["scan", trText("manage.022"), "total", trText("manage.023"), "mgr-scan-btn"],
+      ["run", trText("manage.024"), "done", trText("manage.025"), "mgr-tag-btn"],
+      ["embed", trText("manage.026"), "embed_done", trText("manage.027"), "mgr-embed-btn"],
+      ["browse", trText("manage.028"), null, trText("manage.029"), "mgr-open-library"],
     ];
     const st = this.status;
     const needSetup = st && (!st.directory_ready || !st.ffmpeg || !st.key_source);
     this.root.innerHTML = `
       <div class="container mgr-wrap">
         <header class="am-page-head">
-          <h1 class="am-page-title"><i lang="en">Manage</i> 曲库管理</h1>
+          <h1 class="am-page-title"><i lang="en">Manage</i> ${htmlMsg("index.016")}</h1>
           <div class="am-page-actions">
-            <button class="btn ghost sm" id="mgr-open-settings" type="button">目录与 API 设置 ↗</button>
-            <button class="btn sm" id="mgr-focus-playlist" type="button">导入歌单</button>
+            <button class="btn ghost sm" id="mgr-open-settings" type="button">${htmlMsg("manage.075")}</button>
+            <button class="btn sm" id="mgr-focus-playlist" type="button">${htmlMsg("manage.047")}</button>
           </div>
         </header>
 
         <section class="settings-card mgr-runner">
           <div class="mgr-directory">
-            <h2 class="settings-title">本地曲库</h2>
-            <span>${esc(this.status?.settings?.directory || "尚未设置目录")}</span>
-            <button type="button" class="inline-link" id="mgr-reload-idx" title="重新读取本地数据库，不扫描文件">重载索引</button>
+            <h2 class="settings-title">${htmlMsg("manage.076")}</h2>
+            <span>${esc(this.status?.settings?.directory || trText("manage.030"))}</span>
+            <button type="button" class="inline-link" id="mgr-reload-idx" title="${htmlMsg("manage.069")}">${htmlMsg("manage.077")}</button>
           </div>
           <div class="mgr-guide">
-            <p>${!st ? "读取任务状态失败，请重新连接。" :
-              !st.directory_ready ? "当前目录不可用，请在设置中填写本机音乐文件夹。" :
-              "扫描后即可听歌。听感标签用于情绪筛选和年鉴，音频向量用于相似推荐和图文找歌，两项可单独运行。"}</p>
-            <p>扫描在本机完成。在线任务只处理当前目录。打标会发送压缩后的整曲，向量化会发送音频片段，均可能消耗 Gemini 配额。可在任务选项里限制首数。</p>
+            <p>${!st ? trText("manage.031") :
+              !st.directory_ready ? trText("manage.032") :
+              trText("manage.033")}</p>
+            <p>${htmlMsg("manage.078")}</p>
             ${needSetup ? `<button type="button" class="inline-link" data-setup>${[
-              !st.directory_ready && "选择目录", !st.ffmpeg && "安装 FFmpeg 可补全本地分析",
-              !st.key_source && "配置密钥可启用在线分析",
+              !st.directory_ready && trText("manage.034"), !st.ffmpeg && trText("manage.035"),
+              !st.key_source && trText("manage.036"),
             ].filter(Boolean).join(" · ")} ↗</button>` : ""}
-            ${!st ? '<button class="btn sm" data-retry>重试</button>' : ""}
+            ${!st ? `<button class="btn sm" data-retry>${htmlMsg("manage.037")}</button>` : ""}
           </div>
           <div class="mgr-stages">
             ${steps.map(([kind, title, key, label, id]) => `
               <div class="mgr-stage" data-kind="${kind}">
                 <span>${title}</span>
-                <strong ${key ? `data-inventory="${key}"` : ""}>${key ? "—" : this.loadedCount?.toLocaleString("zh-CN") ?? "—"}</strong>
+                <strong ${key ? `data-inventory="${key}"` : ""}>${key ? "—" : this.loadedCount?.toLocaleString(getLanguage()) ?? "—"}</strong>
                 <div class="mgr-meter" aria-hidden="true" data-key="${key || ""}"></div>
                 <button class="btn sm ${key ? "" : "primary"}" id="${id}" type="button" ${key ? "data-job-control" : ""}>${label}</button>
               </div>`).join("")}
           </div>
           <div class="mgr-inventory">
-            <span>可入库 <b data-inventory="eligible"></b></span>
-            <span>副歌定位 <b data-inventory="chorus_done"></b></span>
-            <span title="当前可浏览曲目中已有音高线的首数。正常扫描可在本机补全，快速扫描会跳过。">音高线 <b data-pitch-count></b></span>
-            <span>重复文件 <b data-inventory="duplicates"></b></span>
-            <span>不足 60 秒 <b data-inventory="short"></b></span>
-            <span>文件缺失 <b data-inventory="missing"></b></span>
-            <span>打标失败 <b data-inventory="error"></b></span>
-            <span>向量失败 <b data-inventory="embed_error"></b></span>
+            <span>${htmlMsg("manage.079")} <b data-inventory="eligible"></b></span>
+            <span>${htmlMsg("manage.080")} <b data-inventory="chorus_done"></b></span>
+            <span title="${htmlMsg("manage.070")}">${htmlMsg("manage.081")} <b data-pitch-count></b></span>
+            <span>${htmlMsg("manage.082")} <b data-inventory="duplicates"></b></span>
+            <span>${htmlMsg("manage.083")} <b data-inventory="short"></b></span>
+            <span>${htmlMsg("manage.084")} <b data-inventory="missing"></b></span>
+            <span>${htmlMsg("manage.085")} <b data-inventory="error"></b></span>
+            <span>${htmlMsg("manage.086")} <b data-inventory="embed_error"></b></span>
           </div>
           <details class="mgr-options" ${this.optionsOpen ? "open" : ""}>
-            <summary>任务选项 <small id="mgr-current-options"></small></summary>
+            <summary>${htmlMsg("manage.087")} <small id="mgr-current-options"></small></summary>
             <div class="mgr-options-row">
-              <label><input type="checkbox" id="mgr-metadata-only" ${this.metadataOnly ? "checked" : ""} data-job-control> 快速扫描，跳过音高线和副歌</label>
-              <label><input type="checkbox" id="mgr-opt-retry" ${this.optRetry ? "checked" : ""} data-job-control> 重试失败项</label>
-              <label><input type="checkbox" id="mgr-opt-upgrade" ${this.optUpgrade ? "checked" : ""} data-job-control> 仅更新旧版标签</label>
-              <label>在线分析上限 <input type="number" id="mgr-limit" min="0" max="1000000" step="1" value="${this.taskLimit}" data-job-control> <span class="dim">0 表示不限</span></label>
+              <label><input type="checkbox" id="mgr-metadata-only" ${this.metadataOnly ? "checked" : ""} data-job-control> ${htmlMsg("manage.088")}</label>
+              <label><input type="checkbox" id="mgr-opt-retry" ${this.optRetry ? "checked" : ""} data-job-control> ${htmlMsg("manage.089")}</label>
+              <label><input type="checkbox" id="mgr-opt-upgrade" ${this.optUpgrade ? "checked" : ""} data-job-control> ${htmlMsg("manage.090")}</label>
+              <label>${htmlMsg("manage.091")} <input type="number" id="mgr-limit" min="0" max="1000000" step="1" value="${this.taskLimit}" data-job-control> <span class="dim">${htmlMsg("manage.092")}</span></label>
             </div>
           </details>
           <div class="mgr-job-status">
             <div class="mgr-job-heading" role="status">
               <strong class="mgr-state"></strong>
               <span class="mgr-job-result tnum"></span>
-              <button class="btn sm ghost" id="mgr-stop-btn" type="button" hidden>停止任务</button>
+              <button class="btn sm ghost" id="mgr-stop-btn" type="button" hidden>${htmlMsg("manage.093")}</button>
             </div>
-            <progress class="mgr-progress" hidden aria-label="当前任务进度"></progress>
+            <progress class="mgr-progress" hidden aria-label="${htmlMsg("manage.071")}"></progress>
             <details class="mgr-log-box" ${this.logOpen ? "open" : ""}>
-              <summary>运行日志</summary><pre class="mgr-log"></pre>
+              <summary>${htmlMsg("manage.094")}</summary><pre class="mgr-log"></pre>
             </details>
           </div>
         </section>
@@ -255,24 +256,24 @@ export class ManageView {
         <section class="settings-card" style="margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
             <div>
-              <h2 class="settings-title" style="margin-bottom:2px;">网络代理</h2>
+              <h2 class="settings-title" style="margin-bottom:2px;">${htmlMsg("manage.095")}</h2>
               <div class="dim" style="font-size:12px;">
-                在线分析及海外歌单导入使用；留空直连${st?.detected_proxy ? `（检测到本机代理 <code>${esc(st.detected_proxy)}</code>）` : ""}
+                ${htmlMsg("manage.096", st?.detected_proxy ? `${htmlMsg("manage.038")} <code>${esc(st.detected_proxy)}</code>）` : "")}
               </div>
             </div>
-            ${st?.detected_proxy && (st?.settings?.proxy || "") !== st.detected_proxy ? `<button class="btn sm ghost" type="button" id="mgr-proxy-use-detected">填入 ${esc(st.detected_proxy)}</button>` : ""}
+            ${st?.detected_proxy && (st?.settings?.proxy || "") !== st.detected_proxy ? `<button class="btn sm ghost" type="button" id="mgr-proxy-use-detected">${htmlMsg("manage.039", esc(st.detected_proxy))}</button>` : ""}
           </div>
           <div class="pl-import-row">
             <input
               type="text"
               id="mgr-proxy-input"
               class="pl-input"
-              placeholder="留空直连，例如 http://127.0.0.1:7890"
+              placeholder="${htmlMsg("manage.072")}"
               value="${esc(st?.settings?.proxy || "")}"
               ${!st || this.proxySaving ? "disabled" : ""}
             />
-            <button class="btn sm" type="button" id="mgr-proxy-clear" ${!st || this.proxySaving || !(st?.settings?.proxy) ? "disabled" : ""}>设为直连</button>
-            <button class="btn primary sm" type="button" id="mgr-proxy-save" ${!st || this.proxySaving ? "disabled" : ""}>${this.proxySaving ? "保存中…" : "保存代理"}</button>
+            <button class="btn sm" type="button" id="mgr-proxy-clear" ${!st || this.proxySaving || !(st?.settings?.proxy) ? "disabled" : ""}>${htmlMsg("manage.097")}</button>
+            <button class="btn primary sm" type="button" id="mgr-proxy-save" ${!st || this.proxySaving ? "disabled" : ""}>${this.proxySaving ? trText("manage.040") : trText("manage.041")}</button>
           </div>
         </section>
 
@@ -280,18 +281,18 @@ export class ManageView {
         <section class="settings-card" style="margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
             <div>
-              <h2 class="settings-title" style="margin-bottom:2px;">导入外部歌单</h2>
-              <div class="dim" style="font-size:12px;">支持网易云、QQ 音乐、酷狗、Spotify（前 100 首）、Apple Music 公开歌单链接或 ID</div>
+              <h2 class="settings-title" style="margin-bottom:2px;">${htmlMsg("index.015")}</h2>
+              <div class="dim" style="font-size:12px;">${htmlMsg("manage.098")}</div>
             </div>
           </div>
 
           <div class="pl-import-row">
-            <select id="mgr-pl-source" class="lib-select" aria-label="歌单平台" ${this.playlistLoading ? "disabled" : ""}>
+            <select id="mgr-pl-source" class="lib-select" aria-label="${htmlMsg("manage.073")}" ${this.playlistLoading ? "disabled" : ""}>
               ${[
-                ["auto", "自动识别"],
-                ["netease", "网易云"],
-                ["qq", "QQ 音乐"],
-                ["kugou", "酷狗"],
+                ["auto", trText("manage.042")],
+                ["netease", trText("manage.043")],
+                ["qq", trText("manage.044")],
+                ["kugou", trText("manage.045")],
                 ["spotify", "Spotify"],
                 ["apple", "Apple Music"],
               ].map(([val, lbl]) => `<option value="${val}" ${this.playlistSource === val ? "selected" : ""}>${lbl}</option>`).join("")}
@@ -300,36 +301,33 @@ export class ManageView {
               type="text"
               id="mgr-pl-input"
               class="pl-input"
-              placeholder="粘贴公开歌单链接（如网易云 / QQ 音乐 / 酷狗 / Spotify / Apple Music）"
+              placeholder="${htmlMsg("manage.074")}"
               value="${esc(this.playlistInput)}"
               ${this.playlistLoading ? "disabled" : ""}
             />
             <button class="btn primary sm" id="mgr-pl-import-btn" ${this.playlistLoading ? "disabled" : ""}>
-              ${this.playlistLoading ? "解析匹配中…" : "导入歌单"}
+              ${this.playlistLoading ? trText("manage.046") : trText("manage.047")}
             </button>
           </div>
 
-          ${
-            this.playlistApiMissing
-              ? `<div class="pl-msg">当前运行中的后端尚未加载歌单接口，请关闭旧服务窗口后重新双击 <code>start_viewer.bat</code> 并刷新。</div>`
+          ${this.playlistApiMissing
+              ? `<div class="pl-msg">${htmlMsg("manage.048")} <code>start_viewer.bat</code> ${htmlMsg("manage.049")}</div>`
               : this.playlistError
                 ? `<div class="pl-msg pl-err">${esc(this.playlistError)}</div>`
                 : this.playlistWarning
                   ? `<div class="pl-msg">${esc(this.playlistWarning)}</div>`
-                  : ""
-          }
+                  : ""}
 
           <div class="pl-list">
-            ${
-              this.playlists.length === 0
-                ? `<div class="dim" style="font-size:12px;padding:8px 0;">暂未导入歌单</div>`
+            ${this.playlists.length === 0
+                ? `<div class="dim" style="font-size:12px;padding:8px 0;">${htmlMsg("manage.050")}</div>`
                 : this.playlists
                     .map((pl) => {
                       const pctMatch = pl.total_count > 0 ? Math.round((pl.matched_count / pl.total_count) * 100) : 0;
                       const expanded = this.expandedUnmatched.has(pl.id);
                       const unmatched = pl.unmatched_samples || [];
-                      const srcLabels = { netease: "网易云", qq: "QQ 音乐", kugou: "酷狗", spotify: "Spotify", apple: "Apple Music" };
-                      const srcLabel = srcLabels[pl.source] || pl.source || "歌单";
+                      const srcLabels = { netease: trText("manage.043"), qq: trText("manage.044"), kugou: trText("manage.045"), spotify: "Spotify", apple: "Apple Music" };
+                      const srcLabel = srcLabels[pl.source] || pl.source || trText("index.046");
                       return `
                     <div class="pl-card">
                       <div class="pl-card-main">
@@ -340,24 +338,21 @@ export class ManageView {
                             <span class="pl-badge">${esc(srcLabel)}</span>
                           </div>
                           <div class="pl-stats tnum">
-                            已匹配 <strong>${pl.matched_count}</strong> / ${pl.total_count} 首（${pctMatch}%）
-                            <span class="dim">${pl.by_ncm_id ? ` · ID 精确 ${pl.by_ncm_id}` : ""} · 歌名艺人 ${pl.by_meta}</span>
+                            ${htmlMsg("manage.054")} <strong>${pl.matched_count}</strong> ${htmlMsg("manage.055", pl.total_count, pctMatch)}
+                            <span class="dim">${htmlMsg("manage.056", pl.by_ncm_id ? trText("manage.051", pl.by_ncm_id) : "", pl.by_meta)}</span>
                           </div>
                         </div>
                         <div class="pl-actions">
-                          <button class="btn sm ghost" data-pl-lib="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>去曲库筛选</button>
-                          <button class="btn sm ghost" data-pl-map="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>去星图查看</button>
-                          <button class="btn sm ghost" data-pl-sync="${esc(pl.source_id)}" data-pl-sync-source="${esc(pl.source || "netease")}" ${this.playlistLoading ? "disabled" : ""}>同步</button>
-                          ${
-                            unmatched.length > 0
-                              ? `<button class="btn sm ghost" data-pl-unmatched="${pl.id}">${expanded ? "收起未匹配" : `未匹配 (${pl.unmatched_count})`}</button>`
-                              : ""
-                          }
-                          <button class="btn sm ghost" data-pl-del="${pl.id}" style="color:var(--coral)">删除</button>
+                          <button class="btn sm ghost" data-pl-lib="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>${htmlMsg("manage.057")}</button>
+                          <button class="btn sm ghost" data-pl-map="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>${htmlMsg("manage.058")}</button>
+                          <button class="btn sm ghost" data-pl-sync="${esc(pl.source_id)}" data-pl-sync-source="${esc(pl.source || "netease")}" ${this.playlistLoading ? "disabled" : ""}>${htmlMsg("manage.059")}</button>
+                          ${unmatched.length > 0
+                              ? `<button class="btn sm ghost" data-pl-unmatched="${pl.id}">${expanded ? trText("manage.052") : trText("manage.053", pl.unmatched_count)}</button>`
+                              : ""}
+                          <button class="btn sm ghost" data-pl-del="${pl.id}" style="color:var(--coral)">${htmlMsg("manage.060")}</button>
                         </div>
                       </div>
-                      ${
-                        expanded && unmatched.length > 0
+                      ${expanded && unmatched.length > 0
                           ? `<div class="pl-unmatched-list">
                               ${unmatched
                                 .map(
@@ -365,29 +360,27 @@ export class ManageView {
                                 )
                                 .join("")}
                             </div>`
-                          : ""
-                      }
+                          : ""}
                     </div>`;
                     })
-                    .join("")
-            }
+                    .join("")}
           </div>
         </section>
 
         <!-- Personal Data Management -->
         <section class="settings-card" style="margin-top:20px;">
-          <h2 class="settings-title">个人标记与数据</h2>
+          <h2 class="settings-title">${htmlMsg("manage.099")}</h2>
           <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--text-muted);margin-bottom:14px;">
-            <span>收藏 <strong style="color:var(--text)" class="tnum">${ust.favorites ?? 0}</strong></span>
-            <span>重要标记 <strong style="color:var(--text)" class="tnum">${ust.important ?? 0}</strong></span>
-            <span>备注 <strong style="color:var(--text)" class="tnum">${ust.notes ?? 0}</strong></span>
-            <span>好评/差评关联 <strong style="color:var(--text)" class="tnum">${ust.feedback_good ?? 0} / ${ust.feedback_bad ?? 0}</strong></span>
-            <span>漫游步数 <strong style="color:var(--text)" class="tnum">${ust.roam_steps ?? 0}</strong></span>
+            <span>${htmlMsg("index.028")} <strong style="color:var(--text)" class="tnum">${ust.favorites ?? 0}</strong></span>
+            <span>${htmlMsg("manage.100")} <strong style="color:var(--text)" class="tnum">${ust.important ?? 0}</strong></span>
+            <span>${htmlMsg("manage.101")} <strong style="color:var(--text)" class="tnum">${ust.notes ?? 0}</strong></span>
+            <span>${htmlMsg("manage.102")} <strong style="color:var(--text)" class="tnum">${ust.feedback_good ?? 0} / ${ust.feedback_bad ?? 0}</strong></span>
+            <span>${htmlMsg("manage.103")} <strong style="color:var(--text)" class="tnum">${ust.roam_steps ?? 0}</strong></span>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button class="btn sm ghost" id="mgr-export-favs">导出收藏 M3U</button>
-            <button class="btn sm ghost" id="mgr-clear-roam">清空漫游历史</button>
-            <button class="btn sm ghost" id="mgr-clear-fb">重置关联评价</button>
+            <button class="btn sm ghost" id="mgr-export-favs">${htmlMsg("manage.104")}</button>
+            <button class="btn sm ghost" id="mgr-clear-roam">${htmlMsg("manage.105")}</button>
+            <button class="btn sm ghost" id="mgr-clear-fb">${htmlMsg("manage.106")}</button>
           </div>
         </section>
 
@@ -395,43 +388,37 @@ export class ManageView {
         <section class="settings-card" style="margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
             <div>
-              <h2 class="settings-title" style="margin:0;">重复与短音频</h2>
+              <h2 class="settings-title" style="margin:0;">${htmlMsg("manage.107")}</h2>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
-              ${
-                this.auditExpanded
+              ${this.auditExpanded
                   ? `<div class="lib-seg">
-                      <button class="lib-seg-btn ${this.showAudit === "dup" ? "active" : ""}" data-audit="dup">重复 (${inv.duplicates ?? 0})</button>
-                      <button class="lib-seg-btn ${this.showAudit === "short" ? "active" : ""}" data-audit="short">短音频 (${inv.short ?? 0})</button>
+                      <button class="lib-seg-btn ${this.showAudit === "dup" ? "active" : ""}" data-audit="dup">${htmlMsg("manage.061", inv.duplicates ?? 0)}</button>
+                      <button class="lib-seg-btn ${this.showAudit === "short" ? "active" : ""}" data-audit="short">${htmlMsg("manage.062", inv.short ?? 0)}</button>
                     </div>`
-                  : `<span class="dim tnum" style="font-size:12px;">重复 ${inv.duplicates ?? 0} · 短音频 ${inv.short ?? 0}</span>`
-              }
-              <button class="btn sm ghost" id="mgr-toggle-audit">${this.auditExpanded ? "收起明细" : "查看明细"}</button>
+                  : `<span class="dim tnum" style="font-size:12px;">${htmlMsg("manage.063", inv.duplicates ?? 0, inv.short ?? 0)}</span>`}
+              <button class="btn sm ghost" id="mgr-toggle-audit">${this.auditExpanded ? trText("manage.064") : trText("manage.065")}</button>
             </div>
           </div>
-          ${
-            this.auditExpanded
+          ${this.auditExpanded
               ? `<div class="audit-list" style="margin-top:12px;">
-            ${
-              this.showAudit === "dup"
+            ${this.showAudit === "dup"
                 ? (inv.dup_samples || []).length
                   ? inv.dup_samples
                       .map(
-                        (r) => `<div class="audit-row"><span>${esc(r.title || r.file_name)}</span><span class="dim">${esc(r.artist || "")}</span><span class="muted" style="font-size:11.5px;">${esc(r.duplicate_reason || "重复")}</span></div>`
+                        (r) => `<div class="audit-row"><span>${esc(r.title || r.file_name)}</span><span class="dim">${esc(r.artist || "")}</span><span class="muted" style="font-size:11.5px;">${esc(r.duplicate_reason || trText("manage.066"))}</span></div>`
                       )
                       .join("")
-                  : `<div class="dim" style="padding:12px 0;">无重复文件</div>`
+                  : `<div class="dim" style="padding:12px 0;">${htmlMsg("manage.067")}</div>`
                 : (inv.short_samples || []).length
                 ? inv.short_samples
                     .map(
                       (r) => `<div class="audit-row"><span>${esc(r.title || r.file_name)}</span><span class="dim">${esc(r.artist || "")}</span><span class="muted tnum" style="font-size:11.5px;">${r.duration_sec}s</span></div>`
                     )
                     .join("")
-                : `<div class="dim" style="padding:12px 0;">无短音频</div>`
-            }
+                : `<div class="dim" style="padding:12px 0;">${htmlMsg("manage.068")}</div>`}
           </div>`
-              : ""
-          }
+              : ""}
         </section>
       </div>
     `;
@@ -453,8 +440,8 @@ export class ManageView {
     };
     const showOptions = () => {
       this.root.querySelector("#mgr-current-options").textContent = [
-        this.metadataOnly && "快速扫描", this.optRetry && "重试失败项", this.optUpgrade && "仅更新旧版标签",
-        this.taskLimit > 0 && `上限 ${this.taskLimit} 首`,
+        this.metadataOnly && trText("manage.108"), this.optRetry && trText("manage.089"), this.optUpgrade && trText("manage.090"),
+        this.taskLimit > 0 && trText("manage.109", this.taskLimit),
       ].filter(Boolean).join(" · ");
     };
     showOptions();
@@ -467,14 +454,14 @@ export class ManageView {
     this.root.querySelector("#mgr-open-settings")?.addEventListener("click", () => this.onOpenSettings());
     this.root.querySelector("#mgr-open-library").onclick = this.onOpenLibrary;
     this.root.querySelector("#mgr-reload-idx")?.addEventListener("click", async () => {
-      toast("正在重新加载索引…");
+      toast(trText("manage.110"));
       try {
         const res = await api("/api/admin/reload", { method: "POST", timeout: 180000 });
         await this.onReloadLibrary();
         await this.refresh();
-        toast(`索引已刷新：${res.track_count} 首 / ${res.clusters} 个家族`);
+        toast(trText("manage.111", res.track_count, res.clusters));
       } catch (err) {
-        toast("刷新失败：" + err.message);
+        toast(trText("manage.112") + err.message);
       }
     });
 
@@ -497,9 +484,9 @@ export class ManageView {
       const inv = st?.inventory || {};
       if (!st) return;
       if (!st.directory_ready) return this.onOpenSettings();
-      if (kind !== "scan" && !inv.eligible) return toast("请先扫描音乐目录");
+      if (kind !== "scan" && !inv.eligible) return toast(trText("manage.113"));
       if (kind !== "scan" && (!st.key_source || !st.ffmpeg)) {
-        toast("请先补齐所需工具或密钥");
+        toast(trText("manage.114"));
         return this.onOpenSettings();
       }
       const input = this.root.querySelector("#mgr-limit");
@@ -523,12 +510,12 @@ export class ManageView {
             upgrade: kind === "run" ? this.optUpgrade : false,
           }),
         });
-        const kindLabel = { scan: "扫描新文件", run: "标签分析", embed: "补全音频向量" }[kind] || kind;
-        toast(`已启动：${kindLabel}，完成后自动更新曲库`);
+        const kindLabel = { scan: trText("manage.023"), run: trText("manage.115"), embed: trText("manage.116") }[kind] || kind;
+        toast(trText("manage.117", kindLabel));
         await this.refresh();
         this._startPolling();
       } catch (err) {
-        toast("启动失败：" + err.message);
+        toast(trText("manage.118") + err.message);
       } finally {
         this.starting = false;
         this._syncJob();
@@ -541,7 +528,7 @@ export class ManageView {
     this.root.querySelector("#mgr-stop-btn")?.addEventListener("click", async () => {
       try {
         await api("/api/control/stop", { method: "POST" });
-        toast("正在等待当前歌曲结束后停止…");
+        toast(trText("manage.119"));
         await this.ensureLoaded();
       } catch (err) {
         toast(err.message);
@@ -559,9 +546,9 @@ export class ManageView {
           body: JSON.stringify({ ...st.settings, proxy: String(proxyVal || "").trim() }),
         });
         this.status.settings = res.settings;
-        toast(res.settings.proxy ? `已保存代理：${res.settings.proxy}` : "已切换为直连");
+        toast(res.settings.proxy ? trText("manage.120", res.settings.proxy) : trText("manage.121"));
       } catch (err) {
-        toast("保存代理失败：" + err.message);
+        toast(trText("manage.122") + err.message);
       } finally {
         this.proxySaving = false;
         this.render();
@@ -584,7 +571,7 @@ export class ManageView {
       const val = String(rawVal || "").trim();
       const source = explicitSource || this.playlistSource || "auto";
       if (!val) {
-        this.playlistError = "请先粘贴公开歌单链接或歌单 ID";
+        this.playlistError = trText("manage.123");
         this.playlistWarning = "";
         this.render();
         return;
@@ -602,10 +589,10 @@ export class ManageView {
         this.playlistInput = "";
         this.playlistWarning = res.warning || "";
         const st = res.stats || {};
-        toast(`已导入「${res.playlist?.name || "歌单"}」：匹配 ${st.matched ?? 0} / ${st.total ?? 0} 首`);
+        toast(trText("manage.124", res.playlist?.name || trText("index.046"), st.matched ?? 0, st.total ?? 0));
         await this.refresh();
       } catch (err) {
-        this.playlistError = err.message || "导入失败";
+        this.playlistError = err.message || trText("manage.125");
         this.playlistLoading = false;
         this.render();
       } finally {
@@ -657,10 +644,10 @@ export class ManageView {
         try {
           await api(`/api/playlists/${pid}`, { method: "DELETE" });
           this.expandedUnmatched.delete(pid);
-          toast("已移除歌单记录（不影响本地文件）");
+          toast(trText("manage.126"));
           await this.refresh();
         } catch (err) {
-          toast("删除失败：" + err.message);
+          toast(trText("manage.127") + err.message);
         }
       });
     });
@@ -671,25 +658,25 @@ export class ManageView {
         const ids = favs.items.filter((x) => x.user?.favorite).map((x) => x.id);
         downloadExport("/api/export/m3u", ids, "encore_favorites", "m3u8");
       } catch (err) {
-        toast(err.message || "导出失败");
+        toast(err.message || trText("manage.128"));
       }
     });
     this.root.querySelector("#mgr-clear-roam")?.addEventListener("click", async () => {
       try {
         await api("/api/user/clear-roam-history", { method: "POST" });
-        toast("已清空漫游历史");
+        toast(trText("manage.129"));
         await this.refresh();
       } catch (err) {
-        toast(err.message || "操作失败");
+        toast(err.message || trText("manage.130"));
       }
     });
     this.root.querySelector("#mgr-clear-fb")?.addEventListener("click", async () => {
       try {
         await api("/api/user/clear-feedback", { method: "POST" });
-        toast("已重置关联评价");
+        toast(trText("manage.131"));
         await this.refresh();
       } catch (err) {
-        toast(err.message || "操作失败");
+        toast(err.message || trText("manage.130"));
       }
     });
 

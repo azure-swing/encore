@@ -1,8 +1,10 @@
+import { trText, onLanguage } from "./i18n.js";
 import { bindFavorite } from "./favorites.js";
 import { applyCoverAmbient, fmtTime, toast } from "./utils.js";
 
 const PREFS_KEY = "encore_prefs_v3";
-const PLAY_MODES = { order: "顺序循环", shuffle: "随机播放", repeat_one: "单曲循环" };
+let PLAY_MODES;
+onLanguage(() => { PLAY_MODES = { order: trText("index.029"), shuffle: trText("player.001"), repeat_one: trText("player.002") }; });
 const MODE_ORDER = Object.keys(PLAY_MODES);
 
 function loadPrefs() {
@@ -125,6 +127,12 @@ class PlayerController {
     return 0;
   }
 
+  refreshLanguage() {
+    this._syncUI();
+    this._updateChorusMarker();
+    if (!this.current && this.title) this.title.textContent = trText("index.053");
+  }
+
   _syncUI() {
     this.autoBtn?.classList.toggle("active", this.autoNext);
     if (this.modeBtn) {
@@ -193,12 +201,12 @@ class PlayerController {
       if (target <= 0) return;
       this._seekTo(target);
       if (this.audio.paused) this.toggle();
-      toast(`已跳至副歌 · ${fmtTime(this.current.chorus_start_sec || target)}`);
+      toast(trText("player.003", fmtTime(this.current.chorus_start_sec || target)));
     });
 
     this.autoBtn?.addEventListener("click", () => {
       this.setPreference("autoNext", !this.autoNext);
-      toast(this.autoNext ? "开启连续播放轨迹" : "单曲播放后停止");
+      toast(this.autoNext ? trText("player.004") : trText("player.005"));
     });
 
     this.roamBtn?.addEventListener("click", () => {
@@ -274,7 +282,7 @@ class PlayerController {
         this._startAudio();
         return;
       }
-      toast("无法播放这首歌，请检查原文件或 FFmpeg。可以切换到下一首。");
+      toast(trText("player.006"));
       this._emit();
     });
   }
@@ -286,7 +294,7 @@ class PlayerController {
 
   _startAudio() {
     this.audio.play().catch(err => {
-      if (err.name === "NotAllowedError") toast("请点击播放按钮继续收听");
+      if (err.name === "NotAllowedError") toast(trText("player.007"));
     });
   }
 
@@ -301,7 +309,7 @@ class PlayerController {
     }
     const pct = Math.max(3, Math.min(96, (ch / dur) * 100));
     this.chorusMarker.style.left = `${pct.toFixed(2)}%`;
-    this.chorusMarker.title = `副歌落点 ${fmtTime(ch)} · 点击直达`;
+    this.chorusMarker.title = trText("player.008", fmtTime(ch));
     this.chorusMarker.classList.remove("hidden");
   }
 
@@ -402,10 +410,10 @@ class PlayerController {
       } catch (err) {
         if (token !== this.previewFadeToken) return;
         if (err?.name === "NotAllowedError") {
-          if (ambient) toast("浏览器拦截自动发声，请点击页面或封面开始试听");
+          if (ambient) toast(trText("player.009"));
           else if (!this.previewHintShown) {
             this.previewHintShown = true;
-            toast("浏览器限制自动发声，先点击页面任意处即可开启悬浮试听");
+            toast(trText("player.010"));
           }
         } else if (!ambient && err?.name !== "AbortError") {
           console.warn("[hover-preview] play failed:", err);
@@ -542,7 +550,7 @@ class PlayerController {
     this.audio.src = this._source(track);
     this._startAudio();
     if (!silent && forcePreview === true) {
-      toast(`试听：${track.title}`);
+      toast(trText("player.011", track.title));
     }
     this._emit();
   }
@@ -643,3 +651,4 @@ class PlayerController {
 }
 
 export const player = window.__encorePlayer || (window.__encorePlayer = new PlayerController());
+onLanguage(() => { player?.refreshLanguage?.(); });

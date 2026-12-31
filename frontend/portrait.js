@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { drawMoodScatter } from "./charts.js";
 import { audition } from "./audition.js";
 import { loading, reveal } from "./motion.js";
@@ -25,7 +26,7 @@ export class PortraitView {
 
   async ensureLoaded() {
     const request = ++this.request;
-    if (!this.data) this.root.innerHTML = loading("正在整理曲库画像…");
+    if (!this.data) this.root.innerHTML = loading(trText("portrait.001"));
     try {
       const [data, quiz] = await Promise.all([
         this.data || api("/api/portrait"),
@@ -42,7 +43,7 @@ export class PortraitView {
       reveal(this.root, ".hist-bar", { from: { scale: "1 0" }, step: 20, delay: 110, limit: 20 });
     } catch (err) {
       if (request !== this.request) return;
-      this.root.innerHTML = `<div class="empty-folio" role="alert"><p>${esc(err.message)}</p><button class="btn sm">重新读取</button></div>`;
+      this.root.innerHTML = `<div class="empty-folio" role="alert"><p>${esc(err.message)}</p><button class="btn sm">${htmlMsg("settings.007")}</button></div>`;
       this.root.querySelector("button").onclick = () => this.ensureLoaded();
     }
   }
@@ -70,10 +71,10 @@ export class PortraitView {
     if (!d || !d.stats || d.stats.tagged_count === 0) {
       this.root.innerHTML = `
         <div class="container">
-          <div class="section-head"><h2 class="section-title">曲库画像</h2></div>
+          <div class="section-head"><h2 class="section-title">${htmlMsg("portrait.002")}</h2></div>
           <div class="settings-card" style="text-align:center;padding:38px 24px;">
-            <div style="font-size:15px;font-weight:500;margin-bottom:8px;">还没有可绘制画像的已打标曲目</div>
-            <div class="dim" style="font-size:13px;">在「曲库管理」运行听感标签分析，即可查看曲库画像。未打标的歌仍能播放和收藏。</div>
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px;">${htmlMsg("portrait.003")}</div>
+            <div class="dim" style="font-size:13px;">${htmlMsg("portrait.004")}</div>
           </div>
         </div>
       `;
@@ -86,31 +87,31 @@ export class PortraitView {
       <div class="container">
         <div class="section-head">
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-            <h1 class="portrait-title"><i lang="en">Portrait</i> 全库统计与猜歌</h1>
+            <h1 class="portrait-title"><i lang="en">Portrait</i> ${htmlMsg("portrait.014")}</h1>
             <div class="lib-seg">
-              <button class="lib-seg-btn" id="pt-goto-almanac" type="button">← 声音年鉴</button>
+              <button class="lib-seg-btn" id="pt-goto-almanac" type="button">${htmlMsg("portrait.015")}</button>
             </div>
           </div>
           <div class="portrait-stats tnum">
-            <span><strong>${d.stats.tagged_count}</strong> 首已分析</span>
-            <span><strong>${d.stats.artist_count}</strong> 位艺人</span>
-            <span><strong>${d.stats.cluster_count}</strong> 个声音家族</span>
+            <span><strong>${d.stats.tagged_count}</strong> ${htmlMsg("portrait.016")}</span>
+            <span><strong>${d.stats.artist_count}</strong> ${htmlMsg("portrait.017")}</span>
+            <span><strong>${d.stats.cluster_count}</strong> ${htmlMsg("portrait.018")}</span>
           </div>
         </div>
 
         <!-- Distributions -->
         <div class="portrait-charts-grid">
           <div class="chart-card">
-            <h3 style="font-size:16px;margin:0 0 12px;font-weight:500;">情绪明朗度与能量分布</h3>
+            <h3 style="font-size:16px;margin:0 0 12px;font-weight:500;">${htmlMsg("portrait.019")}</h3>
             <div class="portrait-plot">
-              <canvas id="ev-scatter" aria-label="情绪分布，点击曲目试听十二秒"></canvas>
+              <canvas id="ev-scatter" aria-label="${htmlMsg("portrait.013")}"></canvas>
               <i hidden></i>
             </div>
-            <div id="ev-caption" class="dim">移动指针查看曲名，点击圆点试听 12 秒</div>
+            <div id="ev-caption" class="dim">${htmlMsg("portrait.020")}</div>
           </div>
 
           <div class="chart-card">
-            <h3 style="font-size:18px;margin:4px 0 8px;font-weight:500;">语言分布</h3>
+            <h3 style="font-size:18px;margin:4px 0 8px;font-weight:500;">${htmlMsg("portrait.021")}</h3>
             <div class="bar-chart">
               ${d.languages
                 .slice(0, 6)
@@ -126,12 +127,12 @@ export class PortraitView {
                 .join("")}
             </div>
 
-            <h3 style="font-size:16px;margin:22px 0 4px;font-weight:500;">BPM 分布</h3>
+            <h3 style="font-size:16px;margin:22px 0 4px;font-weight:500;">${htmlMsg("portrait.022")}</h3>
             <div class="bpm-hist">
               ${d.bpm_hist
                 .map(
                   (b) => `
-                <div class="hist-col" title="${b.min}-${b.max} BPM：${b.count} 首">
+                <div class="hist-col" title="${htmlMsg("portrait.005", b.min, b.max, b.count)}">
                   <div class="hist-bar" style="height:${(b.count / maxBpm) * 100}%"></div>
                   ${b.min % 20 === 0 ? `<span class="hist-lbl">${b.label}</span>` : ""}
                 </div>
@@ -145,7 +146,7 @@ export class PortraitView {
         <!-- Extremes -->
         <div class="section-head sub-head" style="margin-top:6px;">
           <div>
-            <h3 class="section-title">曲库之最</h3>
+            <h3 class="section-title">${htmlMsg("portrait.023")}</h3>
           </div>
         </div>
         <div class="extremes-grid">
@@ -164,7 +165,7 @@ export class PortraitView {
                   <div class="mini-title">${esc(item.track.title)}</div>
                   <div class="mini-artist">${esc(item.track.artist)}</div>
                 </div>
-                <button class="ghost-sm-btn" data-roam-id="${item.track.id}">漫游</button>
+                <button class="ghost-sm-btn" data-roam-id="${item.track.id}">${htmlMsg("index.010")}</button>
               </div>
             </div>
           `
@@ -174,7 +175,7 @@ export class PortraitView {
 
         <!-- Signature Instruments -->
         <div class="chart-card">
-          <h3 style="font-size:18px;margin:4px 0 12px;font-weight:500;">特色乐器与音色</h3>
+          <h3 style="font-size:18px;margin:4px 0 12px;font-weight:500;">${htmlMsg("portrait.024")}</h3>
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
             ${d.signature_instruments
               .map(
@@ -190,13 +191,12 @@ export class PortraitView {
         </div>
 
         <!-- Mini Game: Guess the Scene -->
-        ${
-          q && q.track
+        ${q && q.track
             ? `<div class="quiz-card">
           <div>
-            <h3 style="font-size:18px;margin:0 0 14px;font-weight:500;">猜场景 · 这首歌最适合哪里？</h3>
+            <h3 style="font-size:18px;margin:0 0 14px;font-weight:500;">${htmlMsg("portrait.010")}</h3>
             <div style="display:flex;align-items:center;gap:14px;">
-              <button class="mini-cover" id="quiz-play-btn" data-audition="${q.track.id}" aria-pressed="false" title="试听 12 秒" aria-label="试听《${esc(q.track.title)}》">
+              <button class="mini-cover" id="quiz-play-btn" data-audition="${q.track.id}" aria-pressed="false" title="${htmlMsg("portrait.009")}" aria-label="${htmlMsg("inspector.007", esc(q.track.title))}">
                 <img src="${esc(q.track.cover_url)}" alt=""/>
                 <span class="play-ov"><i class="sample-glyph"></i></span>
               </button>
@@ -204,8 +204,8 @@ export class PortraitView {
                 <div style="font-weight:500;font-size:15.5px;">${esc(q.track.title)}</div>
                 <div class="muted" style="font-size:12.5px;">${esc(q.track.artist)}</div>
                 <div style="margin-top:6px;display:flex;gap:8px;">
-                  <button class="ghost-sm-btn" id="quiz-next-btn">换一首</button>
-                  <button class="ghost-sm-btn" id="quiz-roam-btn">去漫游</button>
+                  <button class="ghost-sm-btn" id="quiz-next-btn">${htmlMsg("portrait.011")}</button>
+                  <button class="ghost-sm-btn" id="quiz-roam-btn">${htmlMsg("portrait.012")}</button>
                 </div>
               </div>
             </div>
@@ -228,17 +228,14 @@ export class PortraitView {
                 })
                 .join("")}
             </div>
-            ${
-              this.quizAnswered !== null
+            ${this.quizAnswered !== null
                 ? `<div class="muted" style="font-size:12.5px;margin-top:10px;">
-                    ${this.quizAnswered === q.answer_id ? "判断一致。" : "听感不同。"}按声学特征，这首最贴合「<strong style="color:var(--accent)">${esc(q.answer_name)}</strong>」。
+                    ${htmlMsg("portrait.008", this.quizAnswered === q.answer_id ? trText("portrait.006") : trText("portrait.007"))}<strong style="color:var(--accent)">${esc(q.answer_name)}</strong>」。
                   </div>`
-                : ""
-            }
+                : ""}
           </div>
         </div>`
-            : ""
-        }
+            : ""}
 
       </div>
     `;
@@ -272,7 +269,7 @@ export class PortraitView {
     };
     const update = p => {
       marker.hidden = !p;
-      caption.textContent = p ? `${p.title} · ${p.artist}` : "移动指针查看曲名，点击圆点试听 12 秒";
+      caption.textContent = p ? `${p.title} · ${p.artist}` : trText("portrait.020");
       if (p) marker.style.transform = `translate(${mapX(p.v)}px,${mapY(p.e)}px)`;
     };
     canvas.onpointermove = e => update(pick(e));

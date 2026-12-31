@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { downloadExport, esc, toast } from "./utils.js";
 import { openArchiveCardModal } from "./crate-card.js";
 
@@ -49,9 +50,9 @@ function cardData(records, miniPoints) {
   const rareSignatures = [...tags].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name]) => ({ name }));
   return {
     records, miniPoints, totalDurationSec, avgBpm, avgAxes, rareSignatures,
-    title: "我的选曲", subtitle: `精选 ${records.length} 首`,
-    personaTitle: `${records.length} 首歌${avgBpm ? ` · 平均 ${avgBpm} BPM` : ""}`,
-    personaLine: rareSignatures.length ? `从「${rareSignatures.slice(0, 2).map(t => t.name).join("」「")}」听起。` : "从自己的曲库里挑出的歌。",
+    title: trText("selection.001"), subtitle: trText("selection.002", records.length),
+    personaTitle: trText("selection.004", records.length, avgBpm ? trText("selection.003", avgBpm) : ""),
+    personaLine: rareSignatures.length ? trText("selection.005", rareSignatures.slice(0, 2).map(t => t.name).join("」「")) : trText("selection.006"),
   };
 }
 
@@ -118,7 +119,7 @@ export class Selection {
   trigger(id) {
     return `<button type="button" id="${id}" class="selection-trigger" data-open-selection aria-haspopup="dialog" aria-controls="selection-drawer">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h13M3 11h13M3 16h7m8-3v8m-4-4h8"/></svg>
-      <span>选曲篮</span><b class="mono" data-selection-count>${this.items.length}</b></button>`;
+      <span>${htmlMsg("index.014")}</span><b class="mono" data-selection-count>${this.items.length}</b></button>`;
   }
 
   button(track, text = false) {
@@ -130,18 +131,18 @@ export class Selection {
     }
     this.sources.set(id, next);
     const picked = this.has(id);
-    const label = picked ? "移出选曲篮" : "加入选曲篮";
+    const label = picked ? trText("selection.007") : trText("selection.008");
     return `<button class="pick-song${text ? " with-label" : ""}" type="button" data-pick="${id}" data-no-preview
       title="${label}" aria-label="${label}" aria-pressed="${picked}">
       <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h12M10 4v12"/><path d="M4 10l4 4 8-9"/></svg>
-      ${text ? `<span>${picked ? "已选入" : "加入选曲篮"}</span>` : ""}</button>`;
+      ${text ? `<span>${picked ? trText("selection.009") : trText("selection.008")}</span>` : ""}</button>`;
   }
 
   toggle(track) {
     if (!track) return;
     const remove = this.has(track.id);
     this.items = remove ? this.items.filter(t => t.id !== track.id) : [...this.items, this.sources.get(track.id) || pickFields(track)];
-    this._save(remove ? "已移出选曲篮" : `已加入选曲篮 · ${this.items.length} 首`);
+    this._save(remove ? trText("selection.010") : trText("selection.011", this.items.length));
   }
 
   _save(message) {
@@ -150,7 +151,7 @@ export class Selection {
       this.memoryOnly = false;
     } catch {
       this.memoryOnly = true;
-      message = "浏览器存储不可用，本次选曲仅在当前页面保留";
+      message = trText("selection.012");
     }
     this.sync();
     if (!this.dialog.open) toast(message);
@@ -163,10 +164,10 @@ export class Selection {
     document.querySelectorAll("[data-pick]").forEach(btn => {
       const active = ids.has(Number(btn.dataset.pick));
       btn.setAttribute("aria-pressed", active);
-      btn.title = active ? "移出选曲篮" : "加入选曲篮";
+      btn.title = active ? trText("selection.007") : trText("selection.008");
       btn.setAttribute("aria-label", btn.title);
       const label = btn.querySelector("span");
-      if (label) label.textContent = active ? "已选入" : "加入选曲篮";
+      if (label) label.textContent = active ? trText("selection.009") : trText("selection.008");
     });
     if (this.dialog.open) this._render();
   }
@@ -182,27 +183,27 @@ export class Selection {
     const scroll = this.dialog.querySelector(".crate-drawer-list")?.scrollTop || 0;
     this.dialog.innerHTML = `<div class="selection-content">
       <div class="crate-drawer-head">
-        <div><h2 class="crate-drawer-title" id="selection-title">选曲篮</h2>
-        <p class="crate-drawer-sub tnum" role="status">${list.length} 首${min ? ` · 约 ${min} 分钟` : ""} · 此浏览器保存</p></div>
-        <button class="icon-btn" data-close aria-label="关闭选曲篮" autofocus>×</button>
+        <div><h2 class="crate-drawer-title" id="selection-title">${htmlMsg("index.014")}</h2>
+        <p class="crate-drawer-sub tnum" role="status">${htmlMsg("selection.023", list.length, min ? trText("selection.013", min) : "")}</p></div>
+        <button class="icon-btn" data-close aria-label="${htmlMsg("selection.022")}" autofocus>×</button>
       </div>
       <div class="crate-drawer-list">
         ${list.map((t, i) => `<div class="crate-bag-item">
-          <button class="selection-play" data-play="${i}" title="播放《${esc(t.title)}》">
+          <button class="selection-play" data-play="${i}" title="${htmlMsg("selection.014", esc(t.title))}">
             <img class="crate-bag-cover" src="${esc(t.cover_url)}" alt="" loading="lazy">
             <span class="crate-bag-meta"><span class="crate-bag-title">${esc(t.title)}</span>
               <span class="crate-bag-artist">${esc(t.artist)}</span></span>
           </button>
-          <button type="button" class="crate-bag-del" data-remove="${i}" aria-label="移出《${esc(t.title)}》">×</button>
-        </div>`).join("") || `<div class="crate-drawer-empty">还没选歌<p>在找歌、唱片架或曲目档案里点 ＋，就能把歌放到这里。</p></div>`}
+          <button type="button" class="crate-bag-del" data-remove="${i}" aria-label="${htmlMsg("selection.015", esc(t.title))}">×</button>
+        </div>`).join("") || `<div class="crate-drawer-empty">${htmlMsg("selection.016")}<p>${htmlMsg("selection.017")}</p></div>`}
       </div>
       ${list.length ? `<div class="crate-drawer-foot">
-        <button class="btn primary sm" data-play="0">全部播放</button>
-        ${list.length >= 2 ? '<button class="btn ghost sm" data-compare>双曲对比</button>' : ""}
-        <button class="btn ghost sm" data-card>档案卡</button>
+        <button class="btn primary sm" data-play="0">${htmlMsg("selection.019")}</button>
+        ${list.length >= 2 ? `<button class="btn ghost sm" data-compare>${htmlMsg("selection.018")}</button>` : ""}
+        <button class="btn ghost sm" data-card>${htmlMsg("selection.020")}</button>
         <button class="btn ghost sm" data-export="m3u">M3U</button>
         <button class="btn ghost sm" data-export="csv">CSV</button>
-        <button class="crate-bag-clear" data-clear>清空</button>
+        <button class="crate-bag-clear" data-clear>${htmlMsg("selection.021")}</button>
       </div>` : ""}
     </div>`;
     this.dialog.querySelector(".crate-drawer-list").scrollTop = scroll;
@@ -224,9 +225,9 @@ export class Selection {
       this.toggle(list[index]);
       (this.dialog.querySelector(`[data-remove="${Math.min(index, this.items.length - 1)}"]`) || this.dialog.querySelector("[data-close]")).focus();
     } else if (btn.hasAttribute("data-clear")) {
-      if (!confirm(`清空选曲篮里的 ${list.length} 首歌？本地音乐文件会保留。`)) return;
+      if (!confirm(trText("selection.024", list.length))) return;
       this.items = [];
-      this._save("选曲篮已清空");
+      this._save(trText("selection.025"));
       this.dialog.querySelector("[data-close]").focus();
     } else if (btn.dataset.export) {
       const format = btn.dataset.export;

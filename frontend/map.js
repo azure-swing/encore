@@ -1,3 +1,4 @@
+import { trText, htmlMsg, onLanguage } from "./i18n.js";
 import { landCover, loading, reducedMotion, reveal } from "./motion.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
@@ -24,49 +25,53 @@ function starlight(hex) {
 const SLEEVE_ZOOM = 1.85;
 const FULL_SLEEVE_ZOOM = 2.7;
 
-const COLOR_MODES = [
-  ["cluster", "家族", "按整体音色、编曲与听感自动聚成的声音家族；星团视图下点击图例会自动定位。"],
-  ["quad", "情绪", "按明朗度与能量划分的 5 类情绪象限：热烈 / 激荡 / 忧郁 / 惬意 / 平和。"],
-  ["mood", "氛围", "歌曲最鲜明的氛围气质（如励志昂扬、苦乐参半、浪漫甜蜜等），无突出偏向的归为「常规氛围」。"],
-  ["lang", "语言", "按识别到的主唱语言分组（日语 / 英语 / 国语 / 粤语 / 纯音乐等），直观查看不同语种的分布。"],
-  ["era", "年代", "按编曲与混音听感判断的年代风格（1960前复古 → 2020s 现代及经典原声），并非实际发行年份。"],
-  ["bpm_band", "速度", "按本地测得的 BPM 划分 6 档速度区间（<90 / 90–115 / 115–140 / 140–170 / 170+ 及未测）。"],
-];
+let COLOR_MODES;
+onLanguage(() => { COLOR_MODES = [
+  ["cluster", trText("map.001"), trText("map.002")],
+  ["quad", trText("library.045"), trText("map.003")],
+  ["mood", trText("sound-filters.010"), trText("map.004")],
+  ["lang", trText("charts.014"), trText("map.005")],
+  ["era", trText("charts.015"), trText("map.006")],
+  ["bpm_band", trText("library.020"), trText("map.007")],
+]; });
 
-const PROJECTION_METHODS = [
-  ["tsne", "星团", "星团聚类 (t-SNE) 将听感相近的歌曲聚在一起。大曲库首次计算可能需要几分钟。"],
-  ["pca", "全局", "全局投影 (PCA)：按整体听感差异拉开大方向布局，忠实反映宏观远近。"],
-  ["isomap", "渐变", "连续渐变 (Isomap)：顺着曲风的平滑过渡铺开，最适合看风格如何一步步演变。"],
-  ["mds", "距离", "真实距离 (MDS)：尽量保持任意两首歌之间的真实听感远近关系。"],
-  ["spectral", "骨架", "关联骨架 (Spectral)：按歌曲邻近网络展开，常呈现星系臂和分叉桥梁结构。"],
-  ["lle", "丝带", "丝带展开 (LLE)：顺着局部邻近关系铺展，常把曲库拉成层叠丝带状分布。"],
-  ["ica", "独立轴", "隐藏维度 (ICA)：剥离出彼此独立的隐藏听感方向，有时能挖出意想不到的风格对立轴。"],
-];
+let PROJECTION_METHODS;
+onLanguage(() => { PROJECTION_METHODS = [
+  ["tsne", trText("map.008"), trText("map.009")],
+  ["pca", trText("map.010"), trText("map.011")],
+  ["isomap", trText("map.012"), trText("map.013")],
+  ["mds", trText("map.014"), trText("map.015")],
+  ["spectral", trText("map.016"), trText("map.017")],
+  ["lle", trText("map.018"), trText("map.019")],
+  ["ica", trText("map.020"), trText("map.021")],
+]; });
 
-const AXIS_DEFS = [
-  { key: "embed", short: "星图默认", label: "星图降维布局 (默认)", get: null },
-  { key: "axis_valence", short: "明朗度", label: "低沉 — 明朗", low: "低沉", high: "明朗", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[0] : p.valence) },
-  { key: "energy", short: "能量强度", label: "克制 — 高能", low: "克制", high: "高能", anchor: 2.75, unit: "", get: (p) => p.energy },
-  { key: "axis_tension", short: "张力紧绷", label: "松弛 — 紧绷", low: "松弛", high: "紧绷", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[1] : null) },
-  { key: "axis_warmth", short: "冷暖音色", label: "清冷 — 温暖", low: "清冷", high: "温暖", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[2] : null) },
-  { key: "axis_scale", short: "空间格局", label: "私密 — 宏大", low: "私密", high: "宏大", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[3] : null) },
-  { key: "axis_tone", short: "基调气质", label: "庄重 — 俏皮", low: "庄重", high: "俏皮", anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[4] : null) },
-  { key: "electronic", short: "电子比例", label: "原声 — 电子", low: "原声", high: "电子", anchor: 2.5, unit: "", get: (p) => p.electronic },
-  { key: "bpm", short: "BPM 速度", label: "慢速 — 快速", low: "慢速", high: "快速", anchor: null, unit: "", digits: 0, get: (p) => p.bpm },
-  { key: "duration", short: "曲目时长", label: "短曲 — 长曲", low: "短", high: "长", anchor: null, unit: "s", digits: 0, get: (p) => p.duration_sec },
-];
+let AXIS_DEFS;
+onLanguage(() => { AXIS_DEFS = [
+  { key: "embed", short: trText("map.022"), label: trText("map.023"), get: null },
+  { key: "axis_valence", short: trText("map.024"), label: trText("map.025"), low: trText("library.001"), high: trText("library.002"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[0] : p.valence) },
+  { key: "energy", short: trText("map.026"), label: trText("map.027"), low: trText("map.028"), high: trText("library.012"), anchor: 2.75, unit: "", get: (p) => p.energy },
+  { key: "axis_tension", short: trText("map.029"), label: trText("map.030"), low: trText("library.003"), high: trText("library.004"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[1] : null) },
+  { key: "axis_warmth", short: trText("map.031"), label: trText("map.032"), low: trText("library.005"), high: trText("library.006"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[2] : null) },
+  { key: "axis_scale", short: trText("map.033"), label: trText("map.034"), low: trText("library.007"), high: trText("library.008"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[3] : null) },
+  { key: "axis_tone", short: trText("map.035"), label: trText("map.036"), low: trText("library.009"), high: trText("library.010"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[4] : null) },
+  { key: "electronic", short: trText("map.037"), label: trText("map.038"), low: trText("map.039"), high: trText("sound-filters.015"), anchor: 2.5, unit: "", get: (p) => p.electronic },
+  { key: "bpm", short: trText("map.040"), label: trText("map.041"), low: trText("map.042"), high: trText("map.043"), anchor: null, unit: "", digits: 0, get: (p) => p.bpm },
+  { key: "duration", short: trText("map.044"), label: trText("map.045"), low: trText("map.046"), high: trText("map.047"), anchor: null, unit: "s", digits: 0, get: (p) => p.duration_sec },
+]; });
 const AXIS_BY_KEY = Object.fromEntries(AXIS_DEFS.map((a) => [a.key, a]));
 
 // Palette imported from ./palette.js (single source of truth across views & backend)
 
-const DEFAULT_BPM_BANDS = [
-  { id: "slow", label: "慢速 <90", color: "#6a96e0" },
-  { id: "mid_slow", label: "中慢 90–115", color: "#62c5e8" },
-  { id: "mid", label: "中速 115–140", color: "#78c99d" },
-  { id: "fast", label: "偏快 140–170", color: "#e6cf6a" },
-  { id: "very_fast", "label": "高速 170+", color: "#e87b68" },
-  { id: "unknown", label: "未测", color: "#4c5261" },
-];
+let DEFAULT_BPM_BANDS;
+onLanguage(() => { DEFAULT_BPM_BANDS = [
+  { id: "slow", label: trText("map.048"), color: "#6a96e0" },
+  { id: "mid_slow", label: trText("map.049"), color: "#62c5e8" },
+  { id: "mid", label: trText("map.050"), color: "#78c99d" },
+  { id: "fast", label: trText("map.051"), color: "#e6cf6a" },
+  { id: "very_fast", "label": trText("map.052"), color: "#e87b68" },
+  { id: "unknown", label: trText("map.053"), color: "#4c5261" },
+]; });
 
 const FALLBACK_COLORS = [
   "#62c5e8", "#e89b5c", "#9fd16b", "#d97ee0", "#ec8cb8", "#e6cf6a", "#6a96e0", "#dce1ec",
@@ -219,7 +224,7 @@ export class MapView {
       cz3: c.cz3,
     }));
     if (cKeys.includes("local")) {
-      this.colorGroups.cluster.push({ key: "local", label: "未分析", color: "#929bb0" });
+      this.colorGroups.cluster.push({ key: "local", label: trText("map.054"), color: "#929bb0" });
     }
     const familyByKey = new Map(this.colorGroups.cluster.map(g => [g.key, g]));
     this.ptGroupKey.cluster = cKeys;
@@ -227,13 +232,13 @@ export class MapView {
     this.ptGroupColor.cluster = cKeys.map(key => familyByKey.get(key)?.color || "#929bb0");
 
     // 2. Mood quadrants (absolute anchors matching Library view)
-    buildCategorical("quad", p => moodQuadrant(p) || "未测", (_p, k) => k, { ...QUAD_PALETTE, 未测: "#9da4ad" }, QUAD_ORDER);
+    buildCategorical("quad", p => moodQuadrant(p) || trText("map.053"), (_p, k) => k, { ...QUAD_PALETTE, [trText("map.053")]: "#9da4ad" }, QUAD_ORDER);
 
     // 3. Atmosphere tags (stable mood_tag ID)
     buildCategorical(
       "mood",
       (p) => (p.mood_id && p.mood_id.trim()) || (p.has_tags ? "__default__" : "__unknown__"),
-      (p) => (p.mood && p.mood.trim()) || (p.has_tags ? "常规氛围" : "未测"),
+      (p) => (p.mood && p.mood.trim()) || (p.has_tags ? trText("map.055") : trText("map.053")),
       palettes.mood || {},
       null,
       "__default__"
@@ -243,7 +248,7 @@ export class MapView {
     buildCategorical(
       "lang",
       (p) => (p.lang_id && p.lang_id.trim()) || "__unknown__",
-      (p) => (p.lang && p.lang.trim()) || "未知",
+      (p) => (p.lang && p.lang.trim()) || trText("map.056"),
       palettes.lang || {},
       null,
       "__unknown__"
@@ -253,7 +258,7 @@ export class MapView {
     buildCategorical(
       "era",
       (p) => (p.era_id && p.era_id.trim()) || "__unknown__",
-      (p) => (p.era && p.era.trim()) || "未知",
+      (p) => (p.era && p.era.trim()) || trText("map.056"),
       palettes.era || {},
       palettes.era_order || null,
       "__unknown__"
@@ -263,7 +268,7 @@ export class MapView {
     buildCategorical(
       "bpm_band",
       (p) => computeBpmBandId(p.bpm),
-      (_p, k) => bpmLabelMap[k] || "未测",
+      (_p, k) => bpmLabelMap[k] || trText("map.053"),
       bpmColorMap,
       bpmOrder,
       "unknown"
@@ -461,9 +466,9 @@ export class MapView {
         this.projCache.set(method, payload);
       }
       if (request !== this.projectionRequest) return;
-      if (payload.coords_2d?.length !== this.data.points.length) throw new Error("曲库已更新，请刷新后再切换投影");
+      if (payload.coords_2d?.length !== this.data.points.length) throw new Error(trText("map.057"));
       this.projection = payload.method === "pca" ? "pca" : method;
-      if (this.projection !== method) toast("当前曲库改用全局投影显示");
+      if (this.projection !== method) toast(trText("map.058"));
 
       this._syncMapControls();
       const pts = this.data.points;
@@ -534,7 +539,7 @@ export class MapView {
     } catch (err) {
       if (request !== this.projectionRequest) return;
       this._syncMapControls();
-      toast(err.message || "星图投影切换失败");
+      toast(err.message || trText("map.059"));
     } finally {
       if (request === this.projectionRequest) {
         this.projLoading = null;
@@ -722,6 +727,17 @@ export class MapView {
     this.draw();
   }
 
+  resetLocale() {
+    if (this.orbitRafId) {
+      cancelAnimationFrame(this.orbitRafId);
+      this.orbitRafId = null;
+    }
+    this.canvas = null;
+    this.ctx = null;
+    this._rangesDataRef = null;
+    this._groupsDataRef = null;
+  }
+
   setGalaxy(data) {
     // Projection coordinates change in place. Leave the home miniature untouched.
     this.projectionRequest++;
@@ -823,7 +839,7 @@ export class MapView {
   _syncMapControls() {
     const legendLbl = this.root.querySelector("#map-legend-label");
     if (legendLbl) {
-      legendLbl.textContent = COLOR_MODES.find(([id]) => id === this.colorMode)[1] + "图例";
+      legendLbl.textContent = COLOR_MODES.find(([id]) => id === this.colorMode)[1] + trText("map.060");
     }
     const projSel = this.root.querySelector("#map-proj-select");
     if (projSel) {
@@ -845,7 +861,7 @@ export class MapView {
     if (current) {
       current.hidden = !group;
       current.querySelector("span").textContent = group?.label || "";
-      current.title = group ? `清除筛选 · ${group.label}` : "";
+      current.title = group ? trText("map.061", group.label) : "";
       current.setAttribute("aria-label", current.title);
     }
     for (const btn of this.root.querySelectorAll(".map-vmode-panel button, .map-chip")) {
@@ -880,11 +896,11 @@ export class MapView {
       this._updateCard();
     }
     const summary = this.root.querySelector("#map-match-count");
-    summary.textContent = q || this.filterGroup !== null ? `高亮 ${total.toLocaleString()} 首` : "";
+    summary.textContent = q || this.filterGroup !== null ? trText("map.062", total.toLocaleString()) : "";
     this.root.querySelectorAll(".map-chip").forEach(btn => {
       const count = counts.get(btn.dataset.gkey) || 0;
       btn.querySelector(".map-chip-cnt").textContent = count;
-      btn.title = `${btn.querySelector(".map-chip-lbl").textContent} · ${count} 首`;
+      btn.title = trText("map.063", btn.querySelector(".map-chip-lbl").textContent, count);
       btn.disabled = count === 0 && btn.dataset.gkey !== this.filterGroup;
     });
   }
@@ -948,10 +964,10 @@ export class MapView {
       this.root.querySelector(".map-legend").open = false;
       this.selected = this.hovered = null;
       this._updateCard();
-      strip.innerHTML = `<button class="map-inline-btn" data-fit>全程</button>
+      strip.innerHTML = `<button class="map-inline-btn" data-fit>${htmlMsg("map.065")}</button>
         <div>${this.route.map((p, i) => `<button data-stop="${i}" title="${esc(p.title)} · ${esc(p.artist)}">
           <img src="/api/cover/${p.id}" alt="">${i+1}<span>${esc(p.title)}</span></button>`).join("")}</div>
-        <button class="map-inline-btn" data-clear aria-label="收起路线">×</button>`;
+        <button class="map-inline-btn" data-clear aria-label="${htmlMsg("map.064")}">×</button>`;
       strip.querySelector("[data-fit]").onclick = () => this._fitRoute();
       strip.querySelector("[data-clear]").onclick = () => this.setRoute([]);
       strip.querySelectorAll("[data-stop]").forEach(btn => {
@@ -1078,16 +1094,16 @@ export class MapView {
     const signature = this.root.querySelector(".map-signature span");
     const total = this.data.points.length.toLocaleString();
     if (!this.playlistFilter) {
-      signature.textContent = `${total} 首 · 滚轮放大看封面`;
+      signature.textContent = trText("map.066", total);
       slot.innerHTML = "";
       this._measureHud();
       return;
     }
     const inScope = [...this.playlistFilter.idSet].filter(id => this.idMap.has(id)).length;
-    signature.textContent = `歌单 ${inScope.toLocaleString()} 首 · 全库 ${total} 首`;
-    slot.innerHTML = `<span class="map-pl-pill" title="${esc(this.playlistFilter.name)} · ${inScope} 首">
-      <span>歌单：${esc(this.playlistFilter.name)}</span><b class="tnum">${inScope}</b>
-      <button id="map-pl-clear" type="button" aria-label="清除歌单筛选" title="清除歌单筛选">×</button>
+    signature.textContent = trText("map.067", inScope.toLocaleString(), total);
+    slot.innerHTML = `<span class="map-pl-pill" title="${htmlMsg("map.063", esc(this.playlistFilter.name), inScope)}">
+      <span>${htmlMsg("map.069", esc(this.playlistFilter.name))}</span><b class="tnum">${inScope}</b>
+      <button id="map-pl-clear" type="button" aria-label="${htmlMsg("map.068")}" title="${htmlMsg("map.068")}">×</button>
     </span>`;
     this._measureHud();
     slot.querySelector("#map-pl-clear")?.addEventListener("click", () => {
@@ -1103,30 +1119,30 @@ export class MapView {
         <canvas class="map-nebula" hidden aria-hidden="true"></canvas>
         <canvas id="galaxy-canvas"></canvas>
         <div class="map-families" hidden></div>
-        <div class="map-busy" hidden>${loading("正在计算投影…", "orbit")}</div>
+        <div class="map-busy" hidden>${loading(trText("map.070"), "orbit")}</div>
         <div class="map-signature">
-          <div><i lang="en">Astra</i> 星图</div>
-          <span>${this.data.points.length.toLocaleString()} 首 · 滚轮放大看封面</span>
+          <div><i lang="en">Astra</i> ${htmlMsg("index.009")}</div>
+          <span>${htmlMsg("map.066", this.data.points.length.toLocaleString())}</span>
         </div>
 
         <div class="map-hud-top">
           <div class="map-hud-row">
             <div class="map-panel map-search-panel">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-3)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-              <input class="map-search-input" id="map-search" type="search" placeholder="歌名、艺人、专辑或分组…" aria-label="在星图中查找" />
-              <button class="map-inline-btn" id="map-reset-btn" type="button" title="重置星图视角和条件，保留当前歌单">重置</button>
+              <input class="map-search-input" id="map-search" type="search" placeholder="${htmlMsg("map.071")}" aria-label="${htmlMsg("map.072")}" />
+              <button class="map-inline-btn" id="map-reset-btn" type="button" title="${htmlMsg("map.073")}">${htmlMsg("map.085")}</button>
             </div>
 
-            <div class="map-panel map-vmode-panel" aria-label="视图维度">
+            <div class="map-panel map-vmode-panel" aria-label="${htmlMsg("map.074")}">
               <button class="map-mode-btn ${this.viewMode === "2d" ? "active" : ""}" data-vmode="2d" type="button">2D</button>
-              <button class="map-mode-btn ${this.viewMode === "3d" ? "active" : ""}" data-vmode="3d" type="button" title="3D 专辑封面星图">3D 封面</button>
-              <button class="map-mode-btn ${this.autoRotate ? "active" : ""} ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-spin-btn" type="button" title="自动缓慢旋转">旋转</button>
+              <button class="map-mode-btn ${this.viewMode === "3d" ? "active" : ""}" data-vmode="3d" type="button" title="${htmlMsg("map.075")}">${htmlMsg("map.086")}</button>
+              <button class="map-mode-btn ${this.autoRotate ? "active" : ""} ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-spin-btn" type="button" title="${htmlMsg("map.076")}">${htmlMsg("map.087")}</button>
             </div>
 
             <div class="map-panel map-select-group">
               <label class="map-select-wrap">
-                <span class="map-panel-lbl">配色</span>
-                <select class="map-hud-select" id="map-color-select" aria-label="配色方式">
+                <span class="map-panel-lbl">${htmlMsg("map.088")}</span>
+                <select class="map-hud-select" id="map-color-select" aria-label="${htmlMsg("map.077")}">
                   ${COLOR_MODES.map(([id, label]) =>
                     `<option value="${id}" ${this.colorMode === id ? "selected" : ""}>${esc(label)}</option>`
                   ).join("")}
@@ -1137,12 +1153,12 @@ export class MapView {
             <details class="map-options">
               <summary class="map-panel">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></svg>
-                视图设置
+                ${htmlMsg("map.089")}
               </summary>
               <div class="map-options-body">
                   <label class="map-select-wrap">
-                    <span class="map-panel-lbl">投影</span>
-                    <select class="map-hud-select" id="map-proj-select" aria-label="降维投影方法" title="${esc(activeProjDesc)}">
+                    <span class="map-panel-lbl">${htmlMsg("map.090")}</span>
+                    <select class="map-hud-select" id="map-proj-select" aria-label="${htmlMsg("map.078")}" title="${esc(activeProjDesc)}">
                       ${PROJECTION_METHODS.map(([id, lbl]) =>
                         `<option value="${id}" ${this.projection === id ? "selected" : ""}>${esc(lbl)}</option>`
                       ).join("")}
@@ -1150,31 +1166,31 @@ export class MapView {
                   </label>
                 <div class="map-axes ${this.viewMode === "3d" ? "hidden" : ""}" id="map-axes-panel">
                   <label class="map-select-wrap">
-                    <span class="map-panel-lbl">X 轴</span>
-                    <select class="map-hud-select" id="map-xaxis-select" aria-label="X 轴维度">
+                    <span class="map-panel-lbl">${htmlMsg("map.091")}</span>
+                    <select class="map-hud-select" id="map-xaxis-select" aria-label="${htmlMsg("map.079")}">
                       ${AXIS_DEFS.map((a) =>
                         `<option value="${a.key}" ${this.xAxis === a.key ? "selected" : ""}>${esc(a.short)}</option>`
                       ).join("")}
                     </select>
                   </label>
                   <label class="map-select-wrap">
-                    <span class="map-panel-lbl">Y 轴</span>
-                    <select class="map-hud-select" id="map-yaxis-select" aria-label="Y 轴维度">
+                    <span class="map-panel-lbl">${htmlMsg("map.092")}</span>
+                    <select class="map-hud-select" id="map-yaxis-select" aria-label="${htmlMsg("map.080")}">
                       ${AXIS_DEFS.map((a) =>
                         `<option value="${a.key}" ${this.yAxis === a.key ? "selected" : ""}>${esc(a.short)}</option>`
                       ).join("")}
                     </select>
                   </label>
-                  <button class="map-inline-btn ${this._isEmbedView() ? "hidden" : ""}" id="map-axes-reset" type="button" title="回到星图默认二维布局">还原星图</button>
+                  <button class="map-inline-btn ${this._isEmbedView() ? "hidden" : ""}" id="map-axes-reset" type="button" title="${htmlMsg("map.081")}">${htmlMsg("map.093")}</button>
                 </div>
               </div>
             </details>
 
-            <span class="map-3d-hint ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-hint">拖拽旋转 · Shift+拖拽平移 · 滚轮缩放</span>
+            <span class="map-3d-hint ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-hint">${htmlMsg("map.094")}</span>
 
             <div class="map-active-filters">
               <div id="map-pl-pill-slot"></div>
-              <button id="map-group-current" type="button" hidden title="清除分组筛选"><span></span>×</button>
+              <button id="map-group-current" type="button" hidden title="${htmlMsg("map.082")}"><span></span>×</button>
             </div>
           </div>
           <div id="map-route" hidden></div>
@@ -1182,7 +1198,7 @@ export class MapView {
 
         <div class="map-color-stack">
           <details class="map-legend">
-            <summary title="展开或收起图例">
+            <summary title="${htmlMsg("map.083")}">
               <span id="map-legend-label"></span>
               <span id="map-match-count" class="tnum" role="status"></span>
               <svg class="map-chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
@@ -1191,7 +1207,7 @@ export class MapView {
           </details>
         </div>
 
-        <div class="map-3d-minimap ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-minimap" aria-label="3D 坐标小地图">
+        <div class="map-3d-minimap ${this.viewMode !== "3d" ? "hidden" : ""}" id="map-3d-minimap" aria-label="${htmlMsg("map.084")}">
           <canvas id="galaxy-minimap-canvas"></canvas>
         </div>
 
@@ -1837,7 +1853,7 @@ export class MapView {
         ctx.fill();
         links.push(`<button type="button" data-family="${item.id}"
           style="${side < 0 ? "left" : "right"}:30px; top:${Math.round(y - 10)}px; text-align:${side < 0 ? "left" : "right"}; color:${item.col}">
-          ${esc(item.name)}<span>${item.count} 首</span>
+          ${esc(item.name)}<span>${htmlMsg("library.026", item.count)}</span>
         </button>`);
       });
     }
@@ -1934,7 +1950,7 @@ export class MapView {
       } else {
         ctx.fillStyle = ct.inkMuted;
         ctx.textAlign = "center";
-        ctx.fillText("语义向量 X", (x0 + x1) / 2, gy);
+        ctx.fillText(trText("map.095"), (x0 + x1) / 2, gy);
       }
 
       const gx = Math.min(this.w - this._yRailWidth - 6, x1 + 10);
@@ -2108,7 +2124,7 @@ export class MapView {
         const def = AXIS_BY_KEY[k];
         if (!def || k === "embed" || !def.get) return null;
         const v = def.get(p);
-        if (!Number.isFinite(v)) return `${def.label}:未测`;
+        if (!Number.isFinite(v)) return trText("map.096", def.label);
         const d = typeof def.digits === "number" ? def.digits : 2;
         return `${def.label}:${v.toFixed(d)}${def.unit || ""}`;
       };
@@ -2194,7 +2210,7 @@ export class MapView {
     // Draw 3D coordinate axes (negative faint, positive solid + label)
     const xLabel = this.xAxis === "embed" ? "X" : (AXIS_BY_KEY[this.xAxis]?.short || "X");
     const yLabel = this.yAxis === "embed" ? "Y" : (AXIS_BY_KEY[this.yAxis]?.short || "Y");
-    const zLabel = this._hasNative3D() ? "Z" : "能量";
+    const zLabel = this._hasNative3D() ? "Z" : trText("library.021");
     const axes = [
       { v: [1, 0, 0], col: "#e87373", lbl: xLabel },
       { v: [0, -1, 0], col: "#78c99d", lbl: yLabel },
@@ -2294,8 +2310,8 @@ export class MapView {
         ${p.lang && activeLbl !== p.lang ? `<span class="chip">${esc(p.lang)}</span>` : ""}
       </div>
       <div style="display:flex;gap:8px;">
-        <button class="btn ghost sm" style="flex:1" id="map-card-play">试听</button>
-        <button class="btn primary sm" style="flex:1" id="map-card-roam">从这首漫游</button>
+        <button class="btn ghost sm" style="flex:1" id="map-card-play">${htmlMsg("audition.002")}</button>
+        <button class="btn primary sm" style="flex:1" id="map-card-roam">${htmlMsg("library.052")}</button>
       </div>
     `;
     card.querySelector("#map-card-close").addEventListener("click", () => {

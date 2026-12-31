@@ -15,6 +15,8 @@ Builds the three-layer discovery homepage strictly from the read-only in-memory
 
 from __future__ import annotations
 
+from viewer.i18n import msg
+
 import json
 import random
 from datetime import date
@@ -49,260 +51,260 @@ def _compute_generic_sound_ids(eng: MusicEngine, pool_arr: np.ndarray) -> set[st
 # - Never invent timestamps, song sections, or personal listening history.
 _FEATURE_COPY: dict[str, tuple[str, str]] = {
     "inst_chiptune_wave": (
-        "藏在歌里的游戏机",
-        "留意那些带着方波颗粒感、像老式掌机或街机发出的明亮电子音色，几首歌里都藏着它。",
+        "api.home.001",
+        "api.home.002",
     ),
     "inst_music_box": (
-        "像发条盒一样清亮",
-        "换着听这几首，留意那些颗粒分明、像小金属片或八音盒轻敲出来的清脆高音。",
+        "api.home.003",
+        "api.home.004",
     ),
     "inst_brass_section": (
-        "听听铜管怎么接话",
-        "把这几首连着听一遍，留意编曲里齐声推出来的铜管声部，怎样一下把气势和律动撑开。",
+        "api.home.005",
+        "api.home.006",
     ),
     "inst_distortion_wall": (
-        "吉他筑起的音墙",
-        "调一点音量对比着听，感受层层叠在一起的失真吉他怎样把整个声场填满。",
+        "api.home.007",
+        "api.home.008",
     ),
     "prod_dry_intimate": (
-        "为什么有些歌听起来特别近",
-        "戴上耳机听听人声与乐器的距离感——几乎没有多余混响，就像在耳边直接发声。",
+        "api.home.009",
+        "api.home.010",
     ),
     "inst_claps_snaps": (
-        "忍不住跟着打拍子的歌",
-        "留意节拍里的拍手或响指声，它们往往比鼓点更轻巧，却最容易让人跟着点头。",
+        "api.home.011",
+        "api.home.012",
     ),
     "prod_quiet_loud": (
-        "先收住，再一下推开",
-        "这几首都擅长用安静段落蓄力，留意声音从克制突然铺开的那一瞬间。",
+        "api.home.013",
+        "api.home.014",
     ),
     "harm_blues_jazz_chroma": (
-        "带一点爵士味的和声拐弯",
-        "留意旋律与伴奏里那些不按常规流行套路走的半音过渡，整首歌的气质会立刻松弛下来。",
+        "api.home.015",
+        "api.home.016",
     ),
     "inst_marimba": (
-        "木质敲击的轻快弹性",
-        "听听伴奏里清脆温润的木质敲击声，它让节奏显得跳脱又带一点通透的空气感。",
+        "api.home.017",
+        "api.home.018",
     ),
     "inst_rhodes_ep": (
-        "温吞发亮的电钢琴",
-        "留意和弦里那种圆润微暖、尾音带一点钟铃光泽的电钢琴音色，一响起就很有夜色感。",
+        "api.home.019",
+        "api.home.020",
     ),
     "prod_sidechain": (
-        "像在呼吸一样的律动起伏",
-        "留意底鼓落下时，周围的合成器或背景铺底微微退让又弹回来的那种抽吸感。",
+        "api.home.021",
+        "api.home.022",
     ),
     "voc_breathy_whisper": (
-        "藏在气声里的轻语",
-        "把注意力放到咬字和换气上，这几首里的人声都刻意收轻了力道，靠气息把情绪拉近。",
+        "api.home.023",
+        "api.home.024",
     ),
     "voc_falsetto": (
-        "突然浮起来的轻盈高音",
-        "听听人声在轻巧切换进假声或头声时的质地变化，声音像一下脱离了地面。",
+        "api.home.025",
+        "api.home.026",
     ),
     "inst_trumpet": (
-        "一束划破编曲的亮色小号",
-        "在繁复的伴奏里找找那条尖锐又利落的铜管线条，它总能在转折处抓住注意力。",
+        "api.home.027",
+        "api.home.028",
     ),
     "inst_tr808": (
-        "低沉干脆的鼓机骨架",
-        "留意底下那层极简而有弹性的鼓机节拍和下潜低音，几首歌都靠它稳稳撑起律动。",
+        "api.home.029",
+        "api.home.030",
     ),
     "inst_pluck_synth": (
-        "短促清脆的电子拨弦",
-        "听听那些颗粒短促、落下就迅速收干的合成拨弦音，像水珠一样在节拍间跳动。",
+        "api.home.031",
+        "api.home.032",
     ),
     "prod_sparse_minimal": (
-        "把空白留给声音本身",
-        "这几首都没有急着把编曲填满，留意音符与音符之间的停顿，空白本身也在说话。",
+        "api.home.033",
+        "api.home.034",
     ),
     "prod_unplugged": (
-        "不插电的自然呼吸",
-        "听听原声乐器直接发声时的木质共鸣与空间感，少了电子修饰，细节反而更清楚。",
+        "api.home.035",
+        "api.home.036",
     ),
     "prod_glitch_stutter": (
-        "故意卡顿的碎切节拍",
-        "留意那些像是音频突然被剪碎、重复抖动的小切片，它们把原本工整的节奏搅得很有趣。",
+        "api.home.037",
+        "api.home.038",
     ),
     "inst_suona": (
-        "一响就压住全场的唢呐",
-        "哪怕藏在现代编曲里，这种极具穿透力的民乐音色只要一开口，依然立刻接管画面。",
+        "api.home.039",
+        "api.home.040",
     ),
     "inst_felt_piano": (
-        "蒙着一层毛毡的柔音钢琴",
-        "留意琴键按下时柔和发闷的触感，高频被轻轻包住，听起来安静又克制。",
+        "api.home.041",
+        "api.home.042",
     ),
     "inst_strings_swell": (
-        "悄悄托起情绪的弦乐潮水",
-        "先别只听主唱，把耳朵移到背景里，听听成片弦乐怎样慢慢涌上来托住整首歌。",
+        "api.home.043",
+        "api.home.044",
     ),
     "inst_grand_piano": (
-        "一架钢琴撑起的骨架",
-        "听听清晰饱满的钢琴声部在这几首歌里，各自扮演着怎样的角色。",
+        "api.home.045",
+        "api.home.046",
     ),
     "inst_acoustic_guitar": (
-        "钢弦扫过的清脆光泽",
-        "留意木吉他拨弦时清亮干脆的金属弦味，换两首对比听听它带来的清爽底色。",
+        "api.home.047",
+        "api.home.048",
     ),
     "inst_clean_eguitar": (
-        "不加失真的清澈电吉他",
-        "听听电吉他卸下厚重失真后的干净颗粒感，清亮、克制，又带着细微的摇曳。",
+        "api.home.049",
+        "api.home.050",
     ),
     "inst_analog_pad": (
-        "浮在背景里的合成器云层",
-        "把注意力放远一点，听听垫在整首歌背后的那片绵长合成器铺底，怎样定住整首歌的空气温度。",
+        "api.home.051",
+        "api.home.052",
     ),
     "struct_instrumental_solo": (
-        "把话筒让给乐器的瞬间",
-        "这几首都留出了让乐器站到台前独白的段落，对比听听不同风格里器乐怎么接棒。",
+        "api.home.053",
+        "api.home.054",
     ),
     "inst_timpani": (
-        "从深处滚过来的定音鼓",
-        "留意低频里那种圆润沉厚、带明显音高共鸣的鼓声，一敲下去空间感立刻变大。",
+        "api.home.055",
+        "api.home.056",
     ),
     "inst_oboe_bassoon": (
-        "带着木管鼻音的奇巧音色",
-        "留意编曲里那股偏暖又略带酸甜木质感的双簧木管线条，很容易让人想起童话或剧场。",
+        "api.home.057",
+        "api.home.058",
     ),
     "harm_modal_ethnic": (
-        "走出常见大小调的异域色彩",
-        "听听旋律走向里那些带点陌生感的音程拐弯，整首歌的气味会瞬间变得不一样。",
+        "api.home.059",
+        "api.home.060",
     ),
     "inst_sub_bass": (
-        "贴着地面震动的超低音",
-        "如果戴着耳机听会更明显——留意最底层那股几乎要化作震动的纯净低频。",
+        "api.home.061",
+        "api.home.062",
     ),
     "voc_autotune": (
-        "刻意留下的电子修音边缘",
-        "听听人声在音高过渡时那种丝滑又带点机械台阶感的电子质地。",
+        "api.home.063",
+        "api.home.064",
     ),
     "voc_pitch_shifted": (
-        "被调高转速后的奇异人声",
-        "留意人声经过变调或加速处理后的轻飘颗粒感，让熟悉的声音多了一层游离感。",
+        "api.home.065",
+        "api.home.066",
     ),
     "struct_crescendo": (
-        "一层一层叠上去的推进感",
-        "不要急着切歌，跟着这几首慢慢听，感受乐器和声压像潮水一样逐层堆高。",
+        "api.home.067",
+        "api.home.068",
     ),
     "inst_double_kick": (
-        "密不透风的双踩底鼓",
-        "留意最底层连续疾驰的底鼓连击，它把整首歌的速度感推到了极限。",
+        "api.home.069",
+        "api.home.070",
     ),
     "inst_saxophone": (
-        "自带微醺温度的萨克斯风",
-        "听听管乐线条里那种略带气感与慵懒弯音的独白，哪怕只出现几句也很难忽略。",
+        "api.home.071",
+        "api.home.072",
     ),
     "inst_violin_solo": (
-        "一根琴弦拉出的孤单线条",
-        "和成片弦乐不同，独奏小提琴的声音更尖锐、贴近，听听它怎么在歌里穿针引线。",
+        "api.home.073",
+        "api.home.074",
     ),
     "inst_cello_solo": (
-        "像人声一样温厚的大提琴",
-        "留意中低音区里那道绵长微哑的琴弦共鸣，常常比歌词更早把情绪定下来。",
+        "api.home.075",
+        "api.home.076",
     ),
     "inst_pizzicato": (
-        "用手指轻拨出来的跳跃弦乐",
-        "弦乐不拉弓而是轻拨时，会变成短促俏皮的颗粒感，换两首听听这种轻盈弹性。",
+        "api.home.077",
+        "api.home.078",
     ),
     "inst_harpsichord": (
-        "清脆复古的羽管键琴",
-        "留意那种像金属拨片勾弦般尖锐干脆的键盘音色，一出现就带着巴洛克或哥特气息。",
+        "api.home.079",
+        "api.home.080",
     ),
     "inst_accordion": (
-        "带着风箱呼吸的手风琴",
-        "听听和弦里那股随着风箱开合轻微起伏的暖色调，总让人想到街头与旧电影。",
+        "api.home.081",
+        "api.home.082",
     ),
     "inst_flute": (
-        "轻盈掠过的长笛气息",
-        "留意高音区里带着微弱气流声的清透管乐线条，像一阵风穿过原本厚实的编曲。",
+        "api.home.083",
+        "api.home.084",
     ),
     "inst_harmonica": (
-        "装在口袋里的流浪口琴",
-        "听听那种微微发涩、带点随性弯音的簧片声，一响起就多了一股在路上的味道。",
+        "api.home.085",
+        "api.home.086",
     ),
     "inst_slap_bass": (
-        "弹跳感十足的打弦贝斯",
-        "留意低音区里清脆敲击、带金属弹跳声的贝斯颗粒，整首歌的律动一下就活了起来。",
+        "api.home.087",
+        "api.home.088",
     ),
     "inst_synth_arp": (
-        "不停旋转的合成器琶音",
-        "听听背景里那些等距连绵、像齿轮一样稳稳转动的电子音符流。",
+        "api.home.089",
+        "api.home.090",
     ),
     "inst_supersaw": (
-        "宽阔发亮的锯齿波主音",
-        "留意副歌里大片铺开、耀眼又带一点锐利边缘的合成器主音色。",
+        "api.home.091",
+        "api.home.092",
     ),
     "inst_guzheng": (
-        "如水滑落的古筝轮指与刮奏",
-        "听听清越带余韵的弹拨线条怎样嵌进不同风格的编曲里。",
+        "api.home.093",
+        "api.home.094",
     ),
     "inst_shamisen": (
-        "干脆凌厉的三味线拨弦",
-        "留意那种短促、带皮面敲击感与锐利余韵的弹拨声，节奏张力非常鲜明。",
+        "api.home.095",
+        "api.home.096",
     ),
     "inst_erhu": (
-        "如泣如诉的二胡滑音",
-        "听听弓弦之间绵长细腻的滑音起伏，很容易把整首歌的情绪拉向更深处。",
+        "api.home.097",
+        "api.home.098",
     ),
     "inst_dizi_xiao": (
-        "清亮或幽远的东方竹管",
-        "留意曲子里那缕带着气声与竹膜清韵的笛箫线条，与周围配器形成鲜明呼应。",
+        "api.home.099",
+        "api.home.100",
     ),
     "prod_lofi_crackle": (
-        "刻意留下的磁带与黑胶底噪",
-        "安静听听背景里轻微的沙沙声与做旧颗粒，它们让数字录音多了一层旧物温度。",
+        "api.home.101",
+        "api.home.102",
     ),
     "prod_gated_reverb": (
-        "带着 80 年代印记的爆发军鼓",
-        "留意每一次军鼓落下后宽大却突然截断的尾音，这是最具辨识度的年代声响之一。",
+        "api.home.103",
+        "api.home.104",
     ),
     "prod_raw_demo": (
-        "保留毛边的小样实录感",
-        "听听这几首里未经打磨得过于光滑的房间声与颗粒感，反而让人觉得离创作者很近。",
+        "api.home.105",
+        "api.home.106",
     ),
     "struct_buildup_drop": (
-        "一路拉紧，再瞬间释放",
-        "留意节拍和音色逐渐加密、把期待推到顶点后突然落下的那一拍反差。",
+        "api.home.107",
+        "api.home.108",
     ),
     "struct_loop_based": (
-        "越循环越上头的单一乐句",
-        "听听底层的核心动机怎样一遍遍重复，靠细微的加减层把整首歌悄悄推着往前走。",
+        "api.home.109",
+        "api.home.110",
     ),
     "struct_key_change": (
-        "临近尾声的那一次升调",
-        "留心听后半段和声整体抬高半音或全音的瞬间，整首歌的情绪会跟着再亮一格。",
+        "api.home.111",
+        "api.home.112",
     ),
     "voc_rap": (
-        "靠咬字和气口推进的律动",
-        "换着听听这几首里人声怎样贴着鼓点切分，节奏感本身就是旋律。",
+        "api.home.113",
+        "api.home.114",
     ),
     "voc_melodic_rap": (
-        "介于说话与歌唱之间的流动",
-        "留意主唱在押韵节奏和旋律线条之间自由切换的松弛感。",
+        "api.home.115",
+        "api.home.116",
     ),
     "voc_melisma": (
-        "一个字里绕出好几个弯",
-        "把耳朵放在句尾，听听人声在一个音节上连续轻巧转音的花腔起伏。",
+        "api.home.117",
+        "api.home.118",
     ),
     "voc_ethereal_choir": (
-        "没有歌词的空灵人声雾气",
-        "留意背景里像乐器一样铺开的无词吟唱，它让整首歌多了一层漂浮的纵深。",
+        "api.home.119",
+        "api.home.120",
     ),
     "inst_pipe_organ": (
-        "像走进大厅一样的管风琴共鸣",
-        "听听那层厚重庄严、同时占满高低频的管风琴和声，气场一下沉了下来。",
+        "api.home.121",
+        "api.home.122",
     ),
     "inst_vibraphone": (
-        "带着微微颤动的金属琴音",
-        "留意音符落下后缓慢摇曳的柔和泛音，像微风吹过水面一样松弛。",
+        "api.home.123",
+        "api.home.124",
     ),
     "inst_brush_drums": (
-        "鼓刷轻扫出的细碎沙沙声",
-        "不同于鼓棒的干脆敲击，听听鼓刷在军鼓皮上柔和摩挲出的夜色律动。",
+        "api.home.125",
+        "api.home.126",
     ),
     "inst_nylon_guitar": (
-        "温润圆滑的尼龙弦拨奏",
-        "比起清脆的钢弦，留意尼龙吉他指弹时更偏圆润、低频温热的颗粒感。",
+        "api.home.127",
+        "api.home.128",
     ),
 }
 
@@ -486,7 +488,7 @@ def _load_curated_features(
                     label = str(c.get("label") or "")
                 break
         if not label:
-            label = str(conds[0].get("label") or "声音特写")
+            label = str(conds[0].get("label") or msg("discovery.018"))
 
         tracks = [_track_with_user(eng, eng.id_to_idx[tid], notes_map) for tid in valid_ids]
         verified.append(
@@ -602,10 +604,10 @@ def _build_catalog_features(
 
             label = q["name"]
             if qid in _FEATURE_COPY:
-                title, cue = _FEATURE_COPY[qid]
+                title, cue = map(msg, _FEATURE_COPY[qid])
             else:
-                title = f"藏在这些歌里的「{label}」"
-                cue = f"连着听这几首，留意它们共同带有的「{label}」听感，在不同风格里呈现出怎样的变化。"
+                title = msg("api.home.129", label)
+                cue = msg("api.home.130", label)
 
             tracks = [_track_with_user(eng, i, notes_map) for i in picked]
             features.append(
@@ -722,14 +724,14 @@ def _pair_short_cue(eng: MusicEngine, ia: int, ib: int) -> str:
     shared_tags = [
         s["label"]
         for s in (exp.get("shared") or [])
-        if s.get("kind") == "tag" and s.get("category") in ("乐器音色", "制作结构", "唱法质感")
+        if s.get("kind") == "tag" and s.get("category") in (msg("sound-filters.012"), msg("sound-filters.013"), msg("sound-filters.011"))
     ]
     if not shared_tags:
         shared_tags = [s["label"] for s in (exp.get("shared") or []) if s.get("kind") == "tag"]
     if shared_tags:
-        return "都带着" + "、".join(shared_tags[:2])
+        return msg("api.home.131") + "、".join(shared_tags[:2])
     short = str(exp.get("short_reason") or "").strip()
-    return short or "整体听感与声场非常接近"
+    return short or msg("api.home.132")
 
 
 def _build_collection_insights(
@@ -756,7 +758,7 @@ def _build_collection_insights(
     for i in pool:
         lid = (eng.tracks[i].get("language") or "").strip()
         lzh = (eng.tracks[i]["language_zh"] or "").strip()
-        if not lid or not lzh or lid == "none_wordless" or lzh in ("未知", "纯音乐/无词"):
+        if not lid or not lzh or lid == "none_wordless" or lzh in (msg("map.056"), msg("option.vocal_language.none_wordless")):
             continue
         lang_groups.setdefault(lid, []).append(i)
         lang_labels[lid] = lzh
@@ -786,7 +788,7 @@ def _build_collection_insights(
             used_arts: set[str] = set()
             legend: list[dict[str, str]] = []
             for cid, members in dedup_fams[:4]:
-                cmeta = cluster_by_id.get(cid, {"name": f"声音家族 #{cid}", "color": "#5b8bd9"})
+                cmeta = cluster_by_id.get(cid, {"name": msg("api.home.133", cid), "color": "#5b8bd9"})
                 legend.append({"label": cmeta["name"], "color": cmeta["color"]})
                 # Pick member closest to cluster center (or diverse artist)
                 chosen = members[0]
@@ -811,11 +813,10 @@ def _build_collection_insights(
             insights.append(
                 {
                     "kind": "lang_spread",
-                    "eyebrow": "语言与风格",
-                    "title": f"你的 {len(dom_idxs)} 首{dom_lang}歌，散落在 {len(ranked_fams)} 种不同的声音里",
+                    "eyebrow": msg("api.home.134"),
+                    "title": msg("api.home.135", len(dom_idxs), dom_lang, len(ranked_fams)),
                     "summary": (
-                        f"同一语种下藏着跨度很大的听感：从占比最高的「{first_fam}」（{len(dedup_fams[0][1])} 首），"
-                        f"一直延伸到了「{last_fam}」这样截然不同的角落。"
+                        msg("api.home.136", first_fam, len(dedup_fams[0][1]), last_fam)
                     ),
                     "tracks": rep_tracks,
                     "pairs": [],
@@ -828,7 +829,7 @@ def _build_collection_insights(
                     },
                     "action": {
                         "kind": "map",
-                        "label": "按语言查看星图",
+                        "label": msg("api.home.137"),
                         "color_mode": "lang",
                         "filter_group": dom_lang_id,
                         "focus_id": None,
@@ -884,11 +885,10 @@ def _build_collection_insights(
                 insights.append(
                     {
                         "kind": "lang_overlap",
-                        "eyebrow": "跨语种交集",
-                        "title": f"{lang_a}和{lang_b}收藏，在这些声音里悄悄重合",
+                        "eyebrow": msg("api.home.138"),
+                        "title": msg("api.home.139", lang_a, lang_b),
                         "summary": (
-                            f"曲库里的 {len(idxs_a)} 首{lang_a}歌与 {len(idxs_b)} 首{lang_b}歌并非各自孤立，"
-                            "以下几组跨语种作品在整体听感上几乎贴在一起。"
+                            msg("api.home.140", len(idxs_a), lang_a, len(idxs_b), lang_b)
                         ),
                         "tracks": [],
                         "pairs": pairs,
@@ -904,7 +904,7 @@ def _build_collection_insights(
                         },
                         "action": {
                             "kind": "map",
-                            "label": "在星图对照语种分布",
+                            "label": msg("api.home.141"),
                             "color_mode": "lang",
                             "filter_group": None,
                             "focus_id": None,
@@ -951,9 +951,9 @@ def _build_collection_insights(
                 insights.append(
                     {
                         "kind": "outliers",
-                        "eyebrow": "曲库边缘",
-                        "title": "收藏里最「不合群」的几张唱片",
-                        "summary": "在整座曲库的听感版图里，这几首歌离你的主流重心最远——也许是偶然留下的例外，却构成了收藏里最意想不到的边角。",
+                        "eyebrow": msg("api.home.142"),
+                        "title": msg("api.home.143"),
+                        "summary": msg("api.home.144"),
                         "tracks": out_tracks,
                         "pairs": [],
                         "map": {
@@ -962,13 +962,13 @@ def _build_collection_insights(
                             "secondary_ids": core_ids,
                             "pin_ids": [t["id"] for t in out_tracks],
                             "legend": [
-                                {"label": "远离重心", "color": "#d44c47"},
-                                {"label": "主流核心", "color": "#355bc0"},
+                                {"label": msg("api.home.145"), "color": "#d44c47"},
+                                {"label": msg("api.home.146"), "color": "#355bc0"},
                             ],
                         },
                         "action": {
                             "kind": "map",
-                            "label": "在星图定位边缘曲目",
+                            "label": msg("api.home.147"),
                             "color_mode": "cluster",
                             "filter_group": None,
                             "focus_id": out_tracks[0]["id"],
@@ -1031,9 +1031,9 @@ def _build_collection_insights(
                 insights.append(
                     {
                         "kind": "sound_bridge",
-                        "eyebrow": "跨界线索",
-                        "title": f"横跨 {n_fams} 个声音家族的共同音色：{label}",
-                        "summary": f"共有 {len(matched_idxs)} 首歌带着清晰的「{label}」，从截然不同的音乐角落里把整份收藏悄悄串了起来。",
+                        "eyebrow": msg("api.home.148"),
+                        "title": msg("api.home.149", n_fams, label),
+                        "summary": msg("api.home.150", len(matched_idxs), label),
                         "tracks": bridge_tracks,
                         "pairs": [],
                         "map": {
@@ -1042,12 +1042,12 @@ def _build_collection_insights(
                             "secondary_ids": [],
                             "pin_ids": [t["id"] for t in bridge_tracks],
                             "legend": [
-                                {"label": f"{label} ({len(matched_idxs)} 首)", "color": "#355bc0"},
+                                {"label": msg("api.home.151", label, len(matched_idxs)), "color": "#355bc0"},
                             ],
                         },
                         "action": {
                             "kind": "query",
-                            "label": f"查看全部 {len(matched_idxs)} 首",
+                            "label": msg("api.home.152", len(matched_idxs)),
                             "color_mode": None,
                             "filter_group": None,
                             "focus_id": None,
@@ -1090,7 +1090,7 @@ def build_home_payload(
     if eng.n == 0:
         return {
             "empty": True,
-            "scope": {"kind": "library", "id": None, "label": "全部曲库", "count": 0},
+            "scope": {"kind": "library", "id": None, "label": msg("spotlight.001"), "count": 0},
             "seed": effective_seed,
             "features": [],
             "shelf": [],
@@ -1110,7 +1110,7 @@ def build_home_payload(
     else:
         pool = list(range(eng.n))
         allowed_ids = None
-        scope_meta = {"kind": "library", "id": None, "label": "全部曲库", "count": len(pool)}
+        scope_meta = {"kind": "library", "id": None, "label": msg("spotlight.001"), "count": len(pool)}
 
     if not pool:
         return {

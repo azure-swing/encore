@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 /**
  * Pure Canvas 2D Swiss-editorial archive card renderer for Encore Crate Digging.
  * Generates high-resolution (1080 x 1520) printable gallery PNG cards in two
@@ -124,7 +125,7 @@ async function renderArchiveCardCanvas({
   let y = 84;
   ctx.fillStyle = theme.accent;
   ctx.font = `500 18px ${FONT_SANS}`;
-  ctx.fillText("Encore · 声音档案卡", pad, y);
+  ctx.fillText(trText("crate-card.001"), pad, y);
   const dateStr = new Date().toISOString().slice(0, 10).replaceAll("-", ".");
   ctx.fillStyle = theme.dim;
   ctx.textAlign = "right";
@@ -144,7 +145,7 @@ async function renderArchiveCardCanvas({
   y += 66;
   ctx.fillStyle = theme.ink;
   ctx.font = `600 46px ${FONT_SERIF}`;
-  ctx.fillText(fitCanvasText(ctx, title || "馆藏策展 · 声音图鉴", headTextW), pad, y);
+  ctx.fillText(fitCanvasText(ctx, title || trText("crate-card.002"), headTextW), pad, y);
 
   if (hasMap) {
     drawMiniStarMap(ctx, miniPoints, W - pad - 74, y + 32, 68, theme);
@@ -173,10 +174,10 @@ async function renderArchiveCardCanvas({
 
   const totalMin = Math.max(1, Math.round((totalDurationSec || 0) / 60));
   const stats = [
-    ["收录唱片", `${records.length} 张`],
-    ["总时长", `${totalMin} 分钟`],
-    ["中位速度", avgBpm ? `${Math.round(avgBpm)} BPM` : "—"],
-    ["标志音色", rareSignatures.slice(0, 2).map((s) => s.name).join(" / ") || "多维声景"],
+    [trText("crate-card.003"), trText("crate-card.004", records.length)],
+    [trText("crate-card.005"), trText("library-display.002", totalMin)],
+    [trText("crate-card.006"), avgBpm ? `${Math.round(avgBpm)} BPM` : "—"],
+    [trText("crate-card.007"), rareSignatures.slice(0, 2).map((s) => s.name).join(" / ") || trText("crate-card.008")],
   ];
   const colWidths = [150, 175, 165, innerW - 490];
   let sx = pad;
@@ -244,7 +245,7 @@ async function renderArchiveCardCanvas({
   // Left: catalog track list (up to 8 entries)
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("收录曲目", pad, y);
+  ctx.fillText(trText("crate-card.009"), pad, y);
   let ty = y + 32;
   const maxList = Math.min(records.length, 8);
   for (let i = 0; i < maxList; i++) {
@@ -269,21 +270,21 @@ async function renderArchiveCardCanvas({
   if (records.length > maxList) {
     ctx.fillStyle = theme.dim;
     ctx.font = `400 14px ${FONT_SANS}`;
-    ctx.fillText(`等共 ${records.length} 张唱片`, pad + 34, ty + 4);
+    ctx.fillText(trText("crate-card.010", records.length), pad + 34, ty + 4);
   }
 
   // Right: 5 Bipolar Mood Axes
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("五维情绪轮廓", rightX, y);
+  ctx.fillText(trText("crate.042"), rightX, y);
   drawPosterAxes(ctx, theme, avgAxes, rightX, y + 34, rightW);
-  drawPosterFooter(ctx, theme, pad, H - 64, "Encore 本地音乐档案", "33⅓ RPM · 私人珍藏");
+  drawPosterFooter(ctx, theme, pad, H - 64, trText("crate-card.011"), trText("crate-card.012"));
   return canvas;
 }
 
 export function openArchiveCardModal(payload) {
   return openPoster({
-    title: "声音档案卡", subtitle: "本地离线渲染 · 1080 × 1520 PNG",
+    title: trText("crate-card.013"), subtitle: trText("crate-card.014"),
     name: payload.title, fallback: "encore_crate",
     theme: getTheme() === "dark" ? "obsidian" : "paper", themes: ["paper", "obsidian"],
     render: themeKey => renderArchiveCardCanvas({ ...payload, themeKey }),

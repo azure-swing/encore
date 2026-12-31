@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { api, esc, fmtTime, toast } from "./utils.js";
 import { renderRadar10 } from "./charts.js";
 import { drawPitchLine } from "./pitch-line.js";
@@ -23,21 +24,21 @@ function analysis(pair, points, spectra) {
       <path data-layer="detail" fill="none" stroke="var(--ab-${i})" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
     </svg>` : "");
   return `<div class="ab-data">
-    ${radar ? `<figure>${radar}<figcaption>共同测量的 ${common.length} 项声学特征</figcaption></figure>` : ""}
+    ${radar ? `<figure>${radar}<figcaption>${htmlMsg("compare.001", common.length)}</figcaption></figure>` : ""}
     <div class="ab-table">
-      ${row("艺人", pair.map(t => esc(t.artist)))}
-      ${row("专辑", pair.map(t => esc(t.album || "—")))}
-      ${row("时长", pair.map(t => t.duration_sec ? fmtTime(t.duration_sec) : "—"))}
+      ${row(trText("library.015"), pair.map(t => esc(t.artist)))}
+      ${row(trText("library.016"), pair.map(t => esc(t.album || "—")))}
+      ${row(trText("library.019"), pair.map(t => t.duration_sec ? fmtTime(t.duration_sec) : "—"))}
       ${row("BPM", pair.map(t => t.bpm ? Math.round(t.bpm) : "—"))}
-      ${[["能量", t => t.energy],["明朗", t => t.mood_axes?.[0] ?? t.valence],["温暖", t => t.mood_axes?.[2]]]
+      ${[[trText("library.021"), t => t.energy],[trText("library.002"), t => t.mood_axes?.[0] ?? t.valence],[trText("library.006"), t => t.mood_axes?.[2]]]
         .map(([label, get]) => points.some(t => Number.isFinite(get(t))) ? row(label + " / 5", numbers(points.map(get))) : "").join("")}
-      ${shared.length ? `<div class="ab-shared"><small>共同标签</small>${names(shared)}</div>` : ""}
-      ${groups.some(g => g.length) ? row("各自特征", groups.map((g,i) => names(g.filter(t => !has(1-i,t))))) : ""}
+      ${shared.length ? `<div class="ab-shared"><small>${htmlMsg("compare.002")}</small>${names(shared)}</div>` : ""}
+      ${groups.some(g => g.length) ? row(trText("compare.003"), groups.map((g,i) => names(g.filter(t => !has(1-i,t))))) : ""}
     </div>
   </div>
-  ${traces.some(Boolean) ? `<figure class="ab-traces"><figcaption>相对音高走势 · 按整曲进度对齐${traces.every(Boolean) ? "" : " · 仅 " + sides[traces[0] ? 0 : 1] + " 有数据"}</figcaption>
+  ${traces.some(Boolean) ? `<figure class="ab-traces"><figcaption>${htmlMsg("compare.006", traces.every(Boolean) ? "" : trText("compare.004") + sides[traces[0] ? 0 : 1] + trText("compare.005"))}</figcaption>
     <div>${traces.join("")}</div></figure>` : ""}
-  ${!radar && !groups.some(g => g.length) ? '<p class="ab-note">听感分析不足，仍可切换试听两首歌。</p>' : ""}`;
+  ${!radar && !groups.some(g => g.length) ? `<p class="ab-note">${htmlMsg("compare.007")}</p>` : ""}`;
 }
 
 export class Compare {
@@ -45,18 +46,18 @@ export class Compare {
 
   pick(track) {
     this.app.spotlight.open(second => {
-      if (track.id === second.id) return toast("请选另一首歌进行对比");
+      if (track.id === second.id) return toast(trText("compare.008"));
       this.open(track, second);
-    }, "选一首与《" + track.title + "》对比…", null);
+    }, trText("compare.009") + track.title + trText("compare.010"), null);
   }
 
   open(first, second, basket = []) {
     audition.stop(false);
     const dialog = document.createElement("dialog");
     dialog.className = "ab-dialog";
-    dialog.setAttribute("aria-label", "双曲对比");
-    dialog.innerHTML = `<header><h2><i>Duet</i> 双曲对比</h2>
-      <button type="button" class="icon-btn" data-close aria-label="关闭对比">×</button></header>
+    dialog.setAttribute("aria-label", trText("selection.018"));
+    dialog.innerHTML = `<header><h2><i>Duet</i> ${htmlMsg("selection.018")}</h2>
+      <button type="button" class="icon-btn" data-close aria-label="${htmlMsg("compare.011")}">×</button></header>
       <div class="ab-body"></div>`;
     document.body.append(dialog);
     const body = dialog.querySelector(".ab-body");
@@ -68,7 +69,7 @@ export class Compare {
     const render = async () => {
       const current = ++request;
       audition.stop(false);
-      body.innerHTML = loading("读取两首歌的档案…", "record");
+      body.innerHTML = loading(trText("compare.012"), "record");
       try {
         const results = await Promise.all(pair.map(t => api("/api/track/" + t.id)));
         if (request !== current || !dialog.open) return;
@@ -79,16 +80,16 @@ export class Compare {
           <article><img src="/api/cover/${t.id}" alt="">
             <div><h3 title="${esc(t.title)}">${esc(t.title)}</h3>
               <p>${esc(t.artist)}</p>
-              <button class="btn sm" data-side="${i}" data-audition="${t.id}"><b>${sides[i]}</b> <span data-audition-label>试听</span></button>
-              <small>${t.chorus_start_sec ? "副歌前 2 秒起" : "从头开始"}</small>
+              <button class="btn sm" data-side="${i}" data-audition="${t.id}"><b>${sides[i]}</b> <span data-audition-label>${htmlMsg("audition.002")}</span></button>
+              <small>${t.chorus_start_sec ? trText("compare.013") : trText("compare.014")}</small>
             </div>
           </article>`).join("")}</div>
           ${basket.length > 2 ? `<div class="ab-choices">${pair.map((t, i) =>
-            `<select aria-label="曲目 ${sides[i]}" data-select="${i}">${basket.map(s =>
+            `<select aria-label="${htmlMsg("compare.015", sides[i])}" data-select="${i}">${basket.map(s =>
               `<option value="${s.id}" ${s.id === t.id ? "selected" : ""} ${s.id === pair[1-i].id ? "disabled" : ""}>${sides[i]} · ${esc(s.title)} / ${esc(s.artist)}</option>`).join("")}</select>`).join("")}</div>` : ""}
           ${analysis(pair, points, new Set(this.app.meta.spectrum_ids))}
-          <footer><span>按 A / B 切换试听 · 每次约 12 秒</span>
-            <button class="btn sm ghost" data-route>${outside ? "在全库中" : ""}寻找两首之间的桥梁 ↗</button></footer>`;
+          <footer><span>${htmlMsg("compare.017")}</span>
+            <button class="btn sm ghost" data-route>${htmlMsg("compare.018", outside ? trText("compare.016") : "")}</button></footer>`;
         body.querySelectorAll("[data-side]").forEach(btn => btn.onclick = () => audition.toggle(pair[Number(btn.dataset.side)]));
         body.querySelectorAll("select").forEach(el => el.onchange = () => {
           pair[Number(el.dataset.select)] = basket.find(t => t.id === Number(el.value));
@@ -103,7 +104,7 @@ export class Compare {
         reveal(body, ".ab-pair article", { step: 55, limit: 2 });
       } catch (err) {
         if (!dialog.open || request !== current) return;
-        body.innerHTML = `<p role="alert">${esc(err.message)} <button class="inline-link">重试</button></p>`;
+        body.innerHTML = `<p role="alert">${esc(err.message)} <button class="inline-link">${htmlMsg("manage.037")}</button></p>`;
         body.querySelector("button").onclick = render;
       }
     };

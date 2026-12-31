@@ -1,3 +1,4 @@
+import { trText } from "./i18n.js";
 /**
  * Pure Canvas 2D Wrapped-style Library Summary Poster (声音年鉴展报).
  * Renders a 1080 x 1620 archival summary poster synthesizing the entire
@@ -43,7 +44,7 @@ function renderAlmanacPrint(data) {
     ctx.textAlign = align;
     ctx.fillText(fitCanvasText(ctx, text, maxWidth), x, y);
   };
-  write("Encore   /   声音年鉴", 64, 90, 32, paint[1]);
+  write(trText("showcase-poster.001"), 64, 90, 32, paint[1]);
   write(data.scope.label, 1016, 90, 26, paint[1], "right", 540);
   ctx.fillStyle = paint[1];
   ctx.fillRect(64, 126, 952, 2);
@@ -51,13 +52,13 @@ function renderAlmanacPrint(data) {
   if (part.texture) write(part.texture, 540, 384, 54, paint[4], "center");
   ctx.drawImage(print, 12, 356, 1056, 1056);
   const mood = data.mood_climate?.dominant_quad;
-  if (mood) write(`${mood.key}   ${mood.pct}%  ·  ${ov.family_count} 个声音家族`, 540, 1374, 32, paint[1], "center");
+  if (mood) write(trText("showcase-poster.002", mood.key, mood.pct, ov.family_count), 540, 1374, 32, paint[1], "center");
   ctx.fillStyle = paint[1];
   ctx.fillRect(64, 1418, 952, 2);
   const stats = [
-    [formatCount(ov.track_count), "收录曲目"],
-    [formatCount(ov.artist_count), "艺人"],
-    [ov.median_bpm || "—", "中位 BPM"],
+    [formatCount(ov.track_count), trText("crate-card.009")],
+    [formatCount(ov.artist_count), trText("library.015")],
+    [ov.median_bpm || "—", trText("showcase-details.011")],
   ];
   stats.forEach(([value, label], i) => {
     const x = 205 + i * 335;
@@ -111,10 +112,10 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   let y = 80;
   ctx.fillStyle = theme.accent;
   ctx.font = `500 17px ${FONT_SANS}`;
-  ctx.fillText("Encore · 声音年鉴", pad, y);
+  ctx.fillText(trText("showcase-poster.003"), pad, y);
   ctx.fillStyle = theme.dim;
   ctx.textAlign = "right";
-  ctx.fillText(fitCanvasText(ctx, data.scope?.label || "全部曲库", 320), W - pad, y);
+  ctx.fillText(fitCanvasText(ctx, data.scope?.label || trText("spotlight.001"), 320), W - pad, y);
   ctx.textAlign = "left";
 
   y += 22;
@@ -130,7 +131,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   const headW = innerW - mapR * 2 - 44;
   ctx.fillStyle = theme.ink;
   ctx.font = `600 48px ${FONT_SERIF}`;
-  ctx.fillText(fitCanvasText(ctx, ov.persona_title || "声音年鉴", headW), pad, y);
+  ctx.fillText(fitCanvasText(ctx, ov.persona_title || trText("index.012"), headW), pad, y);
 
   y += 38;
   ctx.fillStyle = theme.muted;
@@ -164,11 +165,11 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   y += 34;
 
   const kpis = [
-    ["收录曲目", `${ov.track_count || 0} 首`],
-    ["音乐时长", `${ov.total_hours || 0} 小时`],
-    ["覆盖艺人", `${ov.artist_count || 0} 位`],
-    ["声音家族", `${ov.family_count || 0} 个`],
-    ["中位速度", ov.median_bpm ? `${ov.median_bpm} BPM` : "—"],
+    [trText("crate-card.009"), trText("library.026", ov.track_count || 0)],
+    [trText("showcase-poster.004"), trText("library-display.001", ov.total_hours || 0)],
+    [trText("showcase-poster.005"), trText("showcase-poster.006", ov.artist_count || 0)],
+    [trText("library.060"), trText("showcase-poster.007", ov.family_count || 0)],
+    [trText("crate-card.006"), ov.median_bpm ? `${ov.median_bpm} BPM` : "—"],
   ];
   const kw = innerW / kpis.length;
   kpis.forEach(([k, v], i) => {
@@ -183,10 +184,10 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
 
   // 4 Hero Vinyl Highlights (Anchor / Hottest / Darkest / Outlier)
   const heroItems = [
-    ce.anchor ? { tag: "宇宙重心", tr: ce.anchor.track } : null,
-    du.hottest ? { tag: "最热烈燃点", tr: du.hottest.track } : null,
-    du.darkest ? { tag: "最沉静低谷", tr: du.darkest.track } : null,
-    ce.outlier ? { tag: "星海孤星", tr: ce.outlier.track } : null,
+    ce.anchor ? { tag: trText("showcase-poster.008"), tr: ce.anchor.track } : null,
+    du.hottest ? { tag: trText("showcase-poster.009"), tr: du.hottest.track } : null,
+    du.darkest ? { tag: trText("showcase-poster.010"), tr: du.darkest.track } : null,
+    ce.outlier ? { tag: trText("showcase-poster.011"), tr: ce.outlier.track } : null,
   ].filter(Boolean);
 
   const heroImgs = await Promise.all(heroItems.map((h) => loadImage(h.tr?.cover_url)));
@@ -201,7 +202,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
 
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("核心代表唱片", pad, y);
+  ctx.fillText(trText("showcase-poster.012"), pad, y);
   y += 22;
 
   const hGap = 20;
@@ -237,7 +238,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   // Left: Top 5 Sound Families
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("主要声音家族", pad, y);
+  ctx.fillText(trText("showcase-poster.013"), pad, y);
   let fy = y + 32;
   const fams = (gn.top_families || []).slice(0, 5);
   const maxPct = Math.max(1, ...fams.map((f) => Number(f.pct || 0)));
@@ -261,7 +262,7 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   // Right: Mood Quadrant stacked bar + 5 Axes (1-4 range)
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("情绪分布与五维轮廓", colRX, y);
+  ctx.fillText(trText("showcase-poster.014"), colRX, y);
 
   // Stacked quadrant bar
   let qy = y + 22;
@@ -301,8 +302,8 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
   const pair = ct.same_mood_diff_genre || ct.same_genre_diff_mood;
   ctx.fillStyle = theme.dim;
   ctx.font = `500 13.5px ${FONT_SANS}`;
-  ctx.fillText("最强反差对照", pad, y);
-  ctx.fillText("隐藏音色癖好", colRX, y);
+  ctx.fillText(trText("showcase-poster.015"), pad, y);
+  ctx.fillText(trText("showcase-poster.016"), colRX, y);
 
   if (pair) {
     ctx.fillStyle = theme.accent;
@@ -324,18 +325,18 @@ async function renderShowcasePoster(data, themeKey = "obsidian") {
     ctx.fillStyle = theme.dim;
     ctx.font = `400 13px ${FONT_MONO}`;
     ctx.textAlign = "right";
-    ctx.fillText(`${s.count} 首`, colRX + colRW, sy);
+    ctx.fillText(trText("library.026", s.count), colRX + colRW, sy);
     ctx.textAlign = "left";
     sy += 28;
   }
 
-  drawPosterFooter(ctx, theme, pad, H - 60, "Encore 本地曲库声音年鉴", new Date().toISOString().slice(0, 10));
+  drawPosterFooter(ctx, theme, pad, H - 60, trText("showcase-poster.017"), new Date().toISOString().slice(0, 10));
   return canvas;
 }
 
 export function openShowcasePosterModal(data) {
   return openPoster({
-    title: "声音年鉴展报", subtitle: `${data.scope.label} · 1080 × 1620 PNG`,
+    title: trText("showcase-poster.018"), subtitle: `${data.scope.label} · 1080 × 1620 PNG`,
     name: data.scope.label, fallback: "encore_almanac", suffix: "_almanac",
     theme: "almanac", themes: ["almanac", "paper", "obsidian"],
     render: key => renderShowcasePoster(data, key),

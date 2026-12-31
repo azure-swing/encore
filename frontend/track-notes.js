@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { api, esc, toast } from "./utils.js";
 
 // The inspector and roam can each be rebuilt (or left) before a save returns.
@@ -26,7 +27,7 @@ function paintStar(button, active) {
   button.classList.toggle("active-star", active);
   button.setAttribute("aria-pressed", String(active));
   button.querySelector("svg").setAttribute("fill", active ? "currentColor" : "none");
-  button.title = active ? "取消重要标记" : "标记重要";
+  button.title = active ? trText("track-notes.001") : trText("track-notes.002");
 }
 
 export function bindImportant(button, track) {
@@ -43,9 +44,9 @@ export function bindImportant(button, track) {
       const user = await updateTrack(id, { important: button.getAttribute("aria-pressed") !== "true" });
       stars.set(id, { important: user.important, updated_at: user.updated_at });
       document.querySelectorAll(`[data-star-id="${id}"]`).forEach(el => paintStar(el, user.important));
-      toast(user.important ? "已标记重要" : "已取消标记");
+      toast(user.important ? trText("track-notes.003") : trText("track-notes.004"));
     } catch (err) {
-      toast(err.message || "保存失败");
+      toast(err.message || trText("track-notes.005"));
     } finally {
       pendingStars.delete(id);
     }
@@ -58,9 +59,9 @@ export function noteEditor(id, track, placeholder) {
   const value = edits.get(track.id)?.text ?? track.user?.note ?? "";
   return `<div class="track-note" data-note-track="${track.id}">
     <div class="note-heading">
-      <label class="profile-block-title" for="${id}">备注</label>
+      <label class="profile-block-title" for="${id}">${htmlMsg("manage.101")}</label>
       <span class="note-status" role="status"></span>
-      <button class="inline-link" type="button" hidden>重试</button>
+      <button class="inline-link" type="button" hidden>${htmlMsg("manage.037")}</button>
       <span class="note-length tnum"></span>
     </div>
     <textarea class="note-textarea" id="${id}" placeholder="${esc(placeholder)}">${esc(value)}</textarea>
@@ -75,8 +76,8 @@ function updateStatus(id) {
     el.classList.toggle("has-error", Boolean(excess || edit?.failed));
     el.querySelector(".note-length").textContent = `${size} / ${limit}`;
     el.querySelector("button").hidden = !edit?.failed || excess;
-    el.querySelector(".note-status").textContent = excess ? "超出上限，未保存"
-      : edit?.failed ? "未保存" : edit?.busy ? "保存中…" : edit?.dirty ? "待保存" : edit ? "已保存" : "";
+    el.querySelector(".note-status").textContent = excess ? trText("track-notes.006")
+      : edit?.failed ? trText("track-notes.007") : edit?.busy ? trText("manage.040") : edit?.dirty ? trText("track-notes.008") : edit ? trText("track-notes.009") : "";
   });
 }
 
@@ -96,7 +97,7 @@ async function save(id) {
     }
   } catch (err) {
     edit.failed = edit.text === note;
-    if (edit.failed) toast(err.message || "备注未保存，可以重试");
+    if (edit.failed) toast(err.message || trText("track-notes.010"));
   } finally {
     edit.busy = false;
     updateStatus(id);

@@ -1,3 +1,4 @@
+import { trText, htmlMsg, onLanguage } from "./i18n.js";
 /**
  * Shared Canvas 2D primitives for printable gallery posters (crate archive card
  * and showcase almanac poster).
@@ -5,9 +6,10 @@
 
 import { esc, toast } from "./utils.js";
 
-export const POSTER_THEMES = {
+export let POSTER_THEMES;
+onLanguage(() => { POSTER_THEMES = {
   obsidian: {
-    label: "深色",
+    label: trText("index.051"),
     bg: "#0d0e11",
     panel: "#16181d",
     rule: "rgba(255, 255, 255, 0.12)",
@@ -20,7 +22,7 @@ export const POSTER_THEMES = {
     trackBg: "rgba(255, 255, 255, 0.10)",
   },
   paper: {
-    label: "浅色",
+    label: trText("index.050"),
     bg: "#ffffff",
     panel: "#f6f7f9",
     rule: "rgba(15, 23, 42, 0.10)",
@@ -32,7 +34,7 @@ export const POSTER_THEMES = {
     accentSoft: "rgba(47, 91, 232, 0.11)",
     trackBg: "rgba(15, 23, 42, 0.08)",
   },
-};
+}; });
 
 export const FONT_SANS = '"SF Pro Text", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
 export const FONT_SERIF = '"SF Pro Display", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif';
@@ -155,10 +157,10 @@ export function openPoster({ title, subtitle, name, fallback, suffix = "", theme
         </div>
         <div class="crate-card-controls">
           <div class="crate-theme-switch">
-            ${themes.map(key => `<button type="button" class="crate-theme-btn" data-theme="${key}">${POSTER_THEMES[key]?.label ?? "唱片"}</button>`).join("")}
+            ${themes.map(key => `<button type="button" class="crate-theme-btn" data-theme="${key}">${POSTER_THEMES[key]?.label ?? trText("poster-utils.001")}</button>`).join("")}
           </div>
-          <button type="button" class="btn primary sm" data-download>下载 PNG</button>
-          <button type="button" class="icon-btn" data-close title="关闭">×</button>
+          <button type="button" class="btn primary sm" data-download>${htmlMsg("poster-utils.002")}</button>
+          <button type="button" class="icon-btn" data-close title="${htmlMsg("history.023")}">×</button>
         </div>
       </div>
       <div class="crate-card-stage"></div>
@@ -173,7 +175,7 @@ export function openPoster({ title, subtitle, name, fallback, suffix = "", theme
     buttons.forEach(btn => btn.classList.toggle("active", btn.dataset.theme === key));
     download.disabled = true;
     download.onclick = null;
-    stage.textContent = "正在排版印刷…";
+    stage.textContent = trText("poster-utils.003");
     try {
       const canvas = await render(key);
       if (revision !== id || !dialog.open) return;
@@ -185,11 +187,11 @@ export function openPoster({ title, subtitle, name, fallback, suffix = "", theme
         link.href = canvas.toDataURL("image/png");
         link.download = `${safe}${suffix}_${key}.png`;
         link.click();
-        toast(`已保存${title} PNG`);
+        toast(trText("poster-utils.004", title));
       };
       download.disabled = false;
     } catch {
-      if (revision === id) stage.textContent = `${title}加载失败，请切换样式重试。`;
+      if (revision === id) stage.textContent = trText("poster-utils.005", title);
     }
   };
   buttons.forEach(btn => { btn.onclick = () => redraw(btn.dataset.theme); });

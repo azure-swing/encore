@@ -1,6 +1,8 @@
 """Read-only Decision evidence and reference-song cosine scores for both pickers."""
 from __future__ import annotations
 
+from viewer.i18n import aliases, msg
+
 import math
 import sqlite3
 import threading
@@ -84,9 +86,9 @@ class FacetIndex:
                 self._confidence = self._read_confidence()
             return self._confidence.get(key)
 
-    def catalogue(self, allowed_ids: set[int] | None = None) -> list[dict]:
+    def catalogue(self, allowed_ids: set[int] | None = None, *, presentation=None) -> list[dict]:
         """List observed questions and options in this scope, with real support counts."""
-        eng = self.engine
+        eng = presentation or self.engine
         scope = eng._id_mask(allowed_ids)
         indices = np.flatnonzero(scope)
         result = []
@@ -101,7 +103,7 @@ class FacetIndex:
                     continue
                 count = int(np.count_nonzero(valid & (values[:, col] >= threshold)))
                 result.append({"type": kind, "id": q["id"], "label": q["name"], "en": q["en"],
-                               "category": q["category_zh"], "count": count})
+                               "aliases": aliases("tax." + q["id"]), "category": q["category_zh"], "count": count})
         for q in eng.choice_qs:
             key = q["id"]
             counts = {}
@@ -112,10 +114,10 @@ class FacetIndex:
             for value, count in counts.items():
                 result.append({"type": "choice", "id": f"{key}:{value}", "choice_id": key,
                                "label": eng.choice_label(key, value), "value": value,
-                               "category": q["name"], "count": count})
+                               "aliases": aliases(f"option.{key}.{value}"), "category": q["name"], "count": count})
         bpm_count = sum(1 for i in indices if eng.tracks[i]["bpm"] is not None)
         if bpm_count:
-            result.append({"type": "bpm", "id": "bpm", "label": "速度 BPM", "category": "速度", "count": bpm_count})
+            result.append({"type": "bpm", "id": "bpm", "label": msg("api.facets.001"), "category": msg("library.020"), "count": bpm_count})
         return result
 
     def values(self, kind: str, key: str) -> list[list]:
@@ -127,7 +129,7 @@ class FacetIndex:
             except ValueError:
                 src = None
             if src is None or not eng.has_emb_mask[src]:
-                raise ValueError("参考曲目没有可用的音频向量，请换一首歌")
+                raise ValueError(msg("api.facets.002"))
             sims = np.clip(eng.emb_mat @ eng.emb_mat[src], -1.0, 1.0)
             return [[eng.tracks[i]["id"], float(sims[i]), None]
                     for i in np.flatnonzero(eng.has_emb_mask) if i != src]
@@ -144,7 +146,7 @@ class FacetIndex:
             valid = eng.has_tags
             values = [row.get(key) for row in eng.choices]
         else:
-            raise ValueError("当前曲库没有这项分析数据")
+            raise ValueError(msg("api.facets.003"))
         confidence = self.confidence(key)
         rows = []
         for i in np.flatnonzero(valid):

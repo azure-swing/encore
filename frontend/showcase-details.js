@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 /** Detailed charts and secondary listening actions, rendered one chapter at a time. */
 import { esc } from "./utils.js";
 import { chartContext, drawMoodScatter, renderMoodAxes } from "./charts.js";
@@ -24,7 +25,7 @@ export class ChapterDetails {
         data-sc-vinyl-id="${track.id}"
         data-sc-play-track="${track.id}"
         data-sc-ctx="${esc(ctxLabel)}"
-        aria-label="试听《${esc(track.title)}》"
+        aria-label="${htmlMsg("inspector.007", esc(track.title))}"
       >
         <span class="sc-vinyl-jacket">
           <img src="${esc(track.cover_url)}" alt="${esc(track.title)}" loading="lazy" />
@@ -80,13 +81,13 @@ export class ChapterDetails {
               <h3 class="sc-duel-title">${esc(tr.title)}</h3>
               <button class="inline-link sc-duel-artist" data-sc-artist="${esc(tr.artist)}" type="button">${esc(tr.artist)}</button>
               <div class="sc-duel-specs tnum">${tr.bpm ? `${Math.round(tr.bpm)} BPM` : ""}${tr.era_zh ? ` · ${esc(tr.era_zh)}` : ""}${tr.language_zh ? ` · ${esc(tr.language_zh)}` : ""}</div>
-              <p class="sc-duel-desc">${sideCls === "is-hot" ? "从这组歌里选出能量与明朗度综合得分最高的一首。" : "明朗度处在另一端，听听旋律和伴奏的色彩如何变化。"}</p>
+              <p class="sc-duel-desc">${sideCls === "is-hot" ? trText("showcase-details.001") : trText("showcase-details.002")}</p>
               <div class="sc-card-acts">
-                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(item.kicker)}" data-idle-label="试听" type="button">
-                  <span class="sc-play-lbl">试听</span>
+                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(item.kicker)}" data-idle-label="${htmlMsg("audition.002")}" type="button">
+                  <span class="sc-play-lbl">${htmlMsg("audition.002")}</span>
                 </button>
-                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">完整播</button>
-                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">漫游 →</button>
+                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">${htmlMsg("showcase.022")}</button>
+                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">${htmlMsg("showcase-details.003")}</button>
               </div>
             </div>
           </div>
@@ -109,11 +110,11 @@ export class ChapterDetails {
             <div class="sc-pole-meta">
               <h3 class="sc-duel-title">${esc(tr.title)}</h3>
               <button class="inline-link sc-duel-artist" data-sc-artist="${esc(tr.artist)}" type="button">${esc(tr.artist)}</button>
-              <p class="sc-duel-desc">${cls === "is-anchor" ? "它的声音特征最接近这组歌的平均值。" : "它与这组歌的平均听感相距最远。"}</p>
+              <p class="sc-duel-desc">${cls === "is-anchor" ? trText("showcase-details.004") : trText("showcase-details.005")}</p>
               <div class="sc-card-acts">
-                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(item.kicker)}" data-idle-label="试听" type="button"><span class="sc-play-lbl">试听</span></button>
-                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">完整播</button>
-                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">漫游 →</button>
+                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(item.kicker)}" data-idle-label="${htmlMsg("audition.002")}" type="button"><span class="sc-play-lbl">${htmlMsg("audition.002")}</span></button>
+                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">${htmlMsg("showcase.022")}</button>
+                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">${htmlMsg("showcase-details.003")}</button>
               </div>
             </div>
           </div>
@@ -128,24 +129,22 @@ export class ChapterDetails {
             <h2 class="sc-hero-title">${esc(ov.persona_title)}</h2>
             <p class="sc-hero-lead">${esc(collectionSummary(d))}</p>
             <div class="sc-kpi-grid tnum">
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.track_count}</div><div class="sc-kpi-lbl">收录曲目</div></div>
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.total_hours}h</div><div class="sc-kpi-lbl">累计音乐时长</div></div>
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.artist_count}</div><div class="sc-kpi-lbl">收录艺人</div></div>
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.family_count}</div><div class="sc-kpi-lbl">声音家族</div></div>
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.language_count}</div><div class="sc-kpi-lbl">演唱语种</div></div>
-              <div class="sc-kpi"><div class="sc-kpi-val">${ov.median_bpm || "—"}</div><div class="sc-kpi-lbl">中位 BPM</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.track_count}</div><div class="sc-kpi-lbl">${htmlMsg("crate-card.009")}</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.total_hours}h</div><div class="sc-kpi-lbl">${htmlMsg("showcase-details.008")}</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.artist_count}</div><div class="sc-kpi-lbl">${htmlMsg("showcase-details.009")}</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.family_count}</div><div class="sc-kpi-lbl">${htmlMsg("library.060")}</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.language_count}</div><div class="sc-kpi-lbl">${htmlMsg("showcase-details.010")}</div></div>
+              <div class="sc-kpi"><div class="sc-kpi-val">${ov.median_bpm || "—"}</div><div class="sc-kpi-lbl">${htmlMsg("showcase-details.011")}</div></div>
             </div>
           </div>
           <div class="sc-ov-right">
             <div class="sc-canvas-frame">
               <canvas id="sc-overview-map" class="sc-map-canvas"></canvas>
               <div class="sc-canvas-caption tnum">
-                <span>2D 声音图谱 · ${ov.dispersion_label} (${ov.dispersion_pct}%)</span>
-                ${
-                  ov.bgm_track
-                    ? `<button class="inline-link" data-sc-play-track="${ov.bgm_track.id}" data-sc-ctx="01 曲库中心" type="button">♪ 曲库中心：${esc(ov.bgm_track.title)}</button>`
-                    : ""
-                }
+                <span>${htmlMsg("showcase-details.012", ov.dispersion_label, ov.dispersion_pct)}</span>
+                ${ov.bgm_track
+                    ? `<button class="inline-link" data-sc-play-track="${ov.bgm_track.id}" data-sc-ctx="${htmlMsg("showcase-details.006")}" type="button">${htmlMsg("showcase-details.007", esc(ov.bgm_track.title))}</button>`
+                    : ""}
               </div>
             </div>
           </div>
@@ -153,8 +152,8 @@ export class ChapterDetails {
       `;
       case "genres": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">主要声音家族（前 ${(gn.top_families || []).length} 组）</h2>
-          <p class="sc-ch-sub"><strong>${esc(gn.dispersion_label)}</strong>（分布广度 ${gn.dispersion_pct}%）。点击任一家族封套，试听代表作副歌。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.016", (gn.top_families || []).length)}</h2>
+          <p class="sc-ch-sub"><strong>${esc(gn.dispersion_label)}</strong>${htmlMsg("showcase-details.017", gn.dispersion_pct)}</p>
         </div>
         <div class="sc-genres-grid">
           <div class="sc-fam-rank">
@@ -163,14 +162,14 @@ export class ChapterDetails {
                 (f, idx) => `
                 <div class="sc-fam-row">
                   <span class="sc-fam-idx tnum">0${idx + 1}</span>
-                  ${this._vinylThumbHtml(f.rep_track, { size: "sm", accent: f.color, ctxLabel: `家族 · ${f.name}` })}
+                  ${this._vinylThumbHtml(f.rep_track, { size: "sm", accent: f.color, ctxLabel: trText("showcase-details.013", f.name) })}
                   <div class="sc-fam-main">
                     <div class="sc-fam-top">
                       <span class="sc-fam-name">${esc(f.name)}</span>
-                      <span class="sc-fam-stat tnum"><strong>${f.pct}%</strong> · ${f.count} 首</span>
+                      <span class="sc-fam-stat tnum"><strong>${f.pct}%</strong> ${htmlMsg("showcase-details.014", f.count)}</span>
                     </div>
                     <div class="sc-bar-track"><div class="sc-bar-fill" style="width:${(f.pct / maxFam) * 100}%;background:${f.color}"></div></div>
-                    <div class="sc-fam-rep dim">代表作：${esc(f.rep_track?.title || "")} — ${esc(f.rep_track?.artist || "")}</div>
+                    <div class="sc-fam-rep dim">${htmlMsg("showcase-details.015", esc(f.rep_track?.title || ""), esc(f.rep_track?.artist || ""))}</div>
                   </div>
                 </div>
               `
@@ -179,7 +178,7 @@ export class ChapterDetails {
           </div>
           <div class="sc-genres-side">
             <div class="sc-panel">
-              <div class="crate-sec-label">细分流派 · 点击扩大筛选范围</div>
+              <div class="crate-sec-label">${htmlMsg("showcase-details.018")}</div>
               <div class="sc-genre-chips">
                 ${(gn.top_genres || [])
                   .map(
@@ -189,7 +188,7 @@ export class ChapterDetails {
               </div>
             </div>
             <div class="sc-panel">
-              <div class="crate-sec-label">演唱语种构成</div>
+              <div class="crate-sec-label">${htmlMsg("showcase-details.019")}</div>
               <div class="sc-mini-bars">
                 ${(gn.languages || [])
                   .slice(0, 5)
@@ -206,7 +205,7 @@ export class ChapterDetails {
               </div>
             </div>
             <div class="sc-panel">
-              <div class="crate-sec-label">听感年代</div>
+              <div class="crate-sec-label">${htmlMsg("showcase-details.020")}</div>
               <div class="sc-era-pills">
                 ${(gn.eras || [])
                   .slice(0, 5)
@@ -219,12 +218,12 @@ export class ChapterDetails {
       `;
       case "climate": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">情绪以「<span style="color:${dom.color || "var(--accent)"}">${esc(dom.key || "")}</span>」为主，占 ${dom.pct || 0}%</h2>
-          <p class="sc-ch-sub">按明朗度与能量分组，查看各组占比和整体速度分布。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.023")}<span style="color:${dom.color || "var(--accent)"}">${esc(dom.key || "")}</span>${htmlMsg("showcase-details.024", dom.pct || 0)}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.025")}</p>
         </div>
         <div class="sc-climate-grid">
           <div class="sc-panel sc-climate-left">
-            <div class="crate-sec-label">能量与明朗度 · 抽样分布</div>
+            <div class="crate-sec-label">${htmlMsg("showcase-details.026")}</div>
             <canvas id="sc-ev-canvas" class="sc-ev-canvas"></canvas>
             <div class="sc-quad-grid">
               ${(mc.quadrants || [])
@@ -233,7 +232,7 @@ export class ChapterDetails {
                   <div class="sc-quad-card" style="--qcol:${q.color}">
                     <div class="sc-quad-top"><span class="sc-quad-dot"></span><span>${esc(q.key)}</span></div>
                     <div class="sc-quad-pct tnum">${q.pct}%</div>
-                    <div class="sc-quad-cnt tnum dim">${q.count} 首</div>
+                    <div class="sc-quad-cnt tnum dim">${htmlMsg("library.026", q.count)}</div>
                   </div>
                 `
                 )
@@ -242,7 +241,7 @@ export class ChapterDetails {
           </div>
           <div class="sc-climate-right">
             <div class="sc-panel">
-              <div class="crate-sec-label">五维情绪平均轮廓</div>
+              <div class="crate-sec-label">${htmlMsg("showcase-details.027")}</div>
               <div class="sc-axes-lg">${renderMoodAxes(mc.avg_axes || [])}</div>
               <div class="sc-axes-meta">
                 ${(mc.avg_axes || [])
@@ -251,37 +250,35 @@ export class ChapterDetails {
               </div>
             </div>
             <div class="sc-panel">
-              <div class="crate-sec-label">速度心跳带（中位 ${tb.median_bpm || "—"} BPM · 跨度 ${tb.min_bpm || "—"}–${tb.max_bpm || "—"}）</div>
+              <div class="crate-sec-label">${htmlMsg("showcase-details.028", tb.median_bpm || "—", tb.min_bpm || "—", tb.max_bpm || "—")}</div>
               <div class="sc-tempo-bar">
                 <div class="sc-tempo-seg slow" style="width:${tb.slow_pct || 0}%"></div>
                 <div class="sc-tempo-seg mid" style="width:${tb.mid_pct || 0}%"></div>
                 <div class="sc-tempo-seg fast" style="width:${tb.fast_pct || 0}%"></div>
               </div>
               <div class="sc-tempo-legend tnum">
-                <span><i class="dot slow"></i>慢板 &lt;95：${tb.slow_pct}%</span>
-                <span><i class="dot mid"></i>中速 95–130：${tb.mid_pct}%</span>
-                <span><i class="dot fast"></i>快板 &gt;130：${tb.fast_pct}%</span>
+                <span><i class="dot slow"></i>${htmlMsg("showcase-details.029", tb.slow_pct)}</span>
+                <span><i class="dot mid"></i>${htmlMsg("showcase-details.030", tb.mid_pct)}</span>
+                <span><i class="dot fast"></i>${htmlMsg("showcase-details.031", tb.fast_pct)}</span>
               </div>
             </div>
-            ${
-              dom.rep_track
+            ${dom.rep_track
                 ? `<div class="sc-panel sc-dom-rep">
-                     ${this._vinylThumbHtml(dom.rep_track, { size: "sm", accent: dom.color, ctxLabel: `「${dom.key}」代表曲` })}
+                     ${this._vinylThumbHtml(dom.rep_track, { size: "sm", accent: dom.color, ctxLabel: trText("showcase-details.021", dom.key) })}
                      <div class="sc-dom-meta">
-                       <div class="crate-sec-label" style="margin-bottom:3px;">主导象限「${esc(dom.key)}」典型代表作</div>
+                       <div class="crate-sec-label" style="margin-bottom:3px;">${htmlMsg("showcase-details.022", esc(dom.key))}</div>
                        <div class="sc-ex-title">${esc(dom.rep_track.title)}</div>
                        <div class="dim" style="font-size:12px;">${esc(dom.rep_track.artist)}</div>
                      </div>
                    </div>`
-                : ""
-            }
+                : ""}
           </div>
         </div>
       `;
       case "duel": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">从热烈到低沉</h2>
-          <p class="sc-ch-sub">点击任一张封面，对比两首歌的能量和明朗度。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.032")}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.033")}</p>
         </div>
         <div class="sc-duel-grid">
           ${duelCard(du.hottest, "is-hot")}
@@ -290,8 +287,8 @@ export class ChapterDetails {
       `;
       case "extremes": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">声音里的 ${exs.length} 项极值</h2>
-          <p class="sc-ch-sub">空间格局、年代模拟质感、张力强度与速度上的极值曲目。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.034", exs.length)}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.035")}</p>
         </div>
         <div class="sc-extremes-grid">
           ${exs
@@ -311,8 +308,8 @@ export class ChapterDetails {
                   </div>
                 </div>
                 <div class="sc-ex-foot">
-                  <button class="crate-btn-link" data-sc-play-btn="${ex.track.id}" data-sc-ctx="${esc(ex.kicker)}" data-idle-label="试听" type="button"><span class="sc-play-lbl">试听</span></button>
-                  <button class="crate-btn-link" data-sc-roam="${ex.track.id}" type="button">漫游 →</button>
+                  <button class="crate-btn-link" data-sc-play-btn="${ex.track.id}" data-sc-ctx="${esc(ex.kicker)}" data-idle-label="${htmlMsg("audition.002")}" type="button"><span class="sc-play-lbl">${htmlMsg("audition.002")}</span></button>
+                  <button class="crate-btn-link" data-sc-roam="${ex.track.id}" type="button">${htmlMsg("showcase-details.003")}</button>
                 </div>
               </article>
             `
@@ -322,12 +319,11 @@ export class ChapterDetails {
       `;
       case "contrasts": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">曲风和情绪的交叉对照</h2>
-          <p class="sc-ch-sub">轮流试听两张封面，找出相似和不同的地方。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.039")}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.040")}</p>
         </div>
         <div class="sc-contrast-grid">
-          ${
-            pairs.length
+          ${pairs.length
               ? pairs
                   .map(
                     (p) => `
@@ -351,21 +347,20 @@ export class ChapterDetails {
                       </div>
                       <p class="sc-ct-summary">${esc(p.explain?.summary || "")}</p>
                       <div class="sc-ct-foot">
-                        <span class="dim" style="font-size:11.5px;">点击封面对比试听</span>
-                        <button class="crate-btn-link" data-sc-bridge-a="${p.track_a.id}" data-sc-bridge-b="${p.track_b.id}" type="button">看它们之间的桥梁 →</button>
+                        <span class="dim" style="font-size:11.5px;">${htmlMsg("showcase-details.036")}</span>
+                        <button class="crate-btn-link" data-sc-bridge-a="${p.track_a.id}" data-sc-bridge-b="${p.track_b.id}" type="button">${htmlMsg("showcase-details.037")}</button>
                       </div>
                     </article>
                   `
                   )
                   .join("")
-              : `<div class="sc-panel dim" style="text-align:center;padding:36px;">当前范围曲目较少，暂不足以挖掘跨界反差对。</div>`
-          }
+              : `<div class="sc-panel dim" style="text-align:center;padding:36px;">${htmlMsg("showcase-details.038")}</div>`}
         </div>
       `;
       case "poles": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">从听感中心到边缘</h2>
-          <p class="sc-ch-sub">把这些歌的声音特征取平均，再找出离平均值最近和最远的两首歌。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.041")}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.042")}</p>
         </div>
         <div class="sc-poles-layout">
           <div class="sc-poles-cards">
@@ -375,16 +370,16 @@ export class ChapterDetails {
           <div class="sc-canvas-frame sc-poles-map-wrap">
             <canvas id="sc-poles-canvas" class="sc-map-canvas"></canvas>
             <div class="sc-canvas-caption">
-              <span><i class="sc-leg-dot gold"></i>曲库中心</span>
-              <span><i class="sc-leg-dot coral"></i>曲库孤本</span>
+              <span><i class="sc-leg-dot gold"></i>${htmlMsg("showcase-details.043")}</span>
+              <span><i class="sc-leg-dot coral"></i>${htmlMsg("showcase-details.044")}</span>
             </div>
           </div>
         </div>
       `;
       case "obsessions": return `
         <div class="sc-ch-head">
-          <h2 class="sc-ch-title">反复出现的声音细节</h2>
-          <p class="sc-ch-sub">剔除常见基础配器后，反复出现且辨识度较高的乐器、唱法与制作细节。</p>
+          <h2 class="sc-ch-title">${htmlMsg("showcase-details.052")}</h2>
+          <p class="sc-ch-sub">${htmlMsg("showcase-details.053")}</p>
         </div>
         <div class="sc-obs-grid">
           ${sigs
@@ -393,14 +388,14 @@ export class ChapterDetails {
               <article class="sc-obs-card">
                 <div class="sc-obs-top">
                   <button class="sc-obs-name" type="button" data-sc-tag="${esc(s.id)}" data-sc-tag-lbl="${esc(s.name)}">${esc(s.name)} ›</button>
-                  <span class="sc-obs-cnt tnum">${s.count} 首 · ${s.pct}%</span>
+                  <span class="sc-obs-cnt tnum">${htmlMsg("showcase-details.047", s.count, s.pct)}</span>
                 </div>
                 <div class="sc-obs-cat">${esc(s.category)}</div>
                 <div class="sc-obs-samples">
                   ${(s.samples || [])
                     .map(
                       (tr) => `
-                      <button class="sc-obs-sample" type="button" data-sc-play-track="${tr.id}" data-sc-ctx="指纹 · ${esc(s.name)}" title="试听《${esc(tr.title)}》副歌">
+                      <button class="sc-obs-sample" type="button" data-sc-play-track="${tr.id}" data-sc-ctx="${htmlMsg("showcase-details.045", esc(s.name))}" title="${htmlMsg("showcase-details.046", esc(tr.title))}">
                         <img src="${esc(tr.cover_url)}" alt="" loading="lazy" />
                         <span>${esc(tr.title)}</span>
                       </button>
@@ -413,21 +408,20 @@ export class ChapterDetails {
             )
             .join("")}
         </div>
-        ${
-          scenes.length
+        ${scenes.length
             ? `<div class="sc-scenes-strip">
-                 <div class="crate-sec-label">最常契合的生活场景</div>
+                 <div class="crate-sec-label">${htmlMsg("showcase-details.051")}</div>
                  <div class="sc-scenes-row">
                    ${scenes
                      .map(
                        (sc) => `
                        <div class="sc-scene-card">
-                         <button class="sc-scene-play" type="button" data-sc-play-track="${sc.rep_track?.id}" data-sc-ctx="场景 · ${esc(sc.name)}" title="试听代表曲《${esc(sc.rep_track?.title || "")}》">
+                         <button class="sc-scene-play" type="button" data-sc-play-track="${sc.rep_track?.id}" data-sc-ctx="${htmlMsg("showcase-details.048", esc(sc.name))}" title="${htmlMsg("showcase-details.049", esc(sc.rep_track?.title || ""))}">
                            <img src="${esc(sc.rep_track?.cover_url || "")}" alt="" loading="lazy" />
                          </button>
                          <div class="sc-scene-meta">
                            <button class="inline-link sc-scene-name" type="button" data-sc-scene="${esc(sc.id)}" data-sc-scene-lbl="${esc(sc.name)}">${esc(sc.name)}</button>
-                           <div class="dim tnum" style="font-size:11px;">均分 ${sc.avg_score} · 高匹配 ${sc.strong_count} 首</div>
+                           <div class="dim tnum" style="font-size:11px;">${htmlMsg("showcase-details.050", sc.avg_score, sc.strong_count)}</div>
                          </div>
                        </div>
                      `
@@ -435,21 +429,20 @@ export class ChapterDetails {
                      .join("")}
                  </div>
                </div>`
-            : ""
-        }
+            : ""}
       `;
       case "finale": return `
         <div class="sc-finale-banner">
           <div class="sc-fin-left">
-            <div class="sc-kicker" style="margin-bottom:4px;">终章总结</div>
+            <div class="sc-kicker" style="margin-bottom:4px;">${htmlMsg("showcase-details.054")}</div>
             <div class="sc-fin-persona">${esc(ov.persona_title)}</div>
             <div class="sc-fin-sub">${esc(collectionSummary(d))}</div>
           </div>
           <div class="sc-fin-actions">
-            <button class="crate-btn-play" id="sc-fin-poster" type="button">保存年鉴展报</button>
-            <button class="crate-btn-ghost" id="sc-fin-play-all" type="button">播放年鉴精选 (${(d.highlight_tracks || []).length})</button>
-            <button class="crate-btn-ghost" id="sc-fin-m3u" type="button">导出 .m3u8</button>
-            <button class="crate-btn-link" id="sc-fin-crate" type="button">打开唱片架 →</button>
+            <button class="crate-btn-play" id="sc-fin-poster" type="button">${htmlMsg("showcase-details.055")}</button>
+            <button class="crate-btn-ghost" id="sc-fin-play-all" type="button">${htmlMsg("showcase-details.056", (d.highlight_tracks || []).length)}</button>
+            <button class="crate-btn-ghost" id="sc-fin-m3u" type="button">${htmlMsg("showcase-details.057")}</button>
+            <button class="crate-btn-link" id="sc-fin-crate" type="button">${htmlMsg("showcase-details.058")}</button>
           </div>
         </div>
       `;
@@ -483,8 +476,8 @@ export class ChapterDetails {
           </div>
           <p class="sc-ct-summary">${esc(card.summary || "")}</p>
           <div class="sc-ct-foot">
-            <span class="dim" style="font-size:11.5px;">点击封面对比试听</span>
-            <button class="crate-btn-link" data-sc-bridge-a="${card.track_a.id}" data-sc-bridge-b="${card.track_b.id}" type="button">看桥梁 →</button>
+            <span class="dim" style="font-size:11.5px;">${htmlMsg("showcase-details.036")}</span>
+            <button class="crate-btn-link" data-sc-bridge-a="${card.track_a.id}" data-sc-bridge-b="${card.track_b.id}" type="button">${htmlMsg("showcase-details.059")}</button>
           </div>
         </div>
       `;
@@ -505,21 +498,20 @@ export class ChapterDetails {
               <p class="sc-duel-desc" style="margin-top:0;">${esc(tr.liner_note || "")}</p>
               <div class="sc-duel-axes" style="margin-top:14px;">${renderMoodAxes(tr.mood_axes || [])}</div>
               <div class="sc-card-acts">
-                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(card.kicker)}" data-idle-label="试听" type="button"><span class="sc-play-lbl">试听</span></button>
-                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">完整播</button>
-                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">漫游 →</button>
+                <button class="crate-btn-play" data-sc-play-btn="${tr.id}" data-sc-ctx="${esc(card.kicker)}" data-idle-label="${htmlMsg("audition.002")}" type="button"><span class="sc-play-lbl">${htmlMsg("audition.002")}</span></button>
+                <button class="crate-btn-ghost" data-sc-full-play="${tr.id}" type="button">${htmlMsg("showcase.022")}</button>
+                <button class="crate-btn-link" data-sc-roam="${tr.id}" type="button">${htmlMsg("showcase-details.003")}</button>
               </div>
             </div>
           </div>
-          ${
-            card.companions?.length
+          ${card.companions?.length
               ? `<div class="sc-deep-comps">
-                   <div class="crate-sec-label">相似曲目</div>
+                   <div class="crate-sec-label">${htmlMsg("showcase-details.061")}</div>
                    <div class="sc-deep-comp-row">
                      ${card.companions
                        .map(
                          (c) => `
-                         <button class="sc-obs-sample" type="button" data-sc-play-track="${c.track.id}" data-sc-ctx="伴生 · ${esc(c.reason)}" title="试听《${esc(c.track.title)}》">
+                         <button class="sc-obs-sample" type="button" data-sc-play-track="${c.track.id}" data-sc-ctx="${htmlMsg("showcase-details.060", esc(c.reason))}" title="${htmlMsg("inspector.007", esc(c.track.title))}">
                            <img src="${esc(c.track.cover_url)}" alt="" loading="lazy" />
                            <span>${esc(c.track.title)} · <em class="dim">${esc(c.reason)}</em></span>
                          </button>
@@ -528,8 +520,7 @@ export class ChapterDetails {
                        .join("")}
                    </div>
                  </div>`
-              : ""
-          }
+              : ""}
         </div>
       `;
     } else if (card.kind === "mini_bridge" && card.bridge) {
@@ -547,18 +538,16 @@ export class ChapterDetails {
               const edge = br.edges?.[sIdx];
               return `
                 <div class="sc-bridge-stop">
-                  ${this._vinylThumbHtml(st, { size: "sm", badge: sIdx === 0 ? "起点" : sIdx === br.steps.length - 1 ? "终点" : `第 ${sIdx + 1} 站`, ctxLabel: card.kicker })}
+                  ${this._vinylThumbHtml(st, { size: "sm", badge: sIdx === 0 ? trText("bridge.013") : sIdx === br.steps.length - 1 ? trText("bridge.014") : trText("showcase-details.062", sIdx + 1), ctxLabel: card.kicker })}
                   <div class="sc-bs-title">${esc(st.title)}</div>
                   <div class="sc-bs-art">${esc(st.artist)}</div>
                 </div>
-                ${
-                  edge
+                ${edge
                     ? `<div class="sc-bridge-link">
                          <span class="sc-bl-line"></span>
-                         <span class="sc-bl-reason">${esc(edge.short_reason || "过渡")}</span>
+                         <span class="sc-bl-reason">${esc(edge.short_reason || trText("showcase-details.063"))}</span>
                        </div>`
-                    : ""
-                }
+                    : ""}
               `;
             })
             .join("")}
@@ -654,8 +643,8 @@ export class ChapterDetails {
       ctx.fillText(label, mx + 12, my + 4);
     };
 
-    if (highlightAnchor) drawMarker(highlightAnchor, ct.accent, "中心");
-    if (highlightOutlier) drawMarker(highlightOutlier, ct.dark ? "#e36464" : "#d14747", "孤本");
+    if (highlightAnchor) drawMarker(highlightAnchor, ct.accent, trText("showcase-details.064"));
+    if (highlightOutlier) drawMarker(highlightOutlier, ct.dark ? "#e36464" : "#d14747", trText("showcase-details.065"));
   }
 
   _drawEVCanvas(canvas, points) {

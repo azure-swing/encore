@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { api, downloadExport, esc, toast } from "./utils.js";
 import { loading } from "./motion.js";
 import { audition } from "./audition.js";
@@ -73,7 +74,7 @@ export class BridgeView {
         this.src = presetSrc || pair.src;
         this.dst = pair.dst.id === this.src.id ? pair.src : pair.dst;
       } catch {
-        if (request === this.request) this.render("选择两首不同的歌，或在曲库里多分析几首歌。");
+        if (request === this.request) this.render(trText("bridge.001"));
         return;
       }
     }
@@ -90,7 +91,7 @@ export class BridgeView {
     const request = ++this.request;
     this._loading();
     if (!this.src || !this.dst || this.src.id === this.dst.id) {
-      this.render("请为起点和终点选择两首不同的歌。");
+      this.render(trText("bridge.002"));
       return;
     }
     try {
@@ -106,13 +107,13 @@ export class BridgeView {
       this.hop = 0;
       this.render();
     } catch {
-      if (request === this.request) this.render("暂时找不到合适的路线，换一首歌试试。");
+      if (request === this.request) this.render(trText("bridge.003"));
     }
   }
 
   _endpoint(key, label, t) {
-    return `<button id="pick-${key}" type="button" title="更换${label}${t ? ` · ${esc(t.title)} / ${esc(t.artist)}` : ""}">
-      <span>${label}</span><strong>${esc(t?.title || "选择歌曲")}</strong>
+    return `<button id="pick-${key}" type="button" title="${htmlMsg("bridge.005", label, t ? ` · ${esc(t.title)} / ${esc(t.artist)}` : "")}">
+      <span>${label}</span><strong>${esc(t?.title || trText("bridge.004"))}</strong>
       <svg viewBox="0 0 20 20" width="14" height="14" stroke="currentColor" stroke-width="1.5" fill="none"><path d="m5 8 5 5 5-5"/></svg>
     </button>`;
   }
@@ -129,20 +130,20 @@ export class BridgeView {
           </svg>
           ${r.steps.map((t, i) => `<button class="route-node" type="button" data-point="${i}" ${points[i].bpm ? "data-beat" : ""}
             style="left:${points[i].u * 100}%;top:${points[i].y}%;--lean:${i % 2 ? 5 : -5}deg;--delay:${Math.min(i, 9) * 42}ms;--beat:${points[i].bpm ? Math.round(60000 / points[i].bpm) : 0}ms"
-            title="${esc(t.title)} · ${esc(t.artist)}" aria-label="第 ${i+1} 首 ${esc(t.title)}，查看过渡">
+            title="${esc(t.title)} · ${esc(t.artist)}" aria-label="${htmlMsg("bridge.006", i+1, esc(t.title))}">
             <span class="route-cover"><img src="${esc(t.cover_url)}" alt=""><i></i></span>
             <span class="route-tempo mono">${points[i].bpm ? Math.round(points[i].bpm) : "—"}</span>
           </button>`).join("")}
         </div>
       </div>
       <div class="route-foot">
-        <span class="route-key"><i></i> ${points.some(p => p.bpm) ? "相对速度 · BPM" : "过渡路线"}</span>
+        <span class="route-key"><i></i> ${points.some(p => p.bpm) ? trText("bridge.007") : trText("bridge.008")}</span>
         <div class="route-stepper">
-          <button id="hop-back" aria-label="前一段">←</button>
+          <button id="hop-back" aria-label="${htmlMsg("bridge.009")}">←</button>
           <span id="route-marker" class="mono"></span>
-          <button id="hop-next" aria-label="后一段">→</button>
+          <button id="hop-next" aria-label="${htmlMsg("bridge.010")}">→</button>
         </div>
-        <span class="route-hint">${n} 首歌　·　起终点相似度 ${Math.round(r.direct_similarity * 100)}%</span>
+        <span class="route-hint">${htmlMsg("bridge.011", n, Math.round(r.direct_similarity * 100))}</span>
       </div>
     </div>
     <section class="bridge-detail" aria-live="polite"></section>`;
@@ -154,26 +155,26 @@ export class BridgeView {
     this.releaseArtwork = null;
     this.root.innerHTML = `<div class="bridge-page">
       <header class="bridge-head">
-        <h1><i lang="en" aria-hidden="true">Bridge</i><span>音乐桥梁</span></h1>
+        <h1><i lang="en" aria-hidden="true">Bridge</i><span>${htmlMsg("index.011")}</span></h1>
         <div class="bridge-actions">
-          <button id="bridge-random-btn"><svg viewBox="0 0 24 24"><path d="M3 5h2c5 0 8 14 13 14h3m-3-3 3 3-3 3M3 19h2c2 0 3-2 5-5m4-5c1-2 2-4 5-4h2m-3-3 3 3-3 3"/></svg>随机一对</button>
-          <button id="bridge-alt-btn" ${r && r.steps.length > 2 ? "" : "disabled"}><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>换条路</button>
-          <button id="bridge-play-btn" ${r ? "" : "disabled"}>连播整条路线</button>
+          <button id="bridge-random-btn"><svg viewBox="0 0 24 24"><path d="M3 5h2c5 0 8 14 13 14h3m-3-3 3 3-3 3M3 19h2c2 0 3-2 5-5m4-5c1-2 2-4 5-4h2m-3-3 3 3-3 3"/></svg>${htmlMsg("bridge.020")}</button>
+          <button id="bridge-alt-btn" ${r && r.steps.length > 2 ? "" : "disabled"}><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>${htmlMsg("bridge.021")}</button>
+          <button id="bridge-play-btn" ${r ? "" : "disabled"}>${htmlMsg("bridge.022")}</button>
         </div>
       </header>
-      ${this.activePlaylist ? `<p class="q-scope">当前歌单 · ${esc(this.activePlaylist.name)}</p>` : ""}
+      ${this.activePlaylist ? `<p class="q-scope">${htmlMsg("bridge.012", esc(this.activePlaylist.name))}</p>` : ""}
       <div class="bridge-picker">
-        ${this._endpoint("src", "起点", this.src)}
-        <button id="bridge-swap" title="交换起终点" aria-label="交换起终点">⇄</button>
-        ${this._endpoint("dst", "终点", this.dst)}
-        <button id="bridge-artist-toggle" aria-pressed="${this.avoidSameArtist}">避开同歌手</button>
+        ${this._endpoint("src", trText("bridge.013"), this.src)}
+        <button id="bridge-swap" title="${htmlMsg("bridge.019")}" aria-label="${htmlMsg("bridge.019")}">⇄</button>
+        ${this._endpoint("dst", trText("bridge.014"), this.dst)}
+        <button id="bridge-artist-toggle" aria-pressed="${this.avoidSameArtist}">${htmlMsg("bridge.023")}</button>
       </div>
       ${r ? this._route() : message ? `<p class="bridge-empty" role="status">${esc(message)}</p>`
-        : loading("正在寻找两首歌之间的路线…", "bridge")}
+        : loading(trText("bridge.015"), "bridge")}
       ${r ? `<footer class="bridge-tools">
-        <button id="bridge-map">在星图查看 ↗</button>
-        <button id="bridge-export-png">导出分享卡片</button>
-        <button id="bridge-export-m3u">导出 M3U</button>
+        <button id="bridge-map">${htmlMsg("bridge.016")}</button>
+        <button id="bridge-export-png">${htmlMsg("bridge.017")}</button>
+        <button id="bridge-export-m3u">${htmlMsg("bridge.018")}</button>
       </footer>` : ""}
     </div>`;
     if (r) {
@@ -188,15 +189,15 @@ export class BridgeView {
 
   _song(t, index, side) {
     return `<div class="bridge-song">
-      <button data-play-idx="${index}" title="播放整首" aria-label="播放《${esc(t.title)}》">
+      <button data-play-idx="${index}" title="${htmlMsg("inspector.015")}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
         <img alt="" src="${esc(t.cover_url)}">
       </button>
       <div><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span>
         <div class="bridge-song-actions">
-          <button data-sample="${index}" data-audition="${t.id}" title="对照试听约 12 秒">
-            <i class="sample-glyph"></i> ${side} <span data-audition-label>试听</span>
+          <button data-sample="${index}" data-audition="${t.id}" title="${htmlMsg("bridge.024")}">
+            <i class="sample-glyph"></i> ${side} <span data-audition-label>${htmlMsg("audition.002")}</span>
           </button>
-          <button data-roam-id="${t.id}">漫游</button>
+          <button data-roam-id="${t.id}">${htmlMsg("index.010")}</button>
           ${this.selection.button(t)}
         </div>
       </div>
@@ -222,14 +223,14 @@ export class BridgeView {
     }
     this.root.querySelector("#hop-back").disabled = index === 0;
     this.root.querySelector("#hop-next").disabled = index === r.hops.length - 1;
-    this.root.querySelector("#route-marker").textContent = `过渡  ${String(index + 1).padStart(2, "0")} / ${String(r.hops.length).padStart(2, "0")}`;
+    this.root.querySelector("#route-marker").textContent = trText("bridge.025", String(index + 1).padStart(2, "0"), String(r.hops.length).padStart(2, "0"));
     this.root.querySelector(".bridge-detail").innerHTML = `
       ${this._song(r.steps[index], index, "A")}
       <div class="bridge-listen">
         <div class="bridge-common"><span></span><h2>${esc(common)}</h2><span></span></div>
         ${change ? `<div class="bridge-measure">${esc(change.label)}　<b class="mono">${change.a.toFixed(1)} → ${change.b.toFixed(1)}</b></div>` : ""}
         <details class="bridge-reason">
-          <summary>这两首怎么连起来的？</summary>
+          <summary>${htmlMsg("bridge.026")}</summary>
           <p>${esc(cue)}</p>
           ${cue !== ex.summary && ex.summary ? `<p>${esc(ex.summary)}</p>` : ""}
         </details>
@@ -249,7 +250,7 @@ export class BridgeView {
     const playButton = this.root.querySelector("#bridge-play-btn");
     playButton.classList.toggle("is-playing", inQueue && player.isMainPlaying());
     playButton.textContent = inQueue
-      ? (player.isMainPlaying() ? "暂停路线" : "继续连播") : "连播整条路线";
+      ? (player.isMainPlaying() ? trText("bridge.027") : trText("bridge.028")) : trText("bridge.022");
   }
 
   _activate(btn) {
@@ -261,7 +262,7 @@ export class BridgeView {
         this[key] = track;
         this.alt = 0;
         this.compute();
-      }, key === "src" ? "选择桥梁起点…" : "选择桥梁终点…");
+      }, key === "src" ? trText("bridge.029") : trText("bridge.030"));
     } else if (btn.id === "bridge-swap") {
       [this.src, this.dst] = [this.dst, this.src];
       this.alt = 0;
@@ -311,7 +312,7 @@ export class BridgeView {
 
     ctx.fillStyle = ct.accent;
     ctx.font = '600 12px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
-    ctx.fillText("ENCORE · 音乐桥梁", 56, 54);
+    ctx.fillText(trText("bridge.031"), 56, 54);
 
     ctx.fillStyle = ct.ink;
     ctx.font = '700 28px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
@@ -319,7 +320,7 @@ export class BridgeView {
 
     ctx.fillStyle = ct.inkSoft;
     ctx.font = '14px "HarmonyOS Sans SC", "PingFang SC", sans-serif';
-    ctx.fillText(`共 ${r.hop_count} 步过渡 · 两首歌直接听感相似度 ${Math.round(r.direct_similarity * 100)}%`, 56, 124);
+    ctx.fillText(trText("bridge.032", r.hop_count, Math.round(r.direct_similarity * 100)), 56, 124);
 
     r.steps.forEach((step, idx) => {
       const y = 160 + idx * rowH;
@@ -365,6 +366,6 @@ export class BridgeView {
     a.href = canvas.toDataURL("image/png");
     a.download = `encore_bridge_${r.src.id}_${r.dst.id}.png`;
     a.click();
-    toast("已导出桥梁分享卡片 PNG");
+    toast(trText("bridge.033"));
   }
 }

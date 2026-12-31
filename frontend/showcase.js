@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 /** Interactive, reversible performance of a library or playlist. */
 import { api, downloadExport, esc } from "./utils.js";
 import { player } from "./player.js";
@@ -94,7 +95,7 @@ export class ShowcaseView {
     }
     this.invalidate();
     const request = this.request = new AbortController();
-    this.root.innerHTML = `<div class="al-loading" role="status">${icon("wave", 32)}正在编排声音年鉴…</div>`;
+    this.root.innerHTML = `<div class="al-loading" role="status">${htmlMsg("showcase.001", icon("wave", 32))}</div>`;
     const params = new URLSearchParams();
     if (this.playlistId) params.set("playlist_id", this.playlistId);
     if (this.seed) params.set("seed", this.seed);
@@ -149,18 +150,18 @@ export class ShowcaseView {
 
   _empty(failed = false) {
     const playlist = this.playlistId !== null;
-    const title = failed ? "声音年鉴加载失败" : playlist ? "这张歌单还没有可分析的曲目" : "还没有可总结的曲目";
+    const title = failed ? trText("showcase.002") : playlist ? trText("showcase.003") : trText("showcase.004");
     this.root.innerHTML = `
       <div class="sc-page sc-empty">
         <div class="crate-empty-inner">
-          <div class="crate-empty-eyebrow">ENCORE · 声音年鉴</div>
+          <div class="crate-empty-eyebrow">${htmlMsg("showcase.007")}</div>
           <h2 class="crate-empty-title">${title}</h2>
-          <p class="crate-empty-desc">${failed ? "请检查本地查看器连接后重试。" : "在曲库管理中完成扫描与分析，就能听到你的声音年鉴。"}</p>
+          <p class="crate-empty-desc">${failed ? trText("showcase.005") : trText("showcase.006")}</p>
           <div class="crate-empty-actions">
-            ${failed ? '<button class="btn primary sm" data-act="retry">重试</button>' : ""}
-            ${playlist ? '<button class="btn ghost sm" data-act="library">返回全部曲库</button>' : ""}
-            <button class="btn ghost sm" data-act="settings">前往设置</button>
-            <button class="btn primary sm" data-act="manage">打开曲库管理</button>
+            ${failed ? `<button class="btn primary sm" data-act="retry">${htmlMsg("manage.037")}</button>` : ""}
+            ${playlist ? `<button class="btn ghost sm" data-act="library">${htmlMsg("discovery.006")}</button>` : ""}
+            <button class="btn ghost sm" data-act="settings">${htmlMsg("crate.010")}</button>
+            <button class="btn primary sm" data-act="manage">${htmlMsg("crate.011")}</button>
           </div>
         </div>
       </div>`;
@@ -322,7 +323,7 @@ export class ShowcaseView {
   _skipAudio() {
     this._stopClock();
     player.stopAmbientPreview({ fade: false });
-    this._notice("这段音频未能播放，画面将继续");
+    this._notice(trText("showcase.008"));
   }
 
   _pause(fade = true) {
@@ -410,11 +411,11 @@ export class ShowcaseView {
     const cover = this.index < 0;
     this.stage.classList.toggle("is-running", this.running);
     this._glyph("toggle", this.running ? "pause" : part.recap ? "replay" : "play",
-      this.running ? "暂停年鉴" : part.recap ? "重新播放" : "播放年鉴");
-    this._glyph("sound", this.muted ? "mute" : "sound", this.muted ? "开启声音" : "静音");
+      this.running ? trText("showcase.009") : part.recap ? trText("showcase.010") : trText("showcase.011"));
+    this._glyph("sound", this.muted ? "mute" : "sound", this.muted ? trText("showcase.012") : trText("showcase.013"));
     const { topic, parts } = this.scene.chapter;
-    this._glyph("prev", "prev", topic && !this.index ? "返回全部主题" : "上一段（←）");
-    this._glyph("next", "next", topic && this.index === parts.length - 1 ? "返回全部主题" : "下一段（→）");
+    this._glyph("prev", "prev", topic && !this.index ? trText("showcase.014") : trText("showcase.015"));
+    this._glyph("next", "next", topic && this.index === parts.length - 1 ? trText("showcase.014") : trText("showcase.016"));
     this.stage.querySelector('[data-act="prev"]').disabled = cover;
     this.stage.querySelector('[data-act="next"]').hidden = !!part.recap;
     const more = this.stage.querySelector('[data-act="more"]');
@@ -435,7 +436,7 @@ export class ShowcaseView {
     this.needsResize = true;
     this.stage.classList.toggle("al-still", reduced);
     const btn = this.stage.querySelector('[data-act="motion"]');
-    btn.textContent = reduced ? "启用动态效果" : "减少动态效果";
+    btn.textContent = reduced ? trText("showcase.017") : trText("showcase.018");
     if (reduced) {
       this.paperFade?.cancel();
       this.sleeves.finish();
@@ -455,7 +456,7 @@ export class ShowcaseView {
   _expand(expanded) {
     if (!this.stage) return;
     document.body.classList.toggle("al-expanded", expanded);
-    this._glyph("expand", expanded ? "exit" : "enter", expanded ? "退出沉浸模式" : "进入沉浸模式");
+    this._glyph("expand", expanded ? "exit" : "enter", expanded ? trText("showcase.019") : trText("showcase.020"));
   }
 
   _menu(open) {
@@ -623,7 +624,7 @@ export class ShowcaseView {
       btn.classList.toggle("is-playing", active);
       btn.setAttribute("aria-pressed", String(active));
       const label = btn.querySelector(".sc-play-lbl");
-      if (label) label.textContent = active ? "停止试听" : "试听";
+      if (label) label.textContent = active ? trText("showcase.021") : trText("audition.002");
     });
     const bar = this.dialog.querySelector("#sc-ambient-pill");
     const track = player.isAmbientPlaying() ? player.previewTrack : null;
@@ -632,8 +633,8 @@ export class ShowcaseView {
       <span class="sc-amb-eq" aria-hidden="true"><i></i><i></i><i></i></span>
       <img class="sc-amb-cover" src="${esc(track.cover_url)}" alt="" />
       <div class="sc-amb-meta"><div class="sc-amb-title">${esc(track.title)} · ${esc(track.artist)}</div></div>
-      <button class="sc-amb-btn" type="button" data-sc-full-play="${track.id}">完整播</button>
-      <button class="sc-amb-close" type="button" data-sc-play-track="${track.id}" aria-label="停止试听">×</button>` : "";
+      <button class="sc-amb-btn" type="button" data-sc-full-play="${track.id}">${htmlMsg("showcase.022")}</button>
+      <button class="sc-amb-close" type="button" data-sc-play-track="${track.id}" aria-label="${htmlMsg("showcase.021")}">×</button>` : "";
   }
 
   _detailAction(btn) {
@@ -692,11 +693,11 @@ export class ShowcaseView {
     const { topic } = from.chapter;
     if (!topic || this.morePending) return;
     if (topic.selected + 1 === topic.groups.length && !this.noMore && this._hasMore(topic)) {
-      this._notice("正在寻找另一组声音…");
+      this._notice(trText("showcase.023"));
       await this._loadExamples();
       if (!this.visible || this.scene !== from || this.blocked) return;
     }
-    if (topic.groups.length < 2) return this._notice("暂时没有其他例子");
+    if (topic.groups.length < 2) return this._notice(trText("showcase.024"));
     this._notice("");
     topic.selected = (topic.selected + 1) % topic.groups.length;
     this._explore(topic.id);

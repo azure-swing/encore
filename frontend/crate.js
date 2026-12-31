@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
 import { bindFavorite, toggleFavorite } from "./favorites.js";
 import { onTrackSaved } from "./track-notes.js";
@@ -178,7 +179,7 @@ export class CrateView {
     clearTimeout(this.autoNeedleTimer);
     clearTimeout(this.relatedTimer);
     this.railObserver?.disconnect();
-    if (!this.payload) this.root.innerHTML = loading("正在挑选唱片…", "record");
+    if (!this.payload) this.root.innerHTML = loading(trText("discovery.005"), "record");
     const params = new URLSearchParams({ shelf: this.shelf, offset: "0", limit: "32" });
     if (this.shelfId) params.set("shelf_id", this.shelfId);
     if (this.playlistScope && (this.shelf === "all" || this.shelf === "curated")) {
@@ -210,9 +211,9 @@ export class CrateView {
       if (request !== this.fetchId) return;
       this.payload = null;
       this.records = [];
-      this.root.innerHTML = '<div class="empty-folio" role="alert"><h2 class="empty-folio-title">暂时无法打开唱片架</h2><button class="btn sm">重试</button></div>';
+      this.root.innerHTML = `<div class="empty-folio" role="alert"><h2 class="empty-folio-title">${htmlMsg("crate.001")}</h2><button class="btn sm">${htmlMsg("manage.037")}</button></div>`;
       this.root.querySelector("button").onclick = () => this._fetchCrate();
-      toast("加载唱片架失败：" + err.message);
+      toast(trText("crate.002") + err.message);
     }
   }
 
@@ -382,13 +383,13 @@ export class CrateView {
     const existing = this.records.findIndex((r) => r.id === rec.id);
     if (existing >= 0) {
       this.goTo(existing);
-      toast(`已抽出《${rec.title}》`);
+      toast(trText("crate.003", rec.title));
       return;
     }
     const insertAt = Math.min(this.records.length, this.activeIdx + 1);
     this.records.splice(insertAt, 0, rec);
     this.goTo(insertAt);
-    toast(`已将《${rec.title}》抽入当前唱片栈`);
+    toast(trText("crate.004", rec.title));
   }
 
   _preloadNeighborCovers() {
@@ -463,22 +464,18 @@ export class CrateView {
       this.root.innerHTML = `
         <div class="crate-page crate-empty-page">
           <div class="crate-empty-inner">
-            <div class="crate-empty-eyebrow">ENCORE · 唱片架</div>
-            <h2 class="crate-empty-title">${d?.shelf === "favorites" ? "收藏与手记还是空的" : "唱片架尚未陈列曲目"}</h2>
+            <div class="crate-empty-eyebrow">${htmlMsg("crate.012")}</div>
+            <h2 class="crate-empty-title">${d?.shelf === "favorites" ? trText("crate.005") : trText("crate.006")}</h2>
             <p class="crate-empty-desc">
-              ${
-                d?.shelf === "favorites"
-                  ? "点亮红心、标记重要或写一句手记，唱片就会出现在这里。"
-                  : "先扫描本地音乐文件夹，唱片架就会显示你的音乐。分析听感标签后，还能按风格翻找。"
-              }
+              ${d?.shelf === "favorites"
+                  ? trText("crate.007")
+                  : trText("crate.008")}
             </p>
             <div class="crate-empty-actions">
-              ${
-                d?.shelf === "favorites"
-                  ? `<button class="btn primary sm" id="crate-back-curated">回到全库翻箱</button>`
-                  : `<button class="btn ghost sm" id="crate-empty-settings">前往设置</button>
-                     <button class="btn primary sm" id="crate-empty-manage">打开曲库管理</button>`
-              }
+              ${d?.shelf === "favorites"
+                  ? `<button class="btn primary sm" id="crate-back-curated">${htmlMsg("crate.009")}</button>`
+                  : `<button class="btn ghost sm" id="crate-empty-settings">${htmlMsg("crate.010")}</button>
+                     <button class="btn primary sm" id="crate-empty-manage">${htmlMsg("crate.011")}</button>`}
             </div>
           </div>
         </div>
@@ -509,8 +506,8 @@ export class CrateView {
         <!-- Top Minimal Shelf Dividers Rail -->
         <header class="crate-topbar">
           <div class="crate-shelves">
-          <button class="crate-rail-step" type="button" aria-label="向前浏览分类" hidden>‹</button>
-          <div class="crate-rail" id="crate-rail" role="tablist" aria-label="唱片分类箱">
+          <button class="crate-rail-step" type="button" aria-label="${htmlMsg("crate.014")}" hidden>‹</button>
+          <div class="crate-rail" id="crate-rail" role="tablist" aria-label="${htmlMsg("crate.015")}">
             ${shelves
               .map((sh) => {
                 const active = scope ? sh.kind === "playlist" && sh.id === String(scope.id)
@@ -533,19 +530,19 @@ export class CrateView {
               })
               .join("")}
           </div>
-          <button class="crate-rail-step" type="button" aria-label="向后浏览分类" hidden>›</button>
+          <button class="crate-rail-step" type="button" aria-label="${htmlMsg("crate.016")}" hidden>›</button>
           </div>
 
           <div class="crate-top-actions">
-            <button class="crate-util-btn ${this.autoNeedle ? "active" : ""}" id="crate-autoneedle-btn" type="button" title="开启后，翻停唱片片刻即自动柔音试听副歌">
+            <button class="crate-util-btn ${this.autoNeedle ? "active" : ""}" id="crate-autoneedle-btn" type="button" title="${htmlMsg("crate.017")}">
               <span class="crate-dot-ind"></span>
-              <span>翻停试听</span>
+              <span>${htmlMsg("crate.022")}</span>
             </button>
-            <button class="crate-util-btn" id="crate-reshuffle-btn" type="button" title="随机重排当前唱片箱顺序">
-              <span>随机换序</span>
+            <button class="crate-util-btn" id="crate-reshuffle-btn" type="button" title="${htmlMsg("crate.018")}">
+              <span>${htmlMsg("crate.023")}</span>
             </button>
-            <button class="crate-util-btn" id="crate-goto-showcase-btn" type="button" title="打开曲库整体声音年鉴">
-              <span>声音年鉴 →</span>
+            <button class="crate-util-btn" id="crate-goto-showcase-btn" type="button" title="${htmlMsg("crate.019")}">
+              <span>${htmlMsg("crate.024")}</span>
             </button>
             ${this.selection.trigger("crate-bag-btn")}
           </div>
@@ -555,23 +552,23 @@ export class CrateView {
           <div class="crate-left" id="crate-left">
             <div class="crate-gallery-light" id="crate-gallery-light" aria-hidden="true"></div>
             <div class="crate-colophon">
-              <div class="crate-wordmark"><i lang="en">Crate</i> 唱片架</div>
+              <div class="crate-wordmark"><i lang="en">Crate</i> ${htmlMsg("index.008")}</div>
               <div class="crate-summary">
                 <div class="crate-colophon-title">${esc(s.title || "")}${s.persona_title ? ` · ${esc(s.persona_title)}` : ""}</div>
                 <div class="crate-colophon-stats tnum">
                   ${esc(s.subtitle || "")}
-                  ${s.avg_bpm ? ` · 中位 ${s.avg_bpm} BPM` : ""}
+                  ${s.avg_bpm ? trText("crate.013", s.avg_bpm) : ""}
                   ${s.dispersion_label ? ` · ${esc(s.dispersion_label)}` : ""}
                 </div>
               </div>
             </div>
             <div class="crate-deck-wrap" id="crate-deck-wrap">
-              <div class="crate-deck" id="crate-deck" aria-label="唱片叠层"></div>
+              <div class="crate-deck" id="crate-deck" aria-label="${htmlMsg("crate.020")}"></div>
             </div>
             <div class="crate-scrubber-block" id="crate-scrubber-block"></div>
           </div>
 
-          <aside class="crate-notes" id="crate-notes" aria-label="唱片内页说明"></aside>
+          <aside class="crate-notes" id="crate-notes" aria-label="${htmlMsg("crate.021")}"></aside>
         </div>
 
       </div>
@@ -633,13 +630,13 @@ export class CrateView {
     this.root.querySelector("#crate-autoneedle-btn")?.addEventListener("click", (e) => {
       this.autoNeedle = !this.autoNeedle;
       e.currentTarget.classList.toggle("active", this.autoNeedle);
-      toast(this.autoNeedle ? "已开启翻停自动落针副歌" : "已切换为手动点播");
+      toast(this.autoNeedle ? trText("crate.025") : trText("crate.026"));
     });
 
     this.root.querySelector("#crate-reshuffle-btn")?.addEventListener("click", () => {
       this.seed = String(Date.now());
       this._fetchCrate();
-      toast("已重新洗牌当前唱片箱");
+      toast(trText("crate.027"));
     });
 
     this.root.querySelector("#crate-goto-showcase-btn")?.addEventListener("click", () => {
@@ -758,7 +755,7 @@ export class CrateView {
           class="crate-sleeve is-behind"
           data-goto-idx="${idx}"
           style="--s-y:${yOff}%;--s-turn:${d % 2 ? d * .67 : d * -.63}deg;--s-scale:${scale};--s-scrim:${scrim};z-index:${20 - d};"
-          title="翻至《${esc(r.title)}》— ${esc(r.artist)}"
+          title="${htmlMsg("crate.028", esc(r.title), esc(r.artist))}"
         >
           <div class="crate-jacket">
             <img src="${esc(r.cover_url)}" alt="${esc(r.title)}" decoding="async" />
@@ -794,24 +791,20 @@ export class CrateView {
           </div>
         </div>
 
-        <div class="crate-jacket" title="${playing ? "点击暂停" : "点击落针试听"}">
+        <div class="crate-jacket" title="${playing ? trText("crate.029") : trText("crate.030")}">
           <img src="${esc(rec.cover_url)}" alt="${esc(rec.title)}" draggable="false" />
           <div class="crate-jacket-spine" aria-hidden="true"></div>
           <div class="crate-jacket-sheen" aria-hidden="true"></div>
-          ${
-            obiText
+          ${obiText
               ? `<div class="crate-obi">
                    <span class="crate-obi-no tnum">${esc(rec.curation?.catalog_no || "")}</span>
                    <span class="crate-obi-txt">${esc(obiText)}</span>
                  </div>`
-              : ""
-          }
+              : ""}
           <div class="crate-play-cue ${playing ? "is-playing" : ""}" aria-hidden="true">
-            ${
-              playing
+            ${playing
                 ? `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>`
-                : `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`
-            }
+                : `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`}
           </div>
         </div>
       </div>
@@ -856,14 +849,12 @@ export class CrateView {
     const chorusPct = hasChorus ? Math.max(4, Math.min(94, (rec.chorus_start_sec / dur) * 100)) : null;
 
     block.innerHTML = `
-      <div class="crate-groove-rail" id="crate-groove-rail" title="点击音槽跳转进度">
+      <div class="crate-groove-rail" id="crate-groove-rail" title="${htmlMsg("crate.032")}">
         <div class="crate-groove-track">
           <div class="crate-groove-fill" id="crate-groove-fill"></div>
-          ${
-            chorusPct !== null
-              ? `<button class="crate-chorus-mark" id="crate-chorus-mark" type="button" style="left:${chorusPct.toFixed(2)}%" title="副歌落点 ${fmtTime(rec.chorus_start_sec)} — 点击直达副歌"></button>`
-              : ""
-          }
+          ${chorusPct !== null
+              ? `<button class="crate-chorus-mark" id="crate-chorus-mark" type="button" style="left:${chorusPct.toFixed(2)}%" title="${htmlMsg("crate.031", fmtTime(rec.chorus_start_sec))}"></button>`
+              : ""}
         </div>
       </div>
       <div class="crate-deck-bar">
@@ -874,9 +865,9 @@ export class CrateView {
           <span class="crate-deck-time" id="crate-deck-time">0:00 / ${fmtTime(dur)}</span>
         </div>
         <div class="crate-deck-nav">
-          <span class="crate-hint-lbl">滚轮或 ↑↓ 翻片</span>
-          <button class="crate-nav-btn" id="crate-prev-btn" type="button" ${this.activeIdx === 0 ? "disabled" : ""} title="上一张 (↑)">‹</button>
-          <button class="crate-nav-btn" id="crate-next-btn" type="button" ${!this.hasMore && this.shelf !== "all" && this.activeIdx >= this.records.length - 1 ? "disabled" : ""} title="下一张 (↓)">›</button>
+          <span class="crate-hint-lbl">${htmlMsg("crate.035")}</span>
+          <button class="crate-nav-btn" id="crate-prev-btn" type="button" ${this.activeIdx === 0 ? "disabled" : ""} title="${htmlMsg("crate.033")}">‹</button>
+          <button class="crate-nav-btn" id="crate-next-btn" type="button" ${!this.hasMore && this.shelf !== "all" && this.activeIdx >= this.records.length - 1 ? "disabled" : ""} title="${htmlMsg("crate.034")}">›</button>
         </div>
       </div>
     `;
@@ -932,8 +923,8 @@ export class CrateView {
       const playing = this.isCurrentPlayingTrack();
       const hasChorus = Boolean(rec?.chorus_start_sec && rec.chorus_start_sec > 2);
       playBtn.innerHTML = playing
-        ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span>暂停</span>`
-        : `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>${hasChorus ? "落针副歌" : "播放唱片"}</span>`;
+        ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span>${htmlMsg("discovery.033")}</span>`
+        : `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>${hasChorus ? trText("crate.036") : trText("crate.037")}</span>`;
     }
     this._syncProgressRail();
   }
@@ -983,15 +974,13 @@ export class CrateView {
       <div class="crate-notes-inner">
         <!-- Eyebrow: Catalog No / Family -->
         <div class="crate-eyebrow">
-          ${
-            rec.curation
+          ${rec.curation
               ? `<span class="crate-eyebrow-accent tnum">${esc(rec.curation.catalog_no || "")}</span>
                  <span class="crate-eyebrow-sep">·</span>
                  <span class="crate-eyebrow-kicker">${esc(rec.curation.kicker || "")}</span>
                  ${rec.curation.metric ? `<span class="crate-eyebrow-metric tnum">${esc(rec.curation.metric)}</span>` : ""}`
               : `<span class="crate-fam-dot" style="background:${rec.cluster_color}"></span>
-                 <span class="crate-eyebrow-fam">${esc(rec.cluster_name)}</span>`
-          }
+                 <span class="crate-eyebrow-fam">${esc(rec.cluster_name)}</span>`}
         </div>
 
         <!-- Title & Artist -->
@@ -1006,61 +995,52 @@ export class CrateView {
         <!-- Editorial Liner Note & Optional Personal Hand-Note -->
         <div class="crate-liner-block">
           ${rec.liner_note ? `<p class="crate-liner-text">${esc(rec.liner_note)}</p>` : ""}
-          ${
-            rec.user?.note?.trim()
-              ? `<div class="crate-hand-note"><span class="crate-hand-label">手记</span>${esc(rec.user.note.trim())}</div>`
-              : ""
-          }
-          ${
-            pair
+          ${rec.user?.note?.trim()
+              ? `<div class="crate-hand-note"><span class="crate-hand-label">${htmlMsg("crate.038")}</span>${esc(rec.user.note.trim())}</div>`
+              : ""}
+          ${pair
               ? `<button class="crate-pair-pull" id="crate-pair-pull" type="button">
                    <img src="${esc(pair.cover_url)}" alt="" />
                    <div class="crate-pair-meta">
-                     <span class="crate-pair-kicker">${esc(rec.curation?.pair_reason || "对照唱片")}</span>
+                     <span class="crate-pair-kicker">${esc(rec.curation?.pair_reason || trText("crate.039"))}</span>
                      <span class="crate-pair-title">${esc(pair.title)} — ${esc(pair.artist)}</span>
                    </div>
-                   <span class="crate-pair-go">抽到眼前 ›</span>
+                   <span class="crate-pair-go">${htmlMsg("crate.040")}</span>
                  </button>`
-              : ""
-          }
+              : ""}
         </div>
 
         <!-- Restrained Action Row -->
         <div class="crate-actions">
           <button class="crate-btn-play" id="crate-play-primary" type="button">
-            ${
-              playing
-                ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span>暂停</span>`
-                : `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>${hasChorus ? "落针副歌" : "播放唱片"}</span>`
-            }
+            ${playing
+                ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span>${htmlMsg("discovery.033")}</span>`
+                : `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>${hasChorus ? trText("crate.036") : trText("crate.037")}</span>`}
           </button>
-          ${hasChorus ? `<button class="crate-btn-ghost" id="crate-play-start" type="button">从头播</button>` : ""}
+          ${hasChorus ? `<button class="crate-btn-ghost" id="crate-play-start" type="button">${htmlMsg("crate.041")}</button>` : ""}
           ${this.selection.button(rec, true)}
-          <button class="crate-btn-icon" id="crate-fav-btn" type="button" title="收藏">
+          <button class="crate-btn-icon" id="crate-fav-btn" type="button" title="${htmlMsg("index.028")}">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
           </button>
         </div>
 
         <div class="crate-links">
-          <button class="crate-btn-link" id="crate-roam-btn" type="button" title="从这张开始星座漫游">从这里漫游 ↗</button>
-          <button class="crate-btn-link" id="crate-bridge-btn" type="button" title="以此为起点寻找音乐桥梁">找音乐桥梁 ↗</button>
+          <button class="crate-btn-link" id="crate-roam-btn" type="button" title="${htmlMsg("crate.045")}">${htmlMsg("crate.047")}</button>
+          <button class="crate-btn-link" id="crate-bridge-btn" type="button" title="${htmlMsg("crate.046")}">${htmlMsg("crate.048")}</button>
         </div>
         ${rec.mood_axes?.length || rec.rare_tags?.length || rec.top_scenes?.length
           ? `<details class="crate-analysis" ${this.analysisOpen ? "open" : ""}>
-            <summary>情绪、音色与适配场景</summary>
-            ${
-              rec.mood_axes?.length
+            <summary>${htmlMsg("crate.044")}</summary>
+            ${rec.mood_axes?.length
                 ? `<div class="crate-section">
-                     <div class="crate-sec-label">五维情绪轮廓</div>
+                     <div class="crate-sec-label">${htmlMsg("crate.042")}</div>
                      <div class="crate-axes-wrap">${renderMoodAxes(rec.mood_axes)}</div>
                    </div>`
-                : ""
-            }
+                : ""}
 
-            ${
-              rec.rare_tags?.length || rec.top_scenes?.length
+            ${rec.rare_tags?.length || rec.top_scenes?.length
                 ? `<div class="crate-section">
-                     <div class="crate-sec-label">音色特点与适配场景</div>
+                     <div class="crate-sec-label">${htmlMsg("crate.043")}</div>
                      <div class="crate-tag-row">
                        ${(rec.rare_tags || [])
                          .map(
@@ -1076,14 +1056,13 @@ export class CrateView {
                          .join("")}
                      </div>
                    </div>`
-                : ""
-            }
+                : ""}
           </details>`
           : ""}
 
         <!-- Companion Sleeves ("顺手再翻") -->
         <div class="crate-section crate-related-sec">
-          <div class="crate-sec-label">顺手再翻</div>
+          <div class="crate-sec-label">${htmlMsg("crate.049")}</div>
           <div class="crate-related-list" id="crate-related-list"></div>
         </div>
       </div>
@@ -1112,9 +1091,9 @@ export class CrateView {
           liner_note: rec.liner_note || "",
           curation: {
             role: "contrast_twin",
-            kicker: rec.curation?.kicker || "对照唱片",
+            kicker: rec.curation?.kicker || trText("crate.039"),
             catalog_no: "TWIN",
-            note: `与《${rec.title}》构成反差对照。`,
+            note: trText("crate.050", rec.title),
           },
           user: prof.user || { favorite: false, important: false, note: "" },
         });
@@ -1147,20 +1126,20 @@ export class CrateView {
     const box = this.root.querySelector("#crate-related-list");
     if (!box) return;
     if (this.relatedLoading) {
-      box.innerHTML = `<div class="crate-rel-loading">正在从架上挑出关联黑胶…</div>`;
+      box.innerHTML = `<div class="crate-rel-loading">${htmlMsg("crate.051")}</div>`;
       return;
     }
     if (!this.relatedItems.length) {
-      box.innerHTML = `<div class="crate-rel-loading">暂无更多关联唱片</div>`;
+      box.innerHTML = `<div class="crate-rel-loading">${htmlMsg("crate.052")}</div>`;
       return;
     }
     box.innerHTML = this.relatedItems
       .map(
         (item, idx) => `
-          <button class="crate-rel-card" type="button" data-rel-idx="${idx}" title="点击将《${esc(item.title)}》抽入当前栈顶">
+          <button class="crate-rel-card" type="button" data-rel-idx="${idx}" title="${htmlMsg("crate.054", esc(item.title))}">
             <img class="crate-rel-cover" src="${esc(item.cover_url)}" alt="" loading="lazy" />
             <div class="crate-rel-body">
-              <div class="crate-rel-angle">${esc(item.relation?.label || "关联")}${item.relation?.short_reason ? ` · <span>${esc(item.relation.short_reason)}</span>` : ""}</div>
+              <div class="crate-rel-angle">${esc(item.relation?.label || trText("crate.053"))}${item.relation?.short_reason ? ` · <span>${esc(item.relation.short_reason)}</span>` : ""}</div>
               <div class="crate-rel-title">${esc(item.title)}</div>
               <div class="crate-rel-artist">${esc(item.artist)}</div>
             </div>

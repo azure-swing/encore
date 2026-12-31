@@ -1,3 +1,4 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
 import { bindFavorite } from "./favorites.js";
@@ -233,13 +234,12 @@ export class RoamView {
     this.root.innerHTML = `
       <div class="roam-empty-wrap">
         <div class="roam-empty-inner">
-          <h2 class="roam-empty-title">从一张唱片开始关联漫游</h2>
+          <h2 class="roam-empty-title">${htmlMsg("roam.001")}</h2>
           <div style="display:flex;gap:10px;justify-content:center;margin:20px 0 34px;flex-wrap:wrap;">
-            <button class="btn primary" id="roam-empty-search">检索唱片</button>
-            <button class="btn ghost" id="roam-empty-rand">随机抽一张</button>
+            <button class="btn primary" id="roam-empty-search">${htmlMsg("roam.002")}</button>
+            <button class="btn ghost" id="roam-empty-rand">${htmlMsg("roam.003")}</button>
           </div>
-          ${
-            picks.length
+          ${picks.length
               ? `<div class="roam-empty-grid">
                   ${picks
                     .map(
@@ -253,8 +253,7 @@ export class RoamView {
                     )
                     .join("")}
                 </div>`
-              : ""
-          }
+              : ""}
         </div>
       </div>
     `;
@@ -272,7 +271,7 @@ export class RoamView {
       if (l.id === "vector") return track?.has_embedding !== false && this.meta.stats.embedded_count > 1;
       return l.id === "hybrid" || track?.has_tags !== false;
     }).map(l => l.id === "hybrid" && track?.has_tags === false && !track?.has_embedding
-      ? { ...l, label: "本地漫游", desc: "按专辑、艺人、文件夹和曲长寻找下一首" } : l);
+      ? { ...l, label: trText("roam.004"), desc: trText("roam.005") } : l);
   }
 
   _lensInfo() {
@@ -282,7 +281,7 @@ export class RoamView {
 
   render() {
     if (!this.data) {
-      this.root.innerHTML = loading("正在寻找相近的歌曲…", "orbit");
+      this.root.innerHTML = loading(trText("roam.006"), "orbit");
       return;
     }
     const { center, neighbors } = this.data;
@@ -295,15 +294,15 @@ export class RoamView {
           <div class="roam-stage" id="roam-stage">
             <svg class="orbit-print" aria-hidden="true"></svg>
             <svg class="constellation-svg" id="constellation-svg" aria-hidden="true"></svg>
-            <h1 class="orbit-mark"><i lang="en">Neon</i> 漫游</h1>
+            <h1 class="orbit-mark"><i lang="en">Neon</i> ${htmlMsg("index.010")}</h1>
             <button class="orbit-pick" id="roam-pick" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
-              </svg>选一首歌
+              </svg>${htmlMsg("roam.015")}
             </button>
 
             <div class="center-node">
-              <button type="button" class="center-disc ${isPlayingCenter ? "playing" : ""}" id="roam-center-disc" title="点击播放或暂停">
+              <button type="button" class="center-disc ${isPlayingCenter ? "playing" : ""}" id="roam-center-disc" title="${htmlMsg("roam.011")}">
                 <img class="orbit-label" src="${esc(center.cover_url)}" alt="${esc(center.title)}" />
                 <div class="center-play-badge">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
@@ -318,12 +317,12 @@ export class RoamView {
             ${neighbors
               .map(
                 (nb, i) => `
-              <button type="button" aria-pressed="${i === this.selectedNbIdx}" title="选择《${esc(nb.track.title)}》对照，双击播放并漫游" style="--tilt:${(i * 7 + 2) % 11 - 5}deg" class="nb-node ${i === this.selectedNbIdx ? "active" : ""}" data-nb-idx="${i}" data-track-id="${nb.track.id}" data-preview-id="${nb.track.id}">
+              <button type="button" aria-pressed="${i === this.selectedNbIdx}" title="${htmlMsg("roam.008", esc(nb.track.title))}" style="--tilt:${(i * 7 + 2) % 11 - 5}deg" class="nb-node ${i === this.selectedNbIdx ? "active" : ""}" data-nb-idx="${i}" data-track-id="${nb.track.id}" data-preview-id="${nb.track.id}">
                 <div class="nb-avatar-wrap">
                   <div class="nb-avatar">
                     <img src="${esc(nb.track.cover_url)}" alt="${esc(nb.track.title)}" loading="lazy" />
                   </div>
-                  <span class="nb-affinity">${nb.explain?.basis === "local" ? "本地" : `${nb.affinity}%`}</span>
+                  <span class="nb-affinity">${nb.explain?.basis === "local" ? trText("roam.007") : `${nb.affinity}%`}</span>
                 </div>
                 <div class="nb-label">
                   <div class="nb-title">${esc(nb.track.title)}</div>
@@ -349,27 +348,25 @@ export class RoamView {
                 .join("")}
             </div>
             <div class="roam-toggles">
-              ${
-                this.activePlaylist
-                  ? `<span class="map-pl-pill" style="padding:3px 9px;font-size:11.5px;">歌单：${esc(this.activePlaylist.name)}</span>`
-                  : ""
-              }
-              <button class="pill-toggle ${this.excludeSameArtist ? "active" : ""}" id="roam-toggle-artist" title="避开同一歌手，更容易发现跨界惊喜">
-                避开同歌手
+              ${this.activePlaylist
+                  ? `<span class="map-pl-pill" style="padding:3px 9px;font-size:11.5px;">${htmlMsg("map.069", esc(this.activePlaylist.name))}</span>`
+                  : ""}
+              <button class="pill-toggle ${this.excludeSameArtist ? "active" : ""}" id="roam-toggle-artist" title="${htmlMsg("roam.012")}">
+                ${htmlMsg("bridge.023")}
               </button>
-              <button class="ghost-sm-btn" id="roam-random-btn" title="随机换一首歌重新出发">随机换一首</button>
-              <button class="ghost-sm-btn" id="roam-to-bridge">找桥梁</button>
-              <button class="ghost-sm-btn" id="roam-to-map">在星图定位</button>
+              <button class="ghost-sm-btn" id="roam-random-btn" title="${htmlMsg("roam.013")}">${htmlMsg("roam.016")}</button>
+              <button class="ghost-sm-btn" id="roam-to-bridge">${htmlMsg("roam.017")}</button>
+              <button class="ghost-sm-btn" id="roam-to-map">${htmlMsg("roam.018")}</button>
             </div>
           </div>
 
           <div class="journey-bar">
-            <span class="journey-label">漫游轨迹 · ${this.trail.length}</span>
+            <span class="journey-label">${htmlMsg("roam.019", this.trail.length)}</span>
             ${this.trail
               .map(
                 (t, idx) => `
               ${idx > 0 ? `<span class="journey-arrow">→</span>` : ""}
-              <button class="journey-node ${idx === this.trail.length - 1 ? "current" : ""}" data-trail-id="${t.id}" title="回到「${esc(t.title)}」">
+              <button class="journey-node ${idx === this.trail.length - 1 ? "current" : ""}" data-trail-id="${t.id}" title="${htmlMsg("roam.009", esc(t.title))}">
                 <img src="${esc(t.cover_url)}" alt="" />
                 <span>${esc(t.title.length > 10 ? t.title.slice(0, 10) + "…" : t.title)}</span>
               </button>
@@ -377,9 +374,9 @@ export class RoamView {
               )
               .join("")}
             <div class="journey-actions">
-              ${this.trail.length > 1 ? '<button class="am-text-btn" id="journey-map">轨迹投到星图 ↗</button>' : ""}
-              <button class="ghost-sm-btn" id="journey-play-all">连播轨迹</button>
-              <button class="ghost-sm-btn" id="journey-export-m3u">导出 M3U</button>
+              ${this.trail.length > 1 ? `<button class="am-text-btn" id="journey-map">${htmlMsg("roam.010")}</button>` : ""}
+              <button class="ghost-sm-btn" id="journey-play-all">${htmlMsg("roam.020")}</button>
+              <button class="ghost-sm-btn" id="journey-export-m3u">${htmlMsg("bridge.018")}</button>
             </div>
           </div>
         </div>
@@ -390,18 +387,18 @@ export class RoamView {
               ${esc(center.cluster_name)}
             </span>
             <div style="display:flex;gap:4px;">
-              <button class="icon-btn" id="insp-fav" title="收藏">
+              <button class="icon-btn" id="insp-fav" title="${htmlMsg("index.028")}">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
               </button>
-              <button class="icon-btn ${center.user?.important ? "active-star" : ""}" id="insp-imp" title="对我很重要">
+              <button class="icon-btn ${center.user?.important ? "active-star" : ""}" id="insp-imp" title="${htmlMsg("roam.014")}">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="${center.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
               </button>
             </div>
           </div>
 
           <div class="inspector-tabs">
-            <button class="insp-tab ${this.inspectorTab === "link" ? "active" : ""}" data-it="link">对照试听</button>
-            <button class="insp-tab ${this.inspectorTab === "profile" ? "active" : ""}" data-it="profile">歌曲画像</button>
+            <button class="insp-tab ${this.inspectorTab === "link" ? "active" : ""}" data-it="link">${htmlMsg("roam.021")}</button>
+            <button class="insp-tab ${this.inspectorTab === "profile" ? "active" : ""}" data-it="profile">${htmlMsg("roam.022")}</button>
           </div>
 
           <div id="inspector-body">${this._renderInspectorBody()}</div>
@@ -430,12 +427,12 @@ export class RoamView {
     const { center, neighbors } = this.data;
     if (this.inspectorTab === "link") {
       const nb = neighbors[this.selectedNbIdx];
-      if (!nb) return `<div class="muted">当前范围还没有可对照的歌曲，可以试试允许同歌手。</div>`;
+      if (!nb) return `<div class="muted">${htmlMsg("roam.023")}</div>`;
       const ex = nb.explain;
       const { change, common, cue } = listeningCue(ex);
-      const sample = (t, side) => `<button type="button" class="roam-sample" data-audition="${t.id}" aria-label="试听 ${side}《${esc(t.title)}》">
+      const sample = (t, side) => `<button type="button" class="roam-sample" data-audition="${t.id}" aria-label="${htmlMsg("roam.024", side, esc(t.title))}">
         <img src="${esc(t.cover_url)}" alt="">
-        <span><i class="sample-glyph"></i> ${side} <span data-audition-label>试听</span></span>
+        <span><i class="sample-glyph"></i> ${side} <span data-audition-label>${htmlMsg("audition.002")}</span></span>
       </button>`;
       return `
         <div class="roam-comparison">
@@ -445,19 +442,19 @@ export class RoamView {
               <path d="M0 25C20 25 23 5 40 5S63 45 80 45 103 5 120 5 140 25 160 25"/>
               <path d="M0 25C20 25 23 45 40 45S63 5 80 5 103 45 120 45 140 25 160 25"/>
             </svg>
-            <span class="tnum">${ex.basis === "local" ? "本地关联" : `${Math.round(nb.affinity)}% 契合`}</span>
+            <span class="tnum">${ex.basis === "local" ? trText("roam.025") : trText("roam.026", Math.round(nb.affinity))}</span>
           </div>
           ${sample(nb.track, "B")}
         </div>
         <div class="roam-next">
-          <div><button id="insp-nb-play" title="播放整首">${esc(nb.track.title)}</button>
+          <div><button id="insp-nb-play" title="${htmlMsg("inspector.015")}">${esc(nb.track.title)}</button>
             <div class="roam-credit">
               <button class="inline-link" data-roam-artist="${esc(nb.track.artist)}">${esc(nb.track.artist)}</button>
               ${nb.track.album ? ` · <button class="inline-link" data-roam-album="${esc(nb.track.album)}" data-roam-album-artist="${esc(nb.track.artist)}">${esc(nb.track.album)}</button>` : ""}
             </div>
           </div>
           ${this.selection.button(nb.track)}
-          <button class="btn sm primary" id="insp-walk-btn">切到这首</button>
+          <button class="btn sm primary" id="insp-walk-btn">${htmlMsg("roam.030")}</button>
         </div>
         <div class="roam-cue">
           <strong>${esc(common)}</strong>
@@ -465,7 +462,7 @@ export class RoamView {
           ${change ? `<div class="roam-delta">${esc(change.label)} <span class="mono">${change.a.toFixed(1)} → ${change.b.toFixed(1)}</span></div>` : ""}
         </div>
         <details class="roam-fold">
-          <summary>${ex.comparison.length ? "关联解读与五维对比" : "关联解读与反馈"}</summary>
+          <summary>${ex.comparison.length ? trText("roam.027") : trText("roam.028")}</summary>
           <div class="explain-box">
           ${cue !== ex.summary ? `<p class="explain-sentence">${esc(ex.summary)}</p>` : ""}
           <div style="display:flex;flex-wrap:wrap;gap:5px;">
@@ -477,18 +474,18 @@ export class RoamView {
               .join("")}
           </div>
           <div class="feedback-row">
-            <span class="dim" style="font-size:11.5px;">这条关联准吗？</span>
-            <button class="fb-btn good ${nb.feedback === 1 ? "active" : ""}" data-verdict="1">贴切</button>
-            <button class="fb-btn bad ${nb.feedback === -1 ? "active" : ""}" data-verdict="-1">不相关</button>
+            <span class="dim" style="font-size:11.5px;">${htmlMsg("roam.031")}</span>
+            <button class="fb-btn good ${nb.feedback === 1 ? "active" : ""}" data-verdict="1">${htmlMsg("roam.032")}</button>
+            <button class="fb-btn bad ${nb.feedback === -1 ? "active" : ""}" data-verdict="-1">${htmlMsg("roam.033")}</button>
           </div>
         </div>
 
         <div style="margin-top:16px;" ${ex.comparison.length ? "" : "hidden"}>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <h4 class="profile-block-title" style="margin:0;">五维声学对比</h4>
+            <h4 class="profile-block-title" style="margin:0;">${htmlMsg("roam.034")}</h4>
             <div class="dual-bar-legend" style="margin:0;">
-              <span><i class="is-a"></i>中心曲</span>
-              <span><i class="is-b"></i>相邻曲</span>
+              <span><i class="is-a"></i>${htmlMsg("roam.035")}</span>
+              <span><i class="is-b"></i>${htmlMsg("roam.036")}</span>
             </div>
           </div>
           <div class="dual-bar-list">
@@ -510,22 +507,22 @@ export class RoamView {
         </details>
 
         <div style="margin-top:16px;">
-          ${noteEditor("insp-note-input", center, "写一句属于这首歌的记忆…")}
+          ${noteEditor("insp-note-input", center, trText("roam.029"))}
         </div>
       `;
     }
 
     if (center.has_tags === false) {
-      return `<p class="ri-section dim">${center.has_embedding
-        ? "已生成音频向量，可按听感漫游。"
-        : "正在按本地曲目信息漫游。"} 在曲库管理中分析听感标签后，可查看情绪、风格与配器。</p>`;
+      return `<p class="ri-section dim">${htmlMsg("roam.039", center.has_embedding
+        ? trText("roam.037")
+        : trText("roam.038"))}</p>`;
     }
     const tags = [...center.genres.slice(0, 6), ...center.instruments.slice(0, 8), ...center.vocals.slice(0, 4)];
     return `
       ${renderSpecStrip(center.bpm, center.choices)}
 
       <div class="ri-section">
-        <h4 class="profile-block-title">情绪</h4>
+        <h4 class="profile-block-title">${htmlMsg("library.045")}</h4>
         ${renderMoodAxes(center.mood_axes)}
         ${renderMoodTags(center.mood_tags)}
       </div>
@@ -533,20 +530,18 @@ export class RoamView {
       ${renderTopScenesBlock(center.scene_scores)}
 
       <div class="ri-section">
-        <h4 class="profile-block-title">声学轮廓</h4>
+        <h4 class="profile-block-title">${htmlMsg("inspector.013")}</h4>
         ${renderRadar10(center.base_scores)}
       </div>
 
-      ${
-        tags.length
+      ${tags.length
           ? `<div class="ri-section" style="margin-bottom:0;">
-              <h4 class="profile-block-title">风格与乐器</h4>
+              <h4 class="profile-block-title">${htmlMsg("inspector.011")}</h4>
               <div style="display:flex;flex-wrap:wrap;gap:5px;">
                 ${tags.map((t) => `<span class="chip clickable" data-tag-id="${esc(t.id)}" data-tag-lbl="${esc(t.name)}">${esc(t.name)}</span>`).join("")}
               </div>
             </div>`
-          : ""
-      }
+          : ""}
     `;
   }
 
@@ -634,7 +629,7 @@ export class RoamView {
       player.autoNext = true;
       document.getElementById("toggle-auto-next")?.classList.add("active");
       player.play(queue[0], { queue, forcePreview: false, startAtStart: true });
-      toast("开始连播漫游轨迹");
+      toast(trText("roam.040"));
     });
     this.root.querySelector("#journey-export-m3u")?.addEventListener("click", () => {
       downloadExport("/api/export/m3u", this.trail.map((t) => t.id), "encore_journey", "m3u8");
@@ -696,14 +691,14 @@ export class RoamView {
             body: JSON.stringify({ track_a: center.id, track_b: nb.track.id, lens: this.lens, verdict: nextV }),
           });
           nb.feedback = nextV;
-          toast(nextV === 1 ? "已记下：贴切" : nextV === -1 ? "已记下：不相关" : "已清除评价");
+          toast(nextV === 1 ? trText("roam.041") : nextV === -1 ? trText("roam.042") : trText("roam.043"));
           const body = this.root.querySelector("#inspector-body");
           if (body) {
             body.innerHTML = this._renderInspectorBody();
             this._bindInspectorBodyEvents();
           }
         } catch (err) {
-          toast(err.message || "评价保存失败");
+          toast(err.message || trText("roam.044"));
         }
       });
     });

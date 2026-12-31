@@ -1,3 +1,4 @@
+import { trText, onLanguage } from "./i18n.js";
 // Relative tempo on a shared axis. Missing measurements sit at the midline and
 // have no numerical label. Keep small differences small on near-constant routes.
 export function routePoints(steps) {
@@ -25,26 +26,27 @@ export function connection(a, b) {
   return `M${a.x} ${a.y} C${a.x + dx} ${a.y} ${b.x - dx} ${b.y} ${b.x} ${b.y}`;
 }
 
-const HEAR = {
-  energy_intensity: ["冲劲更强了", "力度收了下来"],
-  emotional_valence: ["情绪更明朗", "情绪更低沉"],
-  danceability_groove: ["律动更突出", "律动更舒缓"],
-  electronic_ratio: ["电子合成的比重更大", "电子合成的比重更小"],
-  melodic_prominence: ["旋律更抢耳", "旋律退到了后面"],
-};
+let HEAR;
+onLanguage(() => { HEAR = {
+  energy_intensity: [trText("listening.001"), trText("listening.002")],
+  emotional_valence: [trText("listening.003"), trText("listening.004")],
+  danceability_groove: [trText("listening.005"), trText("listening.006")],
+  electronic_ratio: [trText("listening.007"), trText("listening.008")],
+  melodic_prominence: [trText("listening.009"), trText("listening.010")],
+}; });
 
 export function listeningCue(explain = {}) {
   const shared = explain.shared || [];
   const anchor = shared.find(s => s.kind === "tag" && s.rare && s.label)
     || shared.find(s => s.kind === "tag" && s.label)
     || shared.find(s => s.kind === "score" && s.label);
-  const common = anchor?.label || explain.short_reason || "相邻的声音";
+  const common = anchor?.label || explain.short_reason || trText("listening.011");
   const score = (explain.comparison || [])
     .filter(c => Number.isFinite(c.a) && Number.isFinite(c.b) && HEAR[c.id])
     .sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b))[0];
   const change = score && Math.abs(score.a - score.b) >= .35 ? score : null;
   const cue = change && anchor
-    ? `两首都有「${common}」。从 A 切到 B，${HEAR[change.id][change.b > change.a ? 0 : 1]}。`
-    : explain.summary || explain.short_reason || "切换试听两首歌。";
+    ? trText("listening.012", common, HEAR[change.id][change.b > change.a ? 0 : 1])
+    : explain.summary || explain.short_reason || trText("listening.013");
   return { common, change, cue };
 }

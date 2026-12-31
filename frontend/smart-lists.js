@@ -1,17 +1,18 @@
+import { trText, htmlMsg } from "./i18n.js";
 import { api, esc, toast } from "./utils.js";
 import { conditionLabel, SoundFilters } from "./sound-filters.js";
 import { refreshFavorites } from "./favorites.js";
-import { QUAD_COLOR } from "./palette.js";
+import { quadIdOf, quadLabelOf } from "./palette.js";
 
 const endpoint = "/api/user/smart";
-const fields = ["type", "id", "choice_id", "value", "label", "category", "min", "max", "confidence", "cutoff", "negate", "cluster_id"];
+const fields = ["type", "id", "choice_id", "value", "label", "canonical_name", "category", "min", "max", "confidence", "cutoff", "negate", "cluster_id"];
 const rule = entry => Object.fromEntries(fields.filter(key => entry[key] != null).map(key => [key, entry[key]]));
 
 export function captureRules(lib) {
   return {
     version: 1, playlist: lib.getPlaylist()?.id ?? null,
     search: lib.search, saved: lib.filterMode === "fav", sort: lib.sort,
-    quad: lib.quadFilter || null, brush: lib.brushRect, spices: [...lib.spiceFilter],
+    quad: quadIdOf(lib.quadFilter) || null, brush: lib.brushRect, spices: [...lib.spiceFilter],
     entries: lib.sound.entries.map(rule),
   };
 }
@@ -21,25 +22,33 @@ export function captureRules(lib) {
 export async function prepareRules(app, state) {
   const lib = app.libraryView;
   const pl = state.playlist == null ? null : app.sidebarPlaylists.find(p => p.id === state.playlist);
-  if (state.playlist != null && !pl) throw new Error("原歌单已移除或尚未载入");
+  if (state.playlist != null && !pl) throw new Error(trText("smart-lists.001"));
+  const resolvedQuad = state.quad ? quadLabelOf(state.quad) : null;
   if (state.version !== 1 || typeof state.search !== "string" || !Array.isArray(state.entries) ||
       !Array.isArray(state.spices) ||
       !state.spices.every(v => /^[1-4]:-?1$/.test(v)) ||
-      (state.quad && !Object.hasOwn(QUAD_COLOR, state.quad)) ||
+      (state.quad && !resolvedQuad) ||
       (state.brush && !["v0","v1","e0","e1"].every(k => Number.isFinite(state.brush[k])))) {
-    throw new Error("这组筛选条件暂时无法恢复");
+    throw new Error(trText("smart-lists.002"));
   }
   const entries = state.entries.map(raw => {
     const c = rule(raw);
-    if (!["choice","tag","score","bpm","favorite","cluster"].includes(c.type)) throw new Error("请先移除临时检索条件");
+    if (!["choice","tag","score","bpm","favorite","cluster"].includes(c.type)) throw new Error(trText("smart-lists.003"));
     if (["min","max","cutoff","confidence"].some(key => key in c && !Number.isFinite(c[key]))) {
-      throw new Error("筛选数值无效，请重新选择");
+      throw new Error(trText("smart-lists.004"));
     }
     if (c.type === "cluster") {
-      const clusters = app.meta.clusters.filter(group => group.name === c.label);
+      const target = c.canonical_name || c.label;
+      const clusters = app.meta.clusters.filter(group =>
+        (group.canonical_name && group.canonical_name === target) || group.name === target || group.name === c.label
+      );
       const group = clusters.find(group => group.id === c.cluster_id) || (clusters.length === 1 && clusters[0]);
-      if (!group) throw new Error("声音家族已变化，请重新选择");
-      return { ...c, id: "cluster:" + group.id, cluster_id: group.id, color: group.color };
+      if (!group) throw new Error(trText("smart-lists.005"));
+      return {
+        ...c, id: "cluster:" + group.id, cluster_id: group.id,
+        label: group.name, canonical_name: group.canonical_name || group.name,
+        category: trText("library.060"), color: group.color,
+      };
     }
     return c;
   });
@@ -50,7 +59,7 @@ export async function prepareRules(app, state) {
     lib.sound.reset();
     lib.sound.entries = sound.entries;
     Object.assign(lib, { search: state.search, sort: String(state.sort || "default"),
-      filterMode: state.saved ? "fav" : "all", quadFilter: state.quad,
+      filterMode: state.saved ? "fav" : "all", quadFilter: resolvedQuad,
       brushRect: state.brush, spiceFilter: new Set(state.spices), rulesOpen: false });
   };
 }
@@ -80,9 +89,9 @@ export class SmartLists {
   render() {
     this.root.hidden = !this.items.length;
     this.root.innerHTML = this.items.map(i => `<div class="smart-row">
-      <button class="sidebar-pl-item" data-smart="${i.id}" title="智能歌单 · ${esc(i.name)}">
+      <button class="sidebar-pl-item" data-smart="${i.id}" title="${htmlMsg("smart-lists.006", esc(i.name))}">
         <span class="smart-mark" aria-hidden="true">✧</span><span class="sidebar-pl-name">${esc(i.name)}</span></button>
-      <button class="smart-edit" data-smart="${i.id}" data-edit title="管理智能歌单" aria-label="管理${esc(i.name)}">•••</button></div>`).join("");
+      <button class="smart-edit" data-smart="${i.id}" data-edit title="${htmlMsg("smart-lists.007")}" aria-label="${htmlMsg("smart-lists.008", esc(i.name))}">•••</button></div>`).join("");
     this.sync();
   }
 
@@ -122,27 +131,27 @@ export class SmartLists {
     const lib = this.app.libraryView;
     const rules = fromQuery || (fromLibrary ? captureRules(lib) : item.rules);
     const pl = this.app.sidebarPlaylists.find(p => p.id === rules.playlist);
-    const labels = [rules.playlist != null ? pl?.name || "原歌单不可用" : "全部曲库", rules.saved && "收藏",
-      rules.search, rules.quad, rules.brush && "罗盘框选", rules.spices.length && "气质筛选",
+    const labels = [rules.playlist != null ? pl?.name || trText("smart-lists.009") : trText("spotlight.001"), rules.saved && trText("index.028"),
+      rules.search, quadLabelOf(rules.quad) || rules.quad, rules.brush && trText("smart-lists.010"), rules.spices.length && trText("smart-lists.011"),
       ...rules.entries.map(conditionLabel)].filter(Boolean);
     const dialog = document.createElement("dialog");
     dialog.className = "list-editor";
     dialog.setAttribute("aria-labelledby", "smart-title");
-    dialog.innerHTML = `<form><h2 id="smart-title">${fromLibrary || fromQuery ? "保存为智能歌单" : "管理智能歌单"}</h2>
-      <p>每次打开时，根据最新曲库重新筛选。</p>
+    dialog.innerHTML = `<form><h2 id="smart-title">${fromLibrary || fromQuery ? trText("library.074") : trText("smart-lists.007")}</h2>
+      <p>${htmlMsg("smart-lists.018")}</p>
       <div class="smart-tags">${labels.map(s => `<span>${esc(s)}</span>`).join("")}</div>
-      <input required maxlength="64" aria-label="智能歌单名称" placeholder="歌单名称" value="${esc(item?.name || "")}">
+      <input required maxlength="64" aria-label="${htmlMsg("smart-lists.016")}" placeholder="${htmlMsg("smart-lists.017")}" value="${esc(item?.name || "")}">
       <p role="alert"></p><footer>
-      ${item && !fromLibrary ? '<button class="inline-link" type="button" data-remove>删除歌单</button>' : ""}
-      ${item && fromLibrary ? '<button class="inline-link" type="button" data-copy>另存为</button>' : ""}
-      <button class="btn ghost sm" type="button" data-cancel>取消</button>
-      <button class="btn primary sm" type="submit">${item && fromLibrary ? "更新条件" : "保存"}</button></footer></form>`;
+      ${item && !fromLibrary ? `<button class="inline-link" type="button" data-remove>${htmlMsg("smart-lists.012")}</button>` : ""}
+      ${item && fromLibrary ? `<button class="inline-link" type="button" data-copy>${htmlMsg("smart-lists.013")}</button>` : ""}
+      <button class="btn ghost sm" type="button" data-cancel>${htmlMsg("sound-filters.079")}</button>
+      <button class="btn primary sm" type="submit">${item && fromLibrary ? trText("smart-lists.014") : trText("smart-lists.015")}</button></footer></form>`;
     document.body.append(dialog);
     const input = dialog.querySelector("input");
     const error = dialog.querySelector('[role="alert"]');
     const submit = async (remove, copy = false) => {
       const name = input.value.trim();
-      if (!remove && !name) { error.textContent = "请输入歌单名称"; return; }
+      if (!remove && !name) { error.textContent = trText("smart-lists.019"); return; }
       const id = copy ? null : item?.id;
       const buttons = [...dialog.querySelectorAll("button")];
       buttons.forEach(b => b.disabled = true);
@@ -156,7 +165,7 @@ export class SmartLists {
         dialog.close();
         await this.load();
         if (lib.root.classList.contains("active")) lib.render(lib.viewport.position());
-        toast(remove ? "已删除智能歌单，歌曲仍在曲库中" : "已保存智能歌单");
+        toast(remove ? trText("smart-lists.020") : trText("smart-lists.021"));
       } catch (err) { error.textContent = err.message; }
       finally { buttons.forEach(b => b.disabled = false); }
     };
@@ -165,7 +174,7 @@ export class SmartLists {
     dialog.querySelector("[data-remove]")?.addEventListener("click", e => {
       if (e.currentTarget.dataset.confirm) return submit(true);
       e.currentTarget.dataset.confirm = "1";
-      e.currentTarget.textContent = "确认删除";
+      e.currentTarget.textContent = trText("smart-lists.022");
     });
     dialog.querySelector("form").onsubmit = e => {
       e.preventDefault();

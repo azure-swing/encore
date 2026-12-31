@@ -1,17 +1,44 @@
+import { trText, onLanguage } from "./i18n.js";
 // Single source of truth for Encore semantic palettes across Library, Map, and Charts.
 // Calibrated for Cool Optical White (#ffffff) and Pure Obsidian (#0d0e11).
 
-export const QUAD_META = [
-  { key: "热烈", color: "#d95f43", desc: "明朗 · 高能量" },
-  { key: "惬意", color: "#22966e", desc: "明朗 · 低能量" },
-  { key: "忧郁", color: "#3867d6", desc: "低沉 · 低能量" },
-  { key: "激荡", color: "#7950c4", desc: "低沉 · 高能量" },
-  { key: "平和", color: "#7a8291", desc: "情绪柔和均衡" },
+const QUAD_DEFS = [
+  { id: "bright", labelKey: "library.116", descKey: "palette.001", legacy: "热烈", color: "#d95f43" },
+  { id: "calm", labelKey: "library.118", descKey: "palette.002", legacy: "惬意", color: "#22966e" },
+  { id: "quiet", labelKey: "library.117", descKey: "palette.003", legacy: "忧郁", color: "#3867d6" },
+  { id: "intense", labelKey: "library.115", descKey: "palette.004", legacy: "激荡", color: "#7950c4" },
+  { id: "neutral", labelKey: "palette.005", descKey: "palette.006", legacy: "平和", color: "#7a8291" },
 ];
 
-export const QUAD_ORDER = ["热烈", "激荡", "忧郁", "惬意", "平和"];
-export const QUAD_COLOR = Object.fromEntries(QUAD_META.map((q) => [q.key, q.color]));
-export const QUAD_DESC = Object.fromEntries(QUAD_META.map((q) => [q.key, q.desc]));
+export let QUAD_META;
+onLanguage(() => {
+  QUAD_META = QUAD_DEFS.map((q) => ({
+    id: q.id,
+    key: trText(q.labelKey),
+    color: q.color,
+    desc: trText(q.descKey),
+  }));
+});
+
+export let QUAD_ORDER;
+onLanguage(() => { QUAD_ORDER = [trText("library.116"), trText("library.115"), trText("library.117"), trText("library.118"), trText("palette.005")]; });
+export let QUAD_COLOR;
+onLanguage(() => { QUAD_COLOR = Object.fromEntries(QUAD_META.map((q) => [q.key, q.color])); });
+export let QUAD_DESC;
+onLanguage(() => { QUAD_DESC = Object.fromEntries(QUAD_META.map((q) => [q.key, q.desc])); });
+
+export function quadIdOf(value) {
+  if (!value) return null;
+  const def = QUAD_DEFS.find((q) => q.id === value || q.legacy === value || trText(q.labelKey) === value);
+  return def ? def.id : null;
+}
+
+export function quadLabelOf(value) {
+  const id = quadIdOf(value);
+  if (!id) return null;
+  const def = QUAD_DEFS.find((q) => q.id === id);
+  return def ? trText(def.labelKey) : null;
+}
 
 export const VAL_ANCHOR = 2.5;
 export const ENG_ANCHOR = 2.75;
@@ -20,9 +47,9 @@ export function moodQuadrant(point) {
   const valence = point.mood_axes?.[0] ?? point.valence;
   if (point.has_tags === false || !Number.isFinite(valence) || !Number.isFinite(point.energy)) return "";
   const dv = valence - VAL_ANCHOR, de = point.energy - ENG_ANCHOR;
-  if (Math.abs(dv) < .3 && Math.abs(de) < .3) return "平和";
-  if (dv >= 0) return de >= 0 ? "热烈" : "惬意";
-  return de >= 0 ? "激荡" : "忧郁";
+  if (Math.abs(dv) < .3 && Math.abs(de) < .3) return trText("palette.005");
+  if (dv >= 0) return de >= 0 ? trText("library.116") : trText("library.118");
+  return de >= 0 ? trText("library.115") : trText("library.117");
 }
 
 // Cool-balanced data pigments for Galaxy Map & Family dots
