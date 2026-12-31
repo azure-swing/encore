@@ -18,6 +18,10 @@ export class QueuePanel {
       const open = e.newState === "open";
       this.trigger.classList.toggle("active", open);
       if (open) this.revealCurrent();
+      else {
+        this.lastQueue = this.lastTrack = null;
+        this.list.replaceChildren();
+      }
     });
     this.panel.addEventListener("keydown", e => e.stopPropagation());
     this.now.onclick = () => this.revealCurrent();
@@ -31,8 +35,10 @@ export class QueuePanel {
     player.previewAudio.addEventListener("timeupdate", () => this.updateClock());
     player.onChange(() => {
       if (!this.panel.matches(":popover-open")) return;
-      if (this.lastTrack !== player.current) this.revealCurrent();
-      else this.render();
+      if (this.lastTrack !== player.current || (this.lastQueue === player.queue && this.lastIndex !== player.queueIdx)) {
+        this.revealCurrent();
+      } else if (this.lastQueue !== player.queue) this.render();
+      else this.syncNow();
     });
     onLanguage(() => {
       if (this.panel.matches(":popover-open")) this.render();
@@ -73,15 +79,22 @@ export class QueuePanel {
     this.list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
   }
 
+  syncNow() {
+    const { current } = player;
+    this.now.hidden = !current;
+    this.now.textContent = current ? `${trText(player.isMainPlaying() ? "queue.now" : "discovery.033")} · ${current.title}` : "";
+  }
+
   render() {
     const { current, queue, queueIdx } = player;
     this.lastTrack = current;
+    this.lastIndex = queueIdx;
+    this.lastQueue = queue;
     const origin = this.origin();
     byId("queue-source").textContent = [origin && trText("queue.source", origin),
       `${queueIdx + 1} / ${queue.length}`].filter(Boolean).join(" · ");
     byId("queue-clear").disabled = queue.length <= 1;
-    this.now.hidden = !current;
-    this.now.textContent = current ? `${trText(player.isMainPlaying() ? "queue.now" : "discovery.033")} · ${current.title}` : "";
+    this.syncNow();
     if (!queue.length) {
       this.list.textContent = trText("queue.empty");
       return;

@@ -55,15 +55,16 @@ export class ArtistView {
       else if (d.tagId) onJumpToQuery({ type: "tag", id: d.tagId, label: d.tagLbl, mode: "loose" });
       else if (d.audition) audition.toggle(list.find(t => t.id === Number(d.audition)));
       else if (d.shelf) this._switchShelf(d.shelf);
-      else if (d.playIndex && list.length) {
+      else if (d.playIndex && list.length) player.play(list[Number(d.playIndex)], { queue: list });
+      else if (d.playCollection && list.length) {
         const queue = list.slice();
-        if (d.playIndex === "shuffle") {
+        if (d.playCollection === "shuffle") {
           for (let i = queue.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [queue[i], queue[j]] = [queue[j], queue[i]];
           }
         }
-        player.play(queue[Number(d.playIndex) || 0], { queue });
+        player.playCollection(queue);
       } else if ("roamRandom" in d && list.length) {
         onRoam(list[Math.floor(Math.random() * list.length)].id);
       }
@@ -144,8 +145,8 @@ export class ArtistView {
               </div>
               <div class="artist-sound">${moods.map(t => esc(t)).join("　")}</div>
               <div class="artist-actions">
-                <button class="btn primary" data-play-index="0"><i class="sample-glyph"></i>${artist ? trText("library.032") : a.track_count > 1 ? trText("artist.012") : trText("artist.013")}</button>
-                ${artist && a.track_count > 1 ? `<button class="btn" data-play-index="shuffle">${htmlMsg("player.001")}</button>` : ""}
+                <button class="btn primary" data-play-collection="all"><i class="sample-glyph"></i>${artist ? trText("library.032") : a.track_count > 1 ? trText("artist.012") : trText("artist.013")}</button>
+                ${artist && a.track_count > 1 ? `<button class="btn" data-play-collection="shuffle">${htmlMsg("player.001")}</button>` : ""}
                 ${artist ? `<button class="btn ghost" data-roam-random>${htmlMsg("index.020")}</button>` : `<button class="btn ghost" data-roam-id="${pick.id}">${htmlMsg("artist.014")}</button>`}
               </div>
             </div>

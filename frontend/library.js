@@ -1531,7 +1531,7 @@ export class LibraryView {
     this.root.querySelector("#lib-play-all")?.addEventListener("click", () => {
       const curList = this._filtered || filtered;
       if (!curList.length) return toast(trText("library.122"));
-      player.play(curList[0], { queue: curList });
+      player.playCollection(curList);
       toast(trText("library.123", curList.length));
     });
 
@@ -1539,7 +1539,7 @@ export class LibraryView {
       const curList = this._filtered || filtered;
       if (!curList.length) return toast(trText("library.122"));
       const shuffled = [...curList].sort(() => Math.random() - 0.5);
-      player.play(shuffled[0], { queue: shuffled });
+      player.playCollection(shuffled);
       toast(trText("library.124", shuffled.length));
     });
 

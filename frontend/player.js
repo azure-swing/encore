@@ -596,10 +596,19 @@ class PlayerController {
     this.play(track, { positioned: !!this.current, forcePreview: false, startAtStart: true });
   }
 
+  playCollection(queue) {
+    this.play(queue[0], { queue, forcePreview: this.previewChorus, silent: true });
+  }
+
   play(track, { queue = null, forcePreview = null, startAtStart = false, silent = false,
     positioned = false, origin = null } = {}) {
     if (!track) return;
     this.stopHoverPreview({ fade: false, includeAmbient: true });
+    // Toggling a cover must not replace a hand-edited queue with the visible list.
+    if (this.current?.id === track.id && forcePreview === null && !startAtStart) {
+      this.toggle();
+      return;
+    }
     if (!positioned) {
       const items = queue || this.queue;
       const index = items.findIndex(t => t.id === track.id);
@@ -609,12 +618,6 @@ class PlayerController {
       }
       this.queueIdx = Math.max(0, index);
       this.priorityCount = 0;
-    }
-
-    const same = this.current?.id === track.id;
-    if (same && forcePreview === null && !startAtStart) {
-      this.toggle();
-      return;
     }
 
     this._presentTrack(track);

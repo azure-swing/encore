@@ -135,10 +135,13 @@ export class TrackActions {
       const key = event.target.closest("button")?.dataset.action;
       if (!key) return;
       menu.hidePopover();
-      if (["roam", "bridge", "map", "inspect", "similar", "play"].includes(key)) {
-        if (parent?.matches("dialog[open]") && !(parent.id === "focus-player" && key === "play")) parent.close();
-        else if (parent?.matches(":popover-open")) parent.hidePopover();
-        if (key !== "play") parent?.closest("#focus-player[open]")?.close();
+      const navigate = ["roam", "bridge", "map", "inspect", "similar"].includes(key);
+      if (navigate || key === "play" || key === "preview") {
+        // The preview strip is inside the focus player, but inert behind other modal dialogs.
+        const focus = parent?.closest("#focus-player[open]");
+        if (parent?.matches(":popover-open")) parent.hidePopover();
+        else if (parent && parent !== focus) parent.close();
+        if (navigate) focus?.close();
       }
       this.run(key, t, active).catch(err => toast(err.message));
     };
