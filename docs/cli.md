@@ -31,7 +31,7 @@ python backend/embeddings.py status
 python backend/embeddings.py similar --track-id 42 --top-k 10
 ```
 
-第一行只入库、读元数据和去重，第二行补本地音高线与副歌。首次使用二选一即可。`status` 和 `inspect` 只读（加 `--full` 可从归档表查看全量原始概率与置信度），`similar` 需要库里已有匹配的向量。`rebuild-packs` 可随时从无损压缩归档表按新阈值重建单曲二进制包与 SQL `decision_nouls` 高相关标签。命令行处理完后，在网页点「曲库管理 → 重载曲库」。
+第一行只入库、读元数据和去重，第二行补本地音高线与副歌。首次使用二选一即可。`status` 和 `inspect` 只读（加 `--full` 可从归档表查看全量原始概率与置信度），`similar` 需要库里已有匹配的向量。`rebuild-packs` 可随时从无损压缩归档表按新阈值重建单曲二进制包与 SQL `decision_nouls` 高相关标签。命令行处理完后，在网页点「曲库管理 → 刷新曲库」读取已有结果。
 
 `main.py` 的 `--music-dir`、`--db`、`--taxonomy`、`--proxy` 和限流参数放在子命令前。`embeddings.py` 的 `--db`、`--model`、`--proxy` 放在子命令前，`--music-dir`、`--mode`、`--dim` 和限流参数放在 `run` 后。
 
