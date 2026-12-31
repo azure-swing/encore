@@ -144,7 +144,7 @@ export class RightInspector {
     this.body.innerHTML = `
       <div class="ri-content">
         <div class="ri-song" data-song-id="${p.id}">
-          <button type="button" class="ri-cover-wrap" id="ri-full" title="${htmlMsg("inspector.015")}" aria-label="${htmlMsg("inspector.015")}">
+          <button type="button" class="ri-cover-wrap" id="ri-full" data-preview-id="${p.id}" title="${htmlMsg("inspector.015")}" aria-label="${htmlMsg("inspector.015")}">
             <img src="${esc(p.cover_url)}" alt=""><span aria-hidden="true">▶</span>
           </button>
           <div class="ri-info">
@@ -178,8 +178,8 @@ export class RightInspector {
         ${hasPitch ? pitchFigure(p.id) : ""}
         ${next.length ? `<section class="ri-section">
           <div class="ri-line"><h4 class="profile-block-title">${p.has_tags || p.has_embedding ? trText("inspector.005") : trText("inspector.006")}</h4></div>
-          ${next.map((t,i) => `<div class="ri-neighbor" data-song-id="${t.id}" data-preview-id="${t.id}">
-            <button type="button" data-ri-play="${i}" aria-label="${htmlMsg("selection.014", esc(t.title))}"><img alt="" src="${esc(t.cover_url)}"></button>
+          ${next.map((t,i) => `<div class="ri-neighbor" data-song-id="${t.id}">
+            <button type="button" data-ri-play="${i}" data-preview-id="${t.id}" aria-label="${htmlMsg("selection.014", esc(t.title))}"><img alt="" src="${esc(t.cover_url)}"></button>
             <div><button class="inline-link" data-ri-track="${i}" title="${htmlMsg("library.043", esc(t.title))}">${esc(t.title)}</button>
               <button class="inline-link" data-neighbor-artist="${i}" title="${esc(t.artist)}">${esc(t.artist)}</button></div>
             <button class="icon-btn" data-no-preview data-audition="${t.id}" data-ri-listen="${i}" title="${htmlMsg("find.preview")}" aria-label="${htmlMsg("inspector.007", esc(t.title))}"><span class="sample-glyph"></span></button>

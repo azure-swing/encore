@@ -456,6 +456,8 @@
 .mini-artist { font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .is-hover-previewing { background: var(--accent-soft) !important; }
+.is-hover-previewing :is(.lib-cover, .lib-tile-art, .q-play, [data-ri-play]),
+.ri-cover-wrap.is-hover-previewing { outline: 2px solid var(--accent); outline-offset: 2px; }
 .nb-node.is-hover-previewing { background: none !important; }
 .nb-node.is-hover-previewing .nb-avatar { box-shadow: 0 0 0 2px var(--accent), var(--shadow-sleeve); }
 

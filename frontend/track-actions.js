@@ -28,9 +28,9 @@ export const playOverlay = `<span class="lib-play-ov">
 // Refresh just the previous and current rows, including newly mounted virtual rows.
 function syncPlayback(root) {
   const current = player.current?.id;
-  const selector = `:is(.lib-row, .lib-tile, .q-row):is(.is-current, [data-preview-id="${current}"])`;
+  const selector = `:is(.lib-row, .lib-tile, .q-row):is(.is-current, [data-track-id="${current}"])`;
   root.querySelectorAll(selector).forEach(row => {
-    const active = Number(row.dataset.previewId) === current;
+    const active = Number(row.dataset.trackId) === current;
     row.classList.toggle("is-current", active);
     row.classList.toggle("is-playing", active && !player.audio.paused);
     if (active) row.setAttribute("aria-current", "true");
@@ -140,7 +140,7 @@ export class TrackActions {
         // The preview strip is inside the focus player, but inert behind other modal dialogs.
         const focus = parent?.closest("#focus-player[open]");
         if (parent?.matches(":popover-open")) parent.hidePopover();
-        else if (parent && parent !== focus) parent.close();
+        else if (parent?.matches("dialog[open]") && parent !== focus) parent.close();
         if (navigate) focus?.close();
       }
       this.run(key, t, active).catch(err => toast(err.message));

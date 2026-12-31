@@ -238,9 +238,9 @@ export class ArtistView {
 
   _tracks(list, artist) {
     return list.map((t, idx) => `
-      <div class="lib-row artist-track-row" data-preview-id="${t.id}">
+      <div class="lib-row artist-track-row" data-track-id="${t.id}">
         <div class="col-song">
-          <button class="lib-cover" data-play-index="${idx}" aria-label="${htmlMsg("library.042", esc(t.title))}">
+          <button class="lib-cover" data-play-index="${idx}" data-preview-id="${t.id}" aria-label="${htmlMsg("library.042", esc(t.title))}">
             <img src="${esc(t.cover_url)}" alt="" loading="lazy">
             ${playOverlay}
           </button>

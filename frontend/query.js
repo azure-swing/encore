@@ -409,8 +409,8 @@ export class QueryView {
       const value = isEmbed
         ? `<div class="q-sim" title="${htmlMsg("query.022")}"><div class="q-sim-track"><span class="q-sim-fill" style="width:${Math.round((t.rel_score || 0) * 100)}%"></span></div>${Number(t.similarity || 0).toFixed(3)}</div>`
         : `<span class="q-tempo mono">${esc(bpm || t.language_zh)}</span>`;
-      return `<div class="q-row ${idx === this.cursor ? "cursor" : ""}" tabindex="-1" data-row-idx="${idx}" data-preview-id="${t.id}">
-        <button type="button" class="q-play" data-play-idx="${idx}" aria-label="${htmlMsg("library.042", esc(t.title))}">
+      return `<div class="q-row ${idx === this.cursor ? "cursor" : ""}" tabindex="-1" data-row-idx="${idx}" data-track-id="${t.id}">
+        <button type="button" class="q-play" data-play-idx="${idx}" data-preview-id="${t.id}" aria-label="${htmlMsg("library.042", esc(t.title))}">
           <img class="q-cover" src="${esc(t.cover_url)}" loading="lazy" alt="">${playOverlay}
         </button>
         <div class="q-name">

@@ -634,7 +634,7 @@ export class LibraryView {
       const metric = sortMetric(this.sort);
       const stat = metric ? metricText(t, this.sort) : "";
       const family = t.cluster_name && (t.has_tags || t.has_embedding);
-      const art = `<button type="button" class="${this.coverMode ? "lib-tile-art" : "lib-cover"}" data-play-id="${t.id}" aria-label="${htmlMsg("library.042", title)}">
+      const art = `<button type="button" class="${this.coverMode ? "lib-tile-art" : "lib-cover"}" data-play-id="${t.id}" data-preview-id="${t.id}" aria-label="${htmlMsg("library.042", title)}">
         <img src="${esc(t.cover_url)}" alt="" loading="lazy" decoding="async" />
         ${playOverlay}</button>`;
       const name = `<button type="button" class="inline-link lib-song-title" title="${title}" aria-label="${htmlMsg("library.043", title)}">${title}</button>`;
@@ -648,7 +648,7 @@ export class LibraryView {
               ${t.quad ? `<span class="lib-tile-q" style="--q:${qColor}">${esc(t.quad)}</span>` : ""}
               ${family ? `<span class="lib-tile-fam">${esc(t.cluster_name)}</span>` : ""}
             </span>`;
-        return `<article class="lib-tile ${state}" data-track-id="${t.id}" data-preview-id="${t.id}">
+        return `<article class="lib-tile ${state}" data-track-id="${t.id}">
           ${art}${favoriteButton(t.id, true)}${this.selection.button(t)}
           ${name}<div class="lib-song-artist">${by}<span class="mono">${time}</span></div>
           <div class="lib-tile-meta">${tileMeta}</div>
@@ -662,7 +662,7 @@ export class LibraryView {
       const showMood = this.result.hasMood || metric;
       const activeSoundCluster = this.sound.entries.find(e => e.type === "cluster")?.cluster_id;
       const isActiveCluster = activeSoundCluster === t.c;
-      return `<div class="lib-row ${state}" data-track-id="${t.id}" data-preview-id="${t.id}" style="--q:${qColor}">
+      return `<div class="lib-row ${state}" data-track-id="${t.id}" style="--q:${qColor}">
         ${this._pitchLine(t)}
         <div class="col-idx mono tnum" data-play-id="${t.id}" title="${htmlMsg("library.050")}">
           <span class="lib-idx-num">${String(offset + idx + 1).padStart(2, "0")}</span>

@@ -670,6 +670,7 @@ class App {
   _bindHoverPreview() {
     let activeTarget = null;
     const cancel = () => {
+      if (!activeTarget) return;
       clearTimeout(this.hoverTimer);
       this.hoverTimer = null;
       activeTarget = null;
@@ -690,9 +691,10 @@ class App {
       if (!id) return;
       this.hoverTimer = setTimeout(() => {
         if (!player.hoverPreview || player.isMainPlaying() || player.isAmbientPlaying() || activeTarget !== el) return;
+        if (!el.isConnected || !el.matches(":hover") || !el.getClientRects().length) return cancel();
         const track = this.trackById.get(id);
         if (track) {
-          player.startHoverPreview(track, el);
+          player.startHoverPreview(track, el.closest(".lib-row, .lib-tile, .q-row, .ri-neighbor") || el);
         }
       }, 2000);
     });
@@ -702,9 +704,14 @@ class App {
         cancel();
       }
     });
-    document.addEventListener("mousedown", () => cancel());
-    document.addEventListener("dblclick", () => cancel());
-    window.addEventListener("blur", () => cancel());
+    // Filtering and virtual scrolling can retire a cover without a mouseout.
+    document.addEventListener("scroll", e => {
+      if (activeTarget && (!activeTarget.isConnected || e.target.contains(activeTarget))) cancel();
+    }, { capture: true, passive: true });
+    document.addEventListener("mousedown", cancel, true);
+    document.addEventListener("keydown", cancel, true);
+    window.addEventListener("blur", cancel);
+    this.cancelHover = cancel;
   }
 
   switchView(name, { targeted = false, focusImport = false, revisiting = false } = {}) {
@@ -714,6 +721,7 @@ class App {
     const prev = this.currentView;
     if (prev === "library" && name !== prev) this.session.rememberPosition();
     const main = document.getElementById("app-main");
+    this.cancelHover?.();
     if (prev !== name) audition.stop(false);
     if (prev !== name && ["home", "library", "query"].includes(prev)) {
       this.scrollPositions.set(prev, prev === "library" ? this.libraryView.viewport.position() : main.scrollTop);
