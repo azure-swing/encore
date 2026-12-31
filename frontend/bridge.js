@@ -128,7 +128,7 @@ export class BridgeView {
             ${r.hops.map((_, i) => `<path data-edge="${i}" pathLength="1" d="${connection(points[i], points[i + 1])}"/>`).join("")}
             <path class="route-current" pathLength="1"/>
           </svg>
-          ${r.steps.map((t, i) => `<button class="route-node" type="button" data-point="${i}" ${points[i].bpm ? "data-beat" : ""}
+          ${r.steps.map((t, i) => `<button class="route-node" type="button" data-song-id="${t.id}" data-point="${i}" ${points[i].bpm ? "data-beat" : ""}
             style="left:${points[i].u * 100}%;top:${points[i].y}%;--lean:${i % 2 ? 5 : -5}deg;--delay:${Math.min(i, 9) * 42}ms;--beat:${points[i].bpm ? Math.round(60000 / points[i].bpm) : 0}ms"
             title="${esc(t.title)} · ${esc(t.artist)}" aria-label="${htmlMsg("bridge.006", i+1, esc(t.title))}">
             <span class="route-cover"><img src="${esc(t.cover_url)}" alt=""><i></i></span>
@@ -188,7 +188,7 @@ export class BridgeView {
   }
 
   _song(t, index, side) {
-    return `<div class="bridge-song">
+    return `<div class="bridge-song" data-song-id="${t.id}">
       <button data-play-idx="${index}" title="${htmlMsg("inspector.015")}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
         <img alt="" src="${esc(t.cover_url)}">
       </button>

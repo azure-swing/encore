@@ -87,7 +87,7 @@ export class Spotlight {
     this.status.textContent = items.length ? "" : notice;
     this.status.hidden = Boolean(items.length);
     this.box.innerHTML = items.map((t, i) => `
-      <div class="sp-item" role="row" id="sp-result-${i}" data-sp-idx="${i}">
+      <div class="sp-item" role="row" id="sp-result-${i}" data-song-id="${t.id}" data-sp-idx="${i}">
         <div class="sp-track" role="gridcell">
           <button class="sp-item-hit" type="button" data-sp-hit="${i}">
             <img src="${esc(t.cover_url)}" alt="" loading="lazy"/>

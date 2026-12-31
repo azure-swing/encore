@@ -631,7 +631,8 @@ export class LibraryView {
         `;
       }
       const pl = this.getPlaylist();
-      const message = !this.result.scope.length ? trText("library.036")
+      const message = pl?.source === "local" && !pl.track_ids.length ? trText("track.empty")
+        : !this.result.scope.length ? trText("library.036")
         : this.filterMode === "fav" && !this.result.savedCount
           ? (pl ? trText("library.037") : trText("library.038"))
           : trText("library.039");

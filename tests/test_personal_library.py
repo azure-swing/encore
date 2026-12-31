@@ -31,6 +31,24 @@ class PersonalLibraryTests(unittest.TestCase):
         self.assertIsNone(self.store.save_smart_playlist(pid, "过期编辑", rules))
         self.assertEqual(self.store.smart_playlists(), [])
 
+    def test_editing_local_playlists_preserves_order_and_leaves_imports_intact(self):
+        def create(source):
+            return self.store.upsert_playlist(
+                source=source, source_id="1", name="One", total_count=1,
+                matched=[{"track_id": 5}], unmatched=[],
+            )
+
+        imported = create("netease")
+        self.assertIsNone(self.store.set_local_track(imported["id"], 5, add=False))
+        self.assertEqual(self.store.get_playlist(imported["id"]), imported)
+        pid = create("local")["id"]
+        self.assertTrue(self.store.set_local_track(pid, 2, add=True))
+        self.assertFalse(self.store.set_local_track(pid, 5, add=True))
+        self.assertTrue(self.store.set_local_track(pid, 5, add=False))
+        self.assertTrue(self.store.set_local_track(pid, 5, add=True))
+        pl = self.store.get_playlist(pid)
+        self.assertEqual((pl["track_ids"], pl["matched_count"], pl["total_count"]), ([2, 5], 2, 2))
+
     def test_counts_are_atomic_and_scoped_to_available_tracks(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             rows = list(pool.map(self.store.record_play, [1] * 12))

@@ -2329,6 +2329,7 @@ export class MapView {
     const family = this.ptGroupLabel.cluster[idx];
     const activeLbl = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupLabel[this.colorMode]?.[idx] : null;
     const activeCol = idx >= 0 && this.colorMode !== "cluster" ? this.ptGroupColor[this.colorMode]?.[idx] : null;
+    card.dataset.songId = p.id;
     card.classList.remove("hidden");
     card.innerHTML = `
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;">

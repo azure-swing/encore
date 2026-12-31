@@ -40,7 +40,7 @@ function fileToResizedDataUrl(file, maxEdge = 1280) {
 }
 
 export class QueryView {
-  constructor(rootEl, { onRoam, onInspect, onReturnLibrary, onSaveRules, selection, getCovers, getTracks, getMeta }) {
+  constructor(rootEl, { onRoam, onInspect, onArtist, onAlbum, onReturnLibrary, onSaveRules, selection, getCovers, getTracks, getMeta }) {
     this.onSaveRules = onSaveRules;
     this.root = rootEl;
     this.onRoam = onRoam;
@@ -85,6 +85,8 @@ export class QueryView {
 
     this.selection = selection;
     this.onInspect = onInspect;
+    this.onArtist = onArtist;
+    this.onAlbum = onAlbum;
     this.embedRequest = 0;
     this.dismissed = new Set();
     this.cursor = 0;
@@ -110,7 +112,14 @@ export class QueryView {
 
   setPlaylistScope(pl) {
     if (pl === this.activePlaylist) return;
+    const editing = pl && pl.id === this.activePlaylist?.id && !this.source && this.mode === "facets";
     this.activePlaylist = pl;
+    if (editing) {
+      this.sound.catalog = null;
+      this.sound.counts = null;
+      if (this.root.classList.contains("active")) this.render();
+      return;
+    }
     this.resetIndex();
   }
 
@@ -403,10 +412,12 @@ export class QueryView {
         <button type="button" class="q-play" data-play-idx="${idx}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
           <img class="q-cover" src="${esc(t.cover_url)}" loading="lazy" alt="">
         </button>
-        <button type="button" class="q-name" data-inspect="${t.id}" title="${htmlMsg("library.043", esc(t.title))}">
-          <strong>${esc(t.title)}</strong><span>${esc(t.artist)}${isEmbed && bpm ? " · " + bpm : ""}</span>
-        </button>
-        <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t) : esc(t.album)}</div>
+        <div class="q-name">
+          <button type="button" class="inline-link" data-inspect="${t.id}" title="${htmlMsg("library.043", esc(t.title))}"><strong>${esc(t.title)}</strong></button>
+          ${t.artist ? `<button type="button" class="inline-link" data-q-artist="${idx}"><span>${esc(t.artist)}${isEmbed && bpm ? " · " + bpm : ""}</span></button>` : ""}
+        </div>
+        <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t)
+          : t.album ? `<button class="inline-link" data-q-album="${idx}" title="${esc(t.album)}">${esc(t.album)}</button>` : ""}</div>
         ${value}
         <div class="q-actions">
           <button type="button" class="q-listen" data-audition="${t.id}" aria-pressed="${audition.track?.id === t.id}"
@@ -767,12 +778,19 @@ export class QueryView {
     });
     box.querySelectorAll(".q-row").forEach((row) => {
       row.addEventListener("dblclick", (e) => {
-        if (e.target.closest("button:not(.q-name)")) return;
+        if (e.target.closest("button:not([data-inspect])")) return;
         const i = Number(row.dataset.rowIdx);
         this.cursor = i;
         this._updateCursor();
         player.play(list[i], { queue: list });
       });
+    });
+    box.querySelectorAll("[data-q-artist]").forEach(btn => {
+      btn.onclick = () => this.onArtist(list[Number(btn.dataset.qArtist)].artist);
+    });
+    box.querySelectorAll("[data-q-album]").forEach(btn => {
+      const t = list[Number(btn.dataset.qAlbum)];
+      btn.onclick = () => this.onAlbum(t.album, t.artist);
     });
     box.querySelectorAll("[data-inspect]").forEach(btn => {
       btn.onclick = event => {

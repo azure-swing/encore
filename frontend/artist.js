@@ -37,6 +37,10 @@ export class ArtistView {
     this.route = null;
     this.data = null;
     this.scroller = root.closest(".app-main");
+    root.addEventListener("dblclick", event => {
+      if (event.target.closest("button:not(.lib-song-title)")) return;
+      event.target.closest(".artist-track-row")?.querySelector("[data-play-index]")?.click();
+    });
     root.addEventListener("click", (event) => {
       const button = event.target.closest("button");
       if (!button) return;
@@ -45,7 +49,7 @@ export class ArtistView {
       if ("detailBack" in d) onBack();
       else if (d.artistLink) onArtist(d.artistLink);
       else if (d.albumName) onAlbum(d.albumName, d.albumArtist);
-      else if (d.inspectId) onInspect(Number(d.inspectId));
+      else if (d.inspectId && event.detail < 2) onInspect(Number(d.inspectId));
       else if (d.roamId) onRoam(Number(d.roamId));
       else if (d.tagId) onJumpToQuery({ type: "tag", id: d.tagId, label: d.tagLbl, mode: "loose" });
       else if (d.audition) audition.toggle(list.find(t => t.id === Number(d.audition)));

@@ -7,6 +7,7 @@ import { applyTheme, initTheme } from "./theme.js";
 import { ACCENT_HEX, quadIdOf, quadLabelOf } from "./palette.js";
 import { player } from "./player.js";
 import { QueuePanel } from "./queue-panel.js";
+import { TrackActions } from "./track-actions.js";
 import { localShelf, DiscoveryView } from "./discovery.js";
 import { LibraryView } from "./library.js";
 import { RoamView } from "./roam.js";
@@ -184,7 +185,7 @@ class App {
         return sampleCovers(this._shuffledGalaxyPoints, 17, (p) => this.trackById.get(p.id));
       },
       selection: this.selection,
-      onInspect, onRoam,
+      onInspect, onRoam, onArtist, onAlbum,
     });
     this.artistView = new ArtistView(document.getElementById("view-artist"), {
       related,
@@ -234,15 +235,7 @@ class App {
         if (this.currentView === "map") this.mapView.ensureLoaded();
       },
       onOpenSettings,
-      onPlaylistsChanged: (items) => {
-        this.sidebarPlaylists = Array.isArray(items) ? items : [];
-        if (this.activePlaylist) {
-          this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === this.activePlaylist.id));
-        }
-        this._renderSidebarPlaylists();
-        this.crateView?.invalidate?.();
-        this.showcaseView?.invalidate?.();
-      },
+      onPlaylistsChanged: items => this.applyPlaylists(items),
       onOpenPlaylistLibrary: (pl) => {
         this._openPlaylist(pl);
       },
@@ -258,6 +251,7 @@ class App {
     });
 
     this.queuePanel = new QueuePanel(this);
+    this.trackActions = new TrackActions(this);
     player.getQueueOrigin = () => ({
       view: this.currentView, playlist: this.activePlaylist?.id,
       artist: this.currentView === "artist" ? this.artistView.route?.name : undefined,
@@ -296,29 +290,49 @@ class App {
     this.sidebarPlaylists = [];
     this.activeSidebarPlaylistId = "";
     this.activePlaylist = null;
-    document.getElementById("sidebar-pl-add-btn")?.addEventListener("click", () => {
-      this.switchView("manage", { focusImport: true });
-    });
+    document.getElementById("sidebar-pl-add-btn").onclick = () => this.trackActions.playlists();
     this.smart = this.libraryView.smart = new SmartLists(this);
     this.selection.compare = new Compare(this);
     this.renderHome();
     if (new URLSearchParams(location.search).get("view") === "explore") {
       if (this.switchView("showcase", { targeted: true })) this.showcaseView.ensureLoaded(false, true);
     }
-    await Promise.all([this._loadSidebarPlaylists(), this.smart.load(), this.history.load()]);
+    await Promise.all([this.refreshPlaylists(), this.smart.load(), this.history.load()]);
     await this.session.start();
     this.navigation = new PageHistory(this);
     if (this.meta.task_active) this.manageView.ensureLoaded();
   }
 
-  async _loadSidebarPlaylists() {
+  async refreshPlaylists() {
     try {
       const res = await api("/api/playlists");
-      this.sidebarPlaylists = Array.isArray(res?.items) ? res.items : [];
-    } catch {
-      this.sidebarPlaylists = [];
+      this.manageView.playlists = res.items;
+      this.applyPlaylists(res.items);
+      if (this.currentView === "manage") this.manageView.render();
+    } catch (err) {
+      toast(err.message);
     }
+  }
+
+  applyPlaylists(items) {
+    this.sidebarPlaylists = Array.isArray(items) ? items : [];
+    const previous = this.activePlaylist;
+    if (previous) this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === previous.id));
     this._renderSidebarPlaylists();
+    if (this.currentView !== "crate") this.crateView.invalidate();
+    if (this.currentView !== "showcase") this.showcaseView.invalidate();
+    if (previous !== this.activePlaylist) {
+      if (this.currentView === "library") this.libraryView.render(this.libraryView.viewport.position());
+      if (["roam", "bridge", "crate", "map", "showcase"].includes(this.currentView)) {
+        if (this.currentView === "showcase") this.showcaseView.invalidate();
+        this.switchView(this.currentView, { revisiting: true });
+      }
+    }
+  }
+
+  inspectTrack(id) {
+    if (["roam", "crate", "showcase"].includes(this.currentView)) this.switchView("library");
+    this.rightInspector.loadTrack(id, { autoOpen: true });
   }
 
   _openPlaylist(pl) {
@@ -426,7 +440,7 @@ class App {
     listEl.innerHTML = items
       .map(
         (pl) => `
-      <button class="sidebar-pl-item" data-pl-id="${pl.id}" type="button" title="${htmlMsg("app.009", esc(pl.name), pl.matched_count, pl.total_count)}">
+      <button class="sidebar-pl-item" data-pl-id="${pl.id}" type="button" title="${pl.source === "local" ? esc(pl.name) + " · " + htmlMsg("track.local") : htmlMsg("app.009", esc(pl.name), pl.matched_count, pl.total_count)}">
         ${pl.cover_url ? `<img class="sidebar-pl-cover" src="${esc(pl.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : `<span class="sidebar-pl-cover sidebar-pl-ph">♪</span>`}
         <span class="sidebar-pl-name">${esc(pl.name)}</span>
         <span class="sidebar-pl-cnt tnum">${pl.matched_count}</span>
@@ -595,10 +609,7 @@ class App {
     });
 
     this.spotlight = new Spotlight({
-      onDetail: track => {
-        if (["roam", "crate", "showcase"].includes(this.currentView)) this.switchView("library");
-        this.rightInspector.loadTrack(track.id, { autoOpen: true });
-      },
+      onDetail: track => this.inspectTrack(track.id),
       onRoam: track => this.jumpToRoam(track.id),
     });
 

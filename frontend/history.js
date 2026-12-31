@@ -152,7 +152,7 @@ export class ListeningHistory {
     box.hidden = false;
     box.innerHTML = `<div class="disc-sec-head"><h2 class="disc-sec-title">${htmlMsg("history.020")}</h2>
       ${options.length > 1 ? `<button class="disc-subtle-btn" data-next>${htmlMsg("history.017")}</button>` : ""}</div>
-      <div class="rediscover-body">
+      <div class="rediscover-body" data-song-id="${song.id}">
         <button class="rediscover-art" aria-label="${htmlMsg("history.019", esc(song.title))}"><img src="/api/cover/${song.id}" loading="lazy" alt=""></button>
         <div><span class="disc-sec-kicker">${title}</span>
         <h3><button class="inline-link" data-detail>${esc(song.title)}</button> <small>${esc(song.artist)}</small></h3>
@@ -185,7 +185,7 @@ export class ListeningHistory {
     const list = dialog.querySelector(".recent-items");
     const more = dialog.querySelector("[data-more]");
     const render = () => {
-      list.innerHTML = rows.slice(0,limit).map((r,i) => `<button data-index="${i}">
+      list.innerHTML = rows.slice(0,limit).map((r,i) => `<button data-song-id="${r.track_id}" data-index="${i}">
         <img loading="lazy" src="/api/cover/${r.track_id}?size=96" alt="">
         <span><strong>${esc(queue[i].title)}</strong><small>${esc(queue[i].artist)}</small></span>
         <small>${htmlMsg("history.026", r.plays)}</small><time>${date.format(r.last_played)}</time></button>`).join("");

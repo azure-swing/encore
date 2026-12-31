@@ -44,6 +44,7 @@ export class QueuePanel {
     const t = audition.track;
     this.preview.hidden = !t;
     if (!t) return;
+    this.preview.dataset.songId = t.id;
     this.preview.querySelector("img").src = t.cover_url || `/api/cover/${t.id}`;
     this.preview.querySelector("strong").textContent = [t.title, t.artist].filter(Boolean).join(" · ");
     this.updateClock();

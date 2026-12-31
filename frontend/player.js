@@ -638,6 +638,7 @@ class PlayerController {
   _presentTrack(track) {
     this.current = track;
     this.bar.classList.remove("empty");
+    this.bar.querySelector(".player-track").dataset.songId = track.id;
     document.body.classList.remove("player-idle");
     this.cover.src = track.cover_url || `/api/cover/${track.id}`;
     this.bar.style.setProperty("--playing-art", `url(${JSON.stringify(this.cover.src)})`);

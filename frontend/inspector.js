@@ -120,7 +120,7 @@ export class RightInspector {
     const summary = [p.genres[0], p.instruments[0], p.vocals[0]].filter(Boolean).map(t => t.name);
     this.body.innerHTML = `
       <div class="ri-content">
-        <div class="ri-song">
+        <div class="ri-song" data-song-id="${p.id}">
           <button type="button" class="ri-cover-wrap" id="ri-full" aria-label="${htmlMsg("inspector.015")}">
             <img src="${esc(p.cover_url)}" alt="" /><span>▶</span>
           </button>
@@ -132,7 +132,7 @@ export class RightInspector {
             </div>
           </div>
         </div>
-        <div class="ri-actions">
+        <div class="ri-actions" data-song-id="${p.id}">
           <button class="btn primary sm" id="ri-sample" data-audition="${p.id}" title="${htmlMsg("inspector.016")}"><span data-audition-label>${htmlMsg("audition.002")}</span></button>
           <button class="btn ghost sm" id="ri-roam-btn">${htmlMsg("index.010")}</button>
           ${this.selection.button(p)}
@@ -154,7 +154,7 @@ export class RightInspector {
         ${next.length ? `<section class="ri-section">
           <div class="ri-line"><h4 class="profile-block-title">${p.has_tags || p.has_embedding ? trText("inspector.005") : trText("inspector.006")}</h4>
           <button class="am-text-btn" id="ri-bridge">${htmlMsg("inspector.008")}</button></div>
-          ${next.map((t,i) => `<div class="ri-neighbor">
+          ${next.map((t,i) => `<div class="ri-neighbor" data-song-id="${t.id}">
             <button data-ri-track="${i}" title="${htmlMsg("library.043", esc(t.title))}"><img alt="" src="${esc(t.cover_url)}">
             <span><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></span></button>
             <button class="icon-btn" data-audition="${t.id}" data-ri-listen="${i}" aria-label="${htmlMsg("inspector.007", esc(t.title))}"><span class="sample-glyph"></span></button>

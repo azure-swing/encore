@@ -333,6 +333,37 @@ class UserStore:
             conn.commit()
         return self.get_playlist(pid) or {}
 
+    def set_local_track(self, playlist_id: int, track_id: int, *, add: bool) -> bool | None:
+        """Return None for missing/non-local playlists. Keep imports available for re-sync."""
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute(
+                "SELECT 1 FROM user_playlists WHERE id = ? AND source = 'local'", (playlist_id,)
+            ).fetchone():
+                return None
+            if add:
+                result = conn.execute(
+                    """INSERT OR IGNORE INTO user_playlist_tracks (playlist_id, position, track_id, source_id, match_method)
+                       SELECT ?, COALESCE(MAX(position), -1) + 1, ?, '', 'local'
+                       FROM user_playlist_tracks WHERE playlist_id = ?""",
+                    (playlist_id, track_id, playlist_id),
+                )
+            else:
+                result = conn.execute(
+                    "DELETE FROM user_playlist_tracks WHERE playlist_id = ? AND track_id = ?",
+                    (playlist_id, track_id),
+                )
+            if not result.rowcount:
+                return False
+            count = conn.execute(
+                "SELECT COUNT(*) FROM user_playlist_tracks WHERE playlist_id = ?", (playlist_id,)
+            ).fetchone()[0]
+            conn.execute(
+                "UPDATE user_playlists SET total_count = ?, matched_count = ?, updated_at = ? WHERE id = ?",
+                (count, count, _now_iso(), playlist_id),
+            )
+            return True
+
     def playlist_ids(self, playlist_id: int | None) -> set[int] | None:
         if playlist_id is None:
             return None

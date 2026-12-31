@@ -314,7 +314,7 @@ export class RoamView {
             </button>
 
             <div class="center-node">
-              <button type="button" class="center-disc ${isPlayingCenter ? "playing" : ""}" id="roam-center-disc" title="${htmlMsg("roam.011")}">
+              <button type="button" class="center-disc ${isPlayingCenter ? "playing" : ""}" id="roam-center-disc" data-song-id="${center.id}" title="${htmlMsg("roam.011")}">
                 <img class="orbit-label" src="${esc(center.cover_url)}" alt="${esc(center.title)}" />
                 <div class="center-play-badge">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>

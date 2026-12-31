@@ -15,6 +15,7 @@ import random
 import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import uuid
@@ -805,6 +806,68 @@ def api_get_playlist(playlist_id: int):
 @app.post("/api/playlists/import")
 def api_import_playlist(req: PlaylistImportRequest):
     return _import_playlist_impl(req.url_or_id, source=req.source)
+
+
+class NewLocalPlaylist(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    track_id: int | None = None
+
+
+def _check_current_track(track_id: int, revision: str):
+    eng = _get_engine()
+    if revision != eng.revision:
+        raise HTTPException(409, msg("api.server.007"))
+    if track_id not in eng.id_to_idx:
+        raise HTTPException(404, msg("api.server.026"))
+    return eng.tracks[eng.id_to_idx[track_id]]
+
+
+@app.post("/api/playlists/local")
+def create_local_playlist(item: NewLocalPlaylist, revision: str):
+    if not item.name.strip():
+        raise HTTPException(400, msg("smart-lists.019"))
+    tracks = []
+    if item.track_id is not None:
+        _check_current_track(item.track_id, revision)
+        tracks.append({"track_id": item.track_id, "match_method": "local"})
+    return _get_store().upsert_playlist(
+        source="local", source_id=uuid.uuid4().hex, name=item.name.strip(),
+        total_count=len(tracks), matched=tracks, unmatched=[],
+    )
+
+
+@app.post("/api/playlists/{playlist_id}/tracks/{track_id}")
+@app.delete("/api/playlists/{playlist_id}/tracks/{track_id}")
+def change_local_playlist(request: Request, playlist_id: int, track_id: int, revision: str):
+    _check_current_track(track_id, revision)
+    changed = _get_store().set_local_track(playlist_id, track_id, add=request.method == "POST")
+    if changed is None:
+        raise HTTPException(404, msg("api.server.025"))
+    return {"changed": changed}
+
+
+@app.post("/api/reveal/{track_id}")
+def reveal_track(request: Request, track_id: int, revision: str):
+    # Accept only an indexed track ID from the local viewer. Never take a path from the browser.
+    if (not request.client or request.client.host not in {"127.0.0.1", "::1"}
+            or request.headers.get("X-Encore-Dialog") != "reveal"
+            or not request.headers.get("X-Encore-Library")):
+        raise HTTPException(403, msg("track.unavailable"))
+    track = _check_current_track(track_id, revision)
+    try:
+        path = Path(track["file_path"]).absolute()
+        if not path.is_file():
+            raise HTTPException(404, msg("track.unavailable"))
+        if sys.platform == "win32":
+            command = [str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"), "/select,", str(path)]
+        elif sys.platform == "darwin":
+            command = ["/usr/bin/open", "-R", str(path)]
+        else:
+            command = ["xdg-open", str(path.parent)]
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise HTTPException(400, msg("track.unavailable")) from None
+    return {"ok": True}
 
 
 @app.delete("/api/playlists/{playlist_id}")

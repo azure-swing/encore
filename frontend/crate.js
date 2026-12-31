@@ -791,7 +791,7 @@ export class CrateView {
     cards.push(`
       <div
         class="crate-sleeve is-active ${enterCls} ${playing ? "is-spinning" : ""} ${loaded ? "is-loaded" : ""}"
-        data-active-id="${rec.id}"
+        data-active-id="${rec.id}" data-song-id="${rec.id}"
         style="z-index:30;"
       >
         <div class="crate-vinyl-wrap" aria-hidden="true">
@@ -1151,7 +1151,7 @@ export class CrateView {
     box.innerHTML = this.relatedItems
       .map(
         (item, idx) => `
-          <button class="crate-rel-card" type="button" data-rel-idx="${idx}" title="${htmlMsg("crate.054", esc(item.title))}">
+          <button class="crate-rel-card" type="button" data-song-id="${item.id}" data-rel-idx="${idx}" title="${htmlMsg("crate.054", esc(item.title))}">
             <img class="crate-rel-cover" src="${esc(item.cover_url)}" alt="" loading="lazy" />
             <div class="crate-rel-body">
               <div class="crate-rel-angle">${esc(item.relation?.label || trText("crate.053"))}${item.relation?.short_reason ? ` · <span>${esc(item.relation.short_reason)}</span>` : ""}</div>

@@ -159,7 +159,7 @@ export class PortraitView {
                 <span class="extreme-badge" style="background:color-mix(in srgb, ${item.color} 14%, transparent);color:color-mix(in srgb, ${item.color} calc(100% - var(--pigment-mix)), var(--ink) var(--pigment-mix));">${esc(item.badge)}</span>
               </div>
               <div class="dim" style="font-size:11.5px;margin-top:-6px;">${esc(item.desc)}</div>
-              <div class="mini-song" data-play-id="${item.track.id}" style="cursor:pointer;">
+              <div class="mini-song" data-song-id="${item.track.id}" data-play-id="${item.track.id}" style="cursor:pointer;">
                 <div class="mini-cover"><img src="${esc(item.track.cover_url)}" alt="" loading="lazy"/><div class="play-ov">▶</div></div>
                 <div class="mini-info">
                   <div class="mini-title">${esc(item.track.title)}</div>

@@ -188,7 +188,7 @@ export class Selection {
         <button class="icon-btn" data-close aria-label="${htmlMsg("selection.022")}" autofocus>×</button>
       </div>
       <div class="crate-drawer-list">
-        ${list.map((t, i) => `<div class="crate-bag-item">
+        ${list.map((t, i) => `<div class="crate-bag-item" data-song-id="${t.id}">
           <button class="selection-play" data-play="${i}" title="${htmlMsg("selection.014", esc(t.title))}">
             <img class="crate-bag-cover" src="${esc(t.cover_url)}" alt="" loading="lazy">
             <span class="crate-bag-meta"><span class="crate-bag-title">${esc(t.title)}</span>

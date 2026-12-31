@@ -326,7 +326,7 @@ export class ManageView {
                       const pctMatch = pl.total_count > 0 ? Math.round((pl.matched_count / pl.total_count) * 100) : 0;
                       const expanded = this.expandedUnmatched.has(pl.id);
                       const unmatched = pl.unmatched_samples || [];
-                      const srcLabels = { netease: trText("manage.043"), qq: trText("manage.044"), kugou: trText("manage.045"), spotify: "Spotify", apple: "Apple Music" };
+                      const srcLabels = { local: trText("track.local"), netease: trText("manage.043"), qq: trText("manage.044"), kugou: trText("manage.045"), spotify: "Spotify", apple: "Apple Music" };
                       const srcLabel = srcLabels[pl.source] || pl.source || trText("index.046");
                       return `
                     <div class="pl-card">
@@ -338,14 +338,15 @@ export class ManageView {
                             <span class="pl-badge">${esc(srcLabel)}</span>
                           </div>
                           <div class="pl-stats tnum">
-                            ${htmlMsg("manage.054")} <strong>${pl.matched_count}</strong> ${htmlMsg("manage.055", pl.total_count, pctMatch)}
-                            <span class="dim">${htmlMsg("manage.056", pl.by_ncm_id ? trText("manage.051", pl.by_ncm_id) : "", pl.by_meta)}</span>
+                            ${pl.source === "local" ? htmlMsg("library.026", pl.matched_count) : `
+                              ${htmlMsg("manage.054")} <strong>${pl.matched_count}</strong> ${htmlMsg("manage.055", pl.total_count, pctMatch)}
+                              <span class="dim">${htmlMsg("manage.056", pl.by_ncm_id ? trText("manage.051", pl.by_ncm_id) : "", pl.by_meta)}</span>`}
                           </div>
                         </div>
                         <div class="pl-actions">
                           <button class="btn sm ghost" data-pl-lib="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>${htmlMsg("manage.057")}</button>
                           <button class="btn sm ghost" data-pl-map="${pl.id}" ${pl.matched_count === 0 ? "disabled" : ""}>${htmlMsg("manage.058")}</button>
-                          <button class="btn sm ghost" data-pl-sync="${esc(pl.source_id)}" data-pl-sync-source="${esc(pl.source || "netease")}" ${this.playlistLoading ? "disabled" : ""}>${htmlMsg("manage.059")}</button>
+                          ${pl.source === "local" ? "" : `<button class="btn sm ghost" data-pl-sync="${esc(pl.source_id)}" data-pl-sync-source="${esc(pl.source || "netease")}" ${this.playlistLoading ? "disabled" : ""}>${htmlMsg("manage.059")}</button>`}
                           ${unmatched.length > 0
                               ? `<button class="btn sm ghost" data-pl-unmatched="${pl.id}">${expanded ? trText("manage.052") : trText("manage.053", pl.unmatched_count)}</button>`
                               : ""}
@@ -641,6 +642,8 @@ export class ManageView {
     this.root.querySelectorAll("[data-pl-del]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const pid = Number(btn.dataset.plDel);
+        const playlist = this.playlists.find(p => p.id === pid);
+        if (!playlist || !confirm(trText("track.delete", playlist.name))) return;
         try {
           await api(`/api/playlists/${pid}`, { method: "DELETE" });
           this.expandedUnmatched.delete(pid);

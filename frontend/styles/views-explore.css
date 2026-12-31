@@ -1043,7 +1043,8 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
 .q-name strong, .q-name span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .q-name strong { font-size: 14px; line-height: 1.5; font-weight: 600; }
 .q-name span { font-size: 12px; line-height: 1.6; color: var(--ink-3); margin-top: 1px; }
-.q-name:hover strong, .q-roam:hover { color: var(--accent); }
+.q-name button, .q-reasons button { display: block; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.q-name button:hover :is(strong,span), .q-roam:hover { color: var(--accent); }
 .q-reasons { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .q-reasons .chip { font-size: 11px; padding: 3px 7px; white-space: normal; overflow-wrap: anywhere; }
 .q-tempo { color: var(--ink-3); font-size: 11px; text-align: right; }
