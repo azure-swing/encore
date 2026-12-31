@@ -61,7 +61,7 @@
   "api.engine.060": "Slow (≤95 BPM)",
   "api.engine.061": "Fast (≥140 BPM)",
   "api.engine.062": "Unclustered Track",
-  "api.engine.063": "This library has no Audio Embeddings yet. Open Library Manager and click \"Generate Audio Embeddings\" first.",
+  "api.engine.063": "This library has no Audio Embeddings yet. Open Library Manager and select “Analyze audio similarity”.",
   "api.server.001": "Index refresh failed. Check library files and disk space, then try again. The existing index remains usable.",
   "api.server.002": "Personal data is temporarily unavailable. Check the personal database and folder write permissions, then restart. Changes to favorites, notes, and playlists are paused.",
   "api.server.003": "This address has switched to another library. Refresh the page before continuing.",
@@ -164,5 +164,6 @@
   "family.local": "Local Library",
   "family.track": "Local Track",
   "family.group": "Sound Group {0}",
-  "family.soundscape": "Soundscape"
+  "family.soundscape": "Soundscape",
+  "api.control.changedMode": "Another window changed the audio segmentation mode. Refresh the page and confirm what will be sent before starting."
 }

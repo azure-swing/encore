@@ -30,7 +30,7 @@ export class ManageView {
     this.proxySaving = false;
     this.expandedUnmatched = new Set();
     this.pollTimer = null;
-    this.taskLimit = 0;
+    this.taskLimit = "0";
     this.optRetry = false;
     this.optUpgrade = false;
     this.showAudit = "dup"; // "dup" | "short"
@@ -185,6 +185,7 @@ export class ManageView {
           ${model ? 'aria-describedby="mgr-privacy"' : ""}>${htmlMsg(label)}</button>
       </div>`;
     const st = this.status;
+    const segmentSeconds = st?.embed_max_segment_sec ?? 180;
     const needSetup = st && (!st.directory_ready || !st.ffmpeg || !st.key_source);
     this.root.innerHTML = `
       <div class="container mgr-wrap">
@@ -227,8 +228,10 @@ export class ManageView {
             </section>
           </div>
           <div class="mgr-policy">
-            <p id="mgr-privacy">${htmlMsg("manage.078")}</p>
-            <label>${htmlMsg("manage.091")} <input type="number" id="mgr-limit" required min="0" max="1000000" step="1" value="${this.taskLimit}" data-job-control> <span>${htmlMsg("manage.092")}</span></label>
+            <p id="mgr-privacy">${htmlMsg("manage.078")}
+              ${st?.settings?.embed_mode === "mean_pool" ? htmlMsg("manage.segments", segmentSeconds) : htmlMsg("manage.clip", segmentSeconds)}
+              ${htmlMsg("manage.unknownDuration", segmentSeconds)}</p>
+            <label>${htmlMsg("manage.091")} <input type="number" id="mgr-limit" required min="0" max="1000000" step="1" value="${esc(this.taskLimit)}" data-job-control> <span>${htmlMsg("manage.092")}</span></label>
           </div>
           <div class="mgr-inventory">
             <span>${htmlMsg("manage.079")} <b data-inventory="eligible"></b></span>
@@ -475,7 +478,8 @@ export class ManageView {
     });
 
     this.root.querySelector("#mgr-limit")?.addEventListener("input", (e) => {
-      this.taskLimit = Math.max(0, Math.floor(Number(e.target.value) || 0));
+      // Preserve an unfinished edit across renders. Zero explicitly means unlimited.
+      this.taskLimit = e.target.value;
     });
     this.root.querySelector("#mgr-opt-retry")?.addEventListener("change", (e) => {
       this.optRetry = Boolean(e.target.checked);
@@ -508,13 +512,14 @@ export class ManageView {
           body: JSON.stringify({
             kind,
             directory: st.settings.directory,
+            embed_mode: kind === "embed" ? st.settings.embed_mode : undefined,
             limit,
             metadata_only: kind === "scan" && this.metadataOnly,
             retry: this.optRetry,
             upgrade: kind === "run" ? this.optUpgrade : false,
           }),
         });
-        const kindLabel = { scan: trText("manage.023"), run: trText("manage.115"), embed: trText("manage.116") }[kind] || kind;
+        const kindLabel = { scan: trText("manage.023"), run: trText("manage.tags"), embed: trText("manage.embedding") }[kind] || kind;
         toast(trText("manage.117", kindLabel));
         await this.refresh();
         this._startPolling();

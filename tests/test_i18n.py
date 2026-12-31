@@ -22,7 +22,7 @@ if str(ROOT / "backend") not in sys.path:
 
 import db  # noqa: E402
 import embeddings  # noqa: E402
-from viewer import server as viewer_server  # noqa: E402
+from viewer import control, server as viewer_server  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("check_i18n", ROOT / "scripts" / "check_i18n.py")
 check_i18n = importlib.util.module_from_spec(_spec)
@@ -156,6 +156,18 @@ class LocalizationTests(unittest.TestCase):
                     self.assertEqual(res.headers.get("cache-control"), "no-store")
                     self.assertGreater(len(res.json()), 2000)
                 self.assertEqual(client.get("/api/i18n/xx").status_code, 404)
+
+                # A second window can change how much audio is sent after the user saw the upload notice.
+                settings = control.Preferences(directory=str(root), embed_mode="mean_pool")
+                with patch.object(control, "load_settings", return_value=settings), \
+                     patch.object(control, "get_api_key_value") as get_key:
+                    for loc in ("zh-CN", "en", "ja"):
+                        response = client.post("/api/control/start", headers={"X-Encore-Language": loc},
+                                               json={"kind": "embed", "embed_mode": "center"})
+                        self.assertEqual(response.status_code, 409)
+                        expected = client.get(f"/api/i18n/{loc}").json()["api.control.changedMode"]
+                        self.assertEqual(response.json()["detail"], expected)
+                    get_key.assert_not_called()
 
                 # 2. Meta & lens localization + cluster canonical_name stability across switches
                 meta_zh = client.get("/api/meta", headers={"X-Encore-Language": "zh-CN"}).json()

@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from catalog import eligible_sql, snapshot, tables_in
 from embeddings import (
     DEFAULT_EMBED_CONCURRENCY, DEFAULT_EMBED_DIMENSIONS, DEFAULT_EMBED_MODEL,
-    DEFAULT_EMBED_RPD, DEFAULT_EMBED_RPM, DEFAULT_EMBED_TPM,
+    DEFAULT_EMBED_RPD, DEFAULT_EMBED_RPM, DEFAULT_EMBED_TPM, DEFAULT_MAX_SEGMENT_SEC,
 )
 from config import (
     BACKEND_DIR,
@@ -73,6 +73,7 @@ class Preferences(BaseModel):
 class TaskRequest(BaseModel):
     kind: Literal["scan", "run", "embed"]
     directory: str | None = None
+    embed_mode: Literal["center", "mean_pool"] | None = None
     limit: int = Field(0, ge=0, le=1_000_000)
     rescan: bool = False
     metadata_only: bool = False
@@ -188,6 +189,7 @@ def control_status(request: Request):
         "settings": cfg.model_dump(),
         "directory_ready": bool(cfg.directory.strip()) and Path(cfg.directory).is_dir(),
         "detected_proxy": detect_default_proxy(),
+        "embed_max_segment_sec": DEFAULT_MAX_SEGMENT_SEC,
         "model": DEFAULT_MODEL, "embed_model": DEFAULT_EMBED_MODEL, "key_source": _api_key()[1],
         "can_pick_directory": _HAS_DIALOG,
         "can_save_key": bool(win32crypt), "ffmpeg": _ready(resolve_ffmpeg_exe),
@@ -321,6 +323,8 @@ def start_task(task: TaskRequest, request: Request):
         cfg = load_settings()
         if task.directory is not None and task.directory != cfg.directory:
             raise HTTPException(409, msg("api.control.010"))
+        if task.kind == "embed" and task.embed_mode is not None and task.embed_mode != cfg.embed_mode:
+            raise HTTPException(409, msg("api.control.changedMode"))
         if not cfg.directory.strip() or not Path(cfg.directory).is_dir():
             raise HTTPException(400, msg("api.control.011"))
 
