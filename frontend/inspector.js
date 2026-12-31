@@ -1,7 +1,7 @@
-import { loading, reveal } from "./motion.js";
+import { loading, reveal, takeCover, landCover } from "./motion.js";
 import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
 import { bindFavorite } from "./favorites.js";
-import { api, esc } from "./utils.js";
+import { api, applyCoverAmbient, esc } from "./utils.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
 import { renderMoodAxes, renderMoodTags, renderRadar10, renderSpecStrip, renderTopScenesBlock } from "./charts.js";
@@ -50,6 +50,8 @@ export class RightInspector {
 
   async loadTrack(trackId, { autoOpen = false, via, restore } = {}) {
     if (!trackId) return;
+    const source = autoOpen && takeCover(document.querySelector(
+      `.view.active [data-track-id="${Number(trackId)}"] :is(.lib-cover,.lib-tile-art) img`));
     if (autoOpen) this.setOpen(true);
     if (this.currentId === trackId && this.profile) return;
     if (via && this.profile) {
@@ -82,6 +84,10 @@ export class RightInspector {
         if (this.isOpen) this.body.querySelector(`[data-ri-track="${restore.via}"]`)?.focus({ preventScroll: true });
       } else if (this.isOpen) {
         if (via) this.backBtn.focus({ preventScroll: true });
+        const cover = this.body.querySelector(".ri-cover-wrap");
+        const rect = cover.getBoundingClientRect();
+        const slide = this.panel.getBoundingClientRect().right - innerWidth;
+        landCover(source, { left: rect.left - slide, top: rect.top, width: rect.width, height: rect.height });
         reveal(this.body, ".ri-cover-wrap", { from: { scale: ".93", rotate: "-3deg", opacity: .35 }, duration: 300 });
         reveal(this.body, ".ri-info", { from: { translate: "10px 0", opacity: .25 }, duration: 260 });
       }
@@ -134,6 +140,7 @@ export class RightInspector {
         <div class="ri-summary">
           <span class="lib-fam-dot" style="background:${esc(p.cluster_color)}"></span>
           ${esc(p.cluster_name)}${p.bpm ? `<span class="mono track-bpm">${Math.round(p.bpm)} BPM</span>` : ""}
+          <button class="inline-link" id="ri-compare">双曲对比 ↗</button>
         </div>
         ${summary.length ? `<p class="ri-timbre">${esc(summary.join(" · "))}</p>` : ""}
         ${renderMoodTags(p.mood_tags)}
@@ -175,6 +182,8 @@ export class RightInspector {
     audition.sync();
     this.body.querySelector("#ri-full").onclick = () => player.play(p, { queue: [p, ...next], forcePreview: false });
     this.body.querySelector("#ri-sample").onclick = () => audition.toggle(p);
+    this.body.querySelector("#ri-compare").onclick = () => this.selection.compare.pick(p);
+    applyCoverAmbient(p.cover_url, this.panel);
     this.body.querySelectorAll("[data-ri-listen]").forEach(btn => {
       btn.onclick = () => audition.toggle(next[Number(btn.dataset.riListen)]);
     });

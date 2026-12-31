@@ -15,6 +15,23 @@ USER_SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 
+CREATE TABLE IF NOT EXISTS smart_playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    rules TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS listening_stats (
+    track_id INTEGER PRIMARY KEY,
+    plays INTEGER NOT NULL,
+    last_played INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS listening_preferences (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS user_track_notes (
     track_id INTEGER PRIMARY KEY,
     favorite INTEGER NOT NULL DEFAULT 0,
@@ -115,6 +132,54 @@ class UserStore:
             yield conn
         finally:
             conn.close()
+
+    @staticmethod
+    def _history_enabled(conn: sqlite3.Connection) -> bool:
+        row = conn.execute("SELECT enabled FROM listening_preferences WHERE id=1").fetchone()
+        return row is None or bool(row[0])
+
+    def listening_history(self, available: Collection[int]) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM listening_stats ORDER BY last_played DESC")
+            return {"enabled": self._history_enabled(conn),
+                    "items": [dict(row) for row in rows if row["track_id"] in available]}
+
+    def set_history_enabled(self, enabled: bool) -> None:
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO listening_preferences VALUES (1, ?)", (int(enabled),))
+
+    def record_play(self, track_id: int) -> dict[str, int] | None:
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not self._history_enabled(conn):
+                return None
+            conn.execute(
+                """INSERT INTO listening_stats VALUES (?, 1, ?)
+                   ON CONFLICT(track_id) DO UPDATE SET plays=plays+1, last_played=excluded.last_played""",
+                (track_id, int(datetime.now().timestamp() * 1000)),
+            )
+            return dict(conn.execute("SELECT * FROM listening_stats WHERE track_id=?", (track_id,)).fetchone())
+
+    def clear_listening_history(self) -> None:
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("DELETE FROM listening_stats")
+
+    def smart_playlists(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM smart_playlists ORDER BY id DESC").fetchall()
+        return [{"id": r["id"], "name": r["name"], "rules": json.loads(r["rules"])} for r in rows]
+
+    def save_smart_playlist(self, pid: int | None, name: str, rules: dict[str, Any]) -> int | None:
+        data = json.dumps(rules, ensure_ascii=False, allow_nan=False)
+        with self._lock, self._connect() as conn, conn:
+            if pid is None:
+                return conn.execute("INSERT INTO smart_playlists(name, rules) VALUES (?, ?)", (name, data)).lastrowid
+            updated = conn.execute("UPDATE smart_playlists SET name=?, rules=? WHERE id=?", (name, data, pid))
+            return pid if updated.rowcount else None
+
+    def delete_smart_playlist(self, pid: int) -> None:
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("DELETE FROM smart_playlists WHERE id=?", (pid,))
 
     def get_all_notes(self) -> dict[int, dict[str, Any]]:
         with self._lock:

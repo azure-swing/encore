@@ -175,7 +175,7 @@ function editor(c, i, tracks) {
   const score = c.type === "score";
   const range = score || c.type === "bpm";
   const tag = c.type === "tag";
-  const input = (field, name) => `<input type="number" class="mono" data-bound="${field}" value="${c[field]}"
+  const input = (field, name) => `<input type="number" class="mono" data-bound="${field}" value="${esc(c[field])}"
     min="0" max="${score ? 5 : 999}" step="any" aria-label="${esc(c.label)}${name}">`;
   const title = vector ? "Embedding" : involvesDecision(c) ? "Decision" : "";
   const category = c.track?.artist || c.category || (c.type === "embedding" ? "图文查询" : "");

@@ -147,7 +147,7 @@ export class LibraryViewport {
     const firstRow = Math.max(0, Math.floor((this.offset + 6) / this.pitch));
     this.first = firstRow * this.columns;
     const rows = Math.ceil(this.scroller.clientHeight / this.pitch) + 1;
-    const chunk = this.size ? 3 : 12;
+    const chunk = this.size ? 3 : Math.max(6, Math.ceil(rows / 2));
     const start = Math.max(0, Math.floor(firstRow / chunk) * chunk - chunk);
     const end = Math.min(this.count, (start + rows + chunk * 3) * this.columns);
     const from = start * this.columns;

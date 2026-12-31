@@ -184,10 +184,11 @@ class PlayerController {
     const track = document.getElementById("player-progress-track");
     track?.addEventListener("click", (e) => {
       if (e.target.closest("#player-chorus-marker")) return;
-      if (!this.audio.duration) return;
+      const duration = this.audio.duration || this.current?.duration_sec;
+      if (!duration) return;
       const rect = track.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      this.audio.currentTime = ratio * this.audio.duration;
+      this._seekTo(ratio * duration);
     });
 
     this.chorusMarker?.addEventListener("click", (e) => {
@@ -195,12 +196,8 @@ class PlayerController {
       if (!this.current) return;
       const target = this._previewStartSec(this.current);
       if (target <= 0) return;
-      if (this.audio.duration && Number.isFinite(this.audio.duration)) {
-        this.audio.currentTime = Math.max(0, Math.min(this.audio.duration - 1, target));
-        if (this.audio.paused) this._startAudio();
-      } else {
-        this.pendingSeekSec = target;
-      }
+      this._seekTo(target);
+      if (this.audio.paused) this.toggle();
       toast(`已跳至副歌 · ${fmtTime(this.current.chorus_start_sec || target)}`);
     });
 
@@ -658,12 +655,35 @@ class PlayerController {
       return;
     }
 
+    this._presentTrack(track);
+    const usePreview = forcePreview !== null ? forcePreview : (!startAtStart && this.previewChorus);
+    this.pendingSeekSec = usePreview ? this._previewStartSec(track) : 0.0;
+    this.audio.volume = this.volume;
+    this.audio.src = this._source(track);
+    this._startAudio();
+    if (!silent && forcePreview === true) {
+      toast(`试听：${track.title}`);
+    }
+    this._emit();
+  }
+
+  restore(track, queue, seconds) {
+    if (this.current || !track) return;
+    this.queue = queue;
+    this.queueIdx = queue.indexOf(track);
+    this._presentTrack(track);
+    // Defer even the audio request until the listener explicitly resumes.
+    this._seekTo(seconds);
+    this._emit();
+  }
+
+  _presentTrack(track) {
     this.current = track;
     this.bar.classList.remove("empty");
     document.body.classList.remove("player-idle");
     this.cover.src = track.cover_url || `/api/cover/${track.id}`;
     this.bar.style.setProperty("--playing-art", `url(${JSON.stringify(this.cover.src)})`);
-    applyCoverAmbient(this.cover.src);
+    applyCoverAmbient(this.cover.src, this.bar);
     this.title.textContent = track.title;
     this.artist.textContent = track.artist;
     if (track.bpm) {
@@ -678,15 +698,6 @@ class PlayerController {
     bindFavorite(this.favBtn, track.id);
     this._updateChorusMarker();
 
-    const usePreview = forcePreview !== null ? forcePreview : (!startAtStart && this.previewChorus);
-    this.pendingSeekSec = usePreview ? this._previewStartSec(track) : 0.0;
-    this.audio.volume = this.volume;
-    this.audio.src = this._source(track);
-    this._startAudio();
-    if (!silent && forcePreview === true) {
-      toast(`试听：${track.title}`);
-    }
-    this._emit();
   }
 
   toggle() {
@@ -696,7 +707,9 @@ class PlayerController {
     }
     if (this.audio.paused) {
       this.stopHoverPreview({ fade: false, includeAmbient: true });
-      if (this.audio.error) {
+      if (!this.audio.hasAttribute("src")) {
+        this.audio.src = this._source(this.current);
+      } else if (this.audio.error) {
         this.compatible.delete(this.current.id);
         this.audio.src = this._source(this.current);
         this.pendingSeekSec = 0;
@@ -707,9 +720,19 @@ class PlayerController {
     }
   }
 
+  _seekTo(seconds) {
+    const duration = this.audio.duration || this.current?.duration_sec;
+    const target = Math.max(0, Math.min(duration || Infinity, seconds));
+    if (this.audio.duration) this.audio.currentTime = target;
+    else {
+      this.pendingSeekSec = target;
+      this.curEl.textContent = fmtTime(target);
+      this.fill.style.width = (duration ? target * 100 / duration : 0) + "%";
+    }
+  }
+
   seekRelative(deltaSec) {
-    if (!this.audio.duration) return;
-    this.audio.currentTime = Math.max(0, Math.min(this.audio.duration, this.audio.currentTime + deltaSec));
+    if (this.current) this._seekTo((this.pendingSeekSec ?? this.audio.currentTime) + deltaSec);
   }
 
   prev() {

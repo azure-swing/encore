@@ -1,4 +1,4 @@
-import { loading, reveal } from "./motion.js";
+import { landCover, loading, reveal } from "./motion.js";
 import { api, esc, fmtTime, setAmbientColor } from "./utils.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
@@ -63,7 +63,7 @@ export class ArtistView {
     });
   }
 
-  async load(route) {
+  async load(route, source = null) {
     audition.stop(false);
     this.route = route;
     this.data = null;
@@ -80,6 +80,7 @@ export class ArtistView {
       this.scroller.scrollTop = scroll;
       if (!scroll) {
         reveal(this.root, ".artist-hero-info > *", { step: 38, limit: 5 });
+        if (source) landCover(source, this.root.querySelector(".album-hero-cover")?.getBoundingClientRect());
         reveal(this.root, ".album-hero-cover", {
           from: (_, i) => ({
             opacity: .2, rotate: ["5deg", "-12deg", "17deg"][i],

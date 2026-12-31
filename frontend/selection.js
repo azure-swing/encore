@@ -198,6 +198,7 @@ export class Selection {
       </div>
       ${list.length ? `<div class="crate-drawer-foot">
         <button class="btn primary sm" data-play="0">全部播放</button>
+        ${list.length >= 2 ? '<button class="btn ghost sm" data-compare>双曲对比</button>' : ""}
         <button class="btn ghost sm" data-card>档案卡</button>
         <button class="btn ghost sm" data-export="m3u">M3U</button>
         <button class="btn ghost sm" data-export="csv">CSV</button>
@@ -215,6 +216,9 @@ export class Selection {
     if (btn.hasAttribute("data-play")) {
       this.dialog.close();
       this.player.play(list[Number(btn.dataset.play)], { queue: list, forcePreview: false });
+    } else if (btn.hasAttribute("data-compare")) {
+      this.dialog.close();
+      this.compare.open(list[0], list[1], list);
     } else if (btn.hasAttribute("data-remove")) {
       const index = Number(btn.dataset.remove);
       this.toggle(list[index]);

@@ -98,11 +98,7 @@ function indexKeyOrder(key) {
   return 27;
 }
 
-function compareIndexedText(a, b) {
-  const aText = String(a || "");
-  const bText = String(b || "");
-  return indexKeyOrder(firstIndexLetter(aText)) - indexKeyOrder(firstIndexLetter(bText)) || aText.localeCompare(bText, "zh-CN");
-}
+const textCollator = new Intl.Collator("zh-CN");
 
 function hexA(hex, alpha) {
   const n = parseInt(hex.slice(1), 16);
@@ -244,6 +240,9 @@ export class LibraryView {
   }
 
   _prepareRows() {
+    // Initial extraction includes Unicode normalization and a pinyin search.
+    // Share it across sorting and the jump rail, only for the current index.
+    this.initials = new Map();
     this.pitchLines = new Map();
     const spectra = new Set(this.meta.spectrum_ids || []);
 
@@ -279,7 +278,7 @@ export class LibraryView {
         quad,
         sec,
         moodTags,
-        searchText: [p.title, p.artist, p.album, cluster, ...mood, p.lang, p.era].join(" ").toLowerCase(),
+        searchText: [p.title, p.artist, p.album, cluster, ...mood, p.lang, p.era, p.mood].join(" ").toLowerCase(),
         cluster_name: cluster,
         cluster_color: c?.color || "#7c7c86",
         cover_url: `/api/cover/${p.id}`,
@@ -377,6 +376,11 @@ export class LibraryView {
     refreshFavorites().catch(() => {});
   }
 
+  _initial(value) {
+    if (!this.initials.has(value)) this.initials.set(value, firstIndexLetter(value));
+    return this.initials.get(value);
+  }
+
   _filteredRows() {
     const state = this.result = libraryResults(this.rows, {
       playlist: this.getPlaylist(), favorites: favoriteIds,
@@ -386,12 +390,11 @@ export class LibraryView {
     });
     this.sort = state.sort;
     let list = state.results;
-    if (this.sort === "title") {
-      list = [...list].sort((a, b) => compareIndexedText(a.title, b.title));
-    } else if (this.sort === "artist") {
-      list = [...list].sort((a, b) => compareIndexedText(a.artist, b.artist) || compareIndexedText(a.title, b.title));
-    } else if (this.sort === "album") {
-      list = [...list].sort((a, b) => compareIndexedText(a.album, b.album));
+    if (["title", "artist", "album"].includes(this.sort)) {
+      const field = this.sort;
+      const compare = (a, b) => indexKeyOrder(this._initial(a)) - indexKeyOrder(this._initial(b))
+        || textCollator.compare(a || "", b || "");
+      list = [...list].sort((a, b) => compare(a[field], b[field]) || (field === "artist" ? compare(a.title, b.title) : 0));
     } else if (this.sort.startsWith("duration_") || sortMetric(this.sort)) {
       list = sortByNumber(list, this.sort);
     }
@@ -414,7 +417,7 @@ export class LibraryView {
       const field = this.sort;
       const label = { title: "歌名", artist: "艺人", album: "专辑" }[field];
       filtered.forEach((track, index) => {
-        const key = firstIndexLetter(track[field]);
+        const key = this._initial(track[field]);
         addFirst(key, key, index, `${label} ${key} · ${track[field] || "未命名"}`);
       });
       return { label, entries };
@@ -759,6 +762,10 @@ export class LibraryView {
 
   _renderActiveFiltersBar() {
     const chips = [];
+    const smart = this.smart?.items.find(item => item.id === this.smart.active);
+    if (smart) {
+      chips.push(`<span class="lib-filter-chip smart-chip"><span title="${esc(smart.name)}">✧ ${esc(smart.name)}</span><button type="button" data-exit-smart aria-label="退出智能歌单" title="退出智能歌单">×</button></span>`);
+    }
     if (this.quadFilter) {
       const qCol = QUAD_COLOR[this.quadFilter] || "var(--accent)";
       chips.push(`<span class="lib-filter-chip"><i class="lib-chip-dot" style="background:${qCol}"></i><span>情绪：${esc(this.quadFilter)}</span><button type="button" data-clear-chip="quad" aria-label="移除情绪筛选">×</button></span>`);
@@ -782,16 +789,27 @@ export class LibraryView {
         : `${dot}<span>${caption}</span>`;
       chips.push(`<span class="lib-filter-chip">${labelHtml}<button type="button" class="lib-chip-rm" data-clear-chip="sound:${idx}" aria-label="移除${esc(c.label)}">×</button></span>`);
     });
-    if (!chips.length && !this.search.trim() && this.filterMode !== "fav") return "";
+    if (!chips.length && !this.search.trim() && this.filterMode !== "fav" && !this.smart?.active) return "";
     return `<div class="lib-active-bar" role="region" aria-label="当前生效筛选">
       <div class="lib-chips">${chips.join("")}</div>
       ${tunable ? `<button type="button" class="lib-tune-btn" id="lib-rules-toggle" aria-controls="lib-rule-panel" aria-expanded="${this.rulesOpen}">${this.rulesOpen ? "收起参数" : "调整参数"}</button>` : ""}
       ${chips.length > 1 ? `<button type="button" class="lib-clear-all-btn" id="lib-clear-all-filters">清除条件</button>` : ""}
       <span class="lib-result-actions">
+        <button type="button" class="lib-refine" id="lib-smart-save">${this.smart?.active ? "更新智能歌单" : "保存为智能歌单"}</button>
         <span class="tnum">${this._filtered.length.toLocaleString("zh-CN")} 首</span>
         ${this._filtered.length ? '<button type="button" class="lib-refine" id="lib-refine" title="在这些曲目中继续找歌，保留列表顺序">继续找歌 →</button>' : ""}
       </span>
     </div>`;
+  }
+
+  resetFilters() {
+    this.search = "";
+    this.filterMode = "all";
+    this.sort = "default";
+    this.quadFilter = this.brushRect = null;
+    this.spiceFilter.clear();
+    this.sound.reset();
+    this.rulesOpen = false;
   }
 
   _clearConditions() {
@@ -819,7 +837,14 @@ export class LibraryView {
     this.root.querySelector(".lib-conditions").onclick = ev => {
       const btn = ev.target.closest("button");
       if (!btn) return;
-      if (btn.id === "lib-refine") {
+      if (btn.hasAttribute("data-exit-smart")) {
+        this.smart.active = null;
+        this.resetFilters();
+        this.render(0);
+        this.root.querySelector("#lib-search-input")?.focus({ preventScroll: true });
+      } else if (btn.id === "lib-smart-save") {
+        this.smart.edit(this.smart.items.find(i => i.id === this.smart.active), true);
+      } else if (btn.id === "lib-refine") {
         this.onRefine?.(this._filtered.map(t => t.id));
       } else if (btn.id === "lib-clear-all-filters") {
         this._clearConditions();
@@ -835,6 +860,7 @@ export class LibraryView {
   }
 
   _mountTracks(restore) {
+    this.smart?.sync();
     this.pitchObserver.disconnect();
     this.viewport.mount(this._filtered.length, this.coverMode ? this.coverSize : 0, restore, this.compact);
   }
@@ -1517,6 +1543,8 @@ export class LibraryView {
     });
 
     this.root.querySelector("#lib-sort-select")?.addEventListener("change", (ev) => {
+      clearTimeout(timer);
+      this.search = searchInput.value;
       this.sort = ev.target.value;
       this.render(0);
     });

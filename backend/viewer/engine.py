@@ -8,6 +8,7 @@ and local BPM) using IDF rarity weighting for genuinely surprising explanations.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import heapq
 import json
@@ -323,6 +324,8 @@ class MusicEngine:
         self.db_path = db_path
         self.cache_dir = cache_dir
         self._projection_lock = Lock()
+        self._galaxy_lock = Lock()
+        self._galaxy_gzip: bytes | None = None
         self._load(empty)
 
     def _read_catalogue(self, conn: sqlite3.Connection | None) -> None:
@@ -791,7 +794,8 @@ class MusicEngine:
     def _build_or_load_galaxy(self) -> None:
         self._proj_cache: dict[str, dict[str, Any]] = {}
         if self.tagged_count or self.emb_count:
-            result = projections.layout("tsne", self._projection_feature_matrix(), self.tracks, self.cache_dir)
+            result = projections.layout("tsne", self._projection_feature_matrix(), self.tracks, self.cache_dir,
+                                        startup=True)
         else:
             result = projections.local_layout(self.tracks)
         self.map_method = result["method"]
@@ -1212,7 +1216,7 @@ class MusicEngine:
         t = self.tracks[idx]
         base = [
             {"id": self.score_qs[c]["id"], "name": self.score_qs[c]["name"], "score": round(float(self.score_mat[idx, c]), 2)}
-            for c in self.base_cols
+            for c in self.base_cols if self.score_present[idx, c]
         ]
         # Build 5 bipolar emotion axes: prefer native v1.6 mood_axis (0-5, 2.5 neutral), fallback to v1.5
         native_axis_defs = [
@@ -1901,6 +1905,15 @@ class MusicEngine:
         native = self._display_score(idx, "axis_valence")
         return native if native is not None else self._display_score(idx, "emotional_valence")
 
+    def galaxy_gzip(self) -> bytes:
+        """One immutable copy per index. A catalogue reload replaces the engine."""
+        with self._galaxy_lock:
+            if self._galaxy_gzip is None:
+                raw = json.dumps(self.get_galaxy_payload(), ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
+                self._galaxy_gzip = gzip.compress(raw, compresslevel=2, mtime=0)
+            return self._galaxy_gzip
+
     def get_galaxy_payload(self) -> dict[str, Any]:
         other_axes = ("axis_tension", "axis_warmth", "axis_scale", "axis_tone")
         points = []
@@ -1946,6 +1959,7 @@ class MusicEngine:
             )
         return {
             "points": points,
+            "projection": self.map_method,
             "clusters": self.clusters,
             "palettes": {
                 "mood": MAP_MOOD_PALETTE,
@@ -1965,7 +1979,7 @@ class MusicEngine:
         method = (method or "tsne").strip().lower()
         if method not in self.PROJECTION_METHODS:
             raise ValueError(f"Unsupported projection method: {method}")
-        if method == "tsne" or self.map_method == "local":
+        if method == self.map_method or self.map_method == "local":
             return {
                 "method": self.map_method, "coords_2d": self.coords, "coords_3d": self.coords_3d,
                 "clusters": [{k: c[k] for k in ("id", "cx", "cy", "cx3", "cy3", "cz3")} for c in self.clusters],

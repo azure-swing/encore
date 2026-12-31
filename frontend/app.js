@@ -1,6 +1,6 @@
 import { api, applyCoverAmbient, bindLibrary, esc, hasCoverAmbient, setAmbientColor, toast } from "./utils.js";
 import { needsTracks, showCollectionPrompt } from "./onboarding.js";
-import { loading } from "./motion.js";
+import { loading, takeCover, cancelTransfer, landCover } from "./motion.js";
 import { refreshFavorites } from "./favorites.js";
 import { applyTheme, initTheme } from "./theme.js";
 import { ACCENT_HEX } from "./palette.js";
@@ -22,6 +22,10 @@ import { audition } from "./audition.js";
 import { Selection } from "./selection.js";
 import { Spotlight } from "./spotlight.js";
 import { RightInspector } from "./inspector.js";
+import { SmartLists, captureRules, prepareRules } from "./smart-lists.js";
+import { ListeningSession } from "./session.js";
+import { Compare } from "./compare.js";
+import { ListeningHistory } from "./history.js";
 
 function shuffled(list) {
   const arr = [...(list || [])];
@@ -82,7 +86,9 @@ class App {
       onJumpToQuery: (cond) => this.jumpToQuery(cond),
     });
 
+    this.history = new ListeningHistory(this);
     this.discoveryView = new DiscoveryView(document.getElementById("view-home"), {
+      onRediscover: () => this.history.paint(),
       getMeta: () => this.meta,
       onOpenLibrary: () => this.switchView("library"),
       getTrack: (id) => this.trackById.get(id) || null,
@@ -160,17 +166,7 @@ class App {
     this.showcaseView = new ShowcaseView(document.getElementById("view-showcase"), {
       onScope: (id) => this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === id) || null),
       onRoam: (id) => this.jumpToRoam(id),
-      onBridge: (src, dst) => {
-        if (src && dst) {
-          this.bridgeView.src = src;
-          this.bridgeView.dst = dst;
-          this.bridgeView.alt = 0;
-          if (!this.switchView("bridge", { targeted: true })) return;
-          this.bridgeView.compute();
-        } else if (src) {
-          this.jumpToBridge(src);
-        }
-      },
+      onBridge: (src, dst) => this.connectTracks(src, dst),
       onArtist: (name) => this.jumpToArtist(name),
       onJumpToQuery: (cond) => this.jumpToQuery(cond),
       onOpenCrate: () => this.switchView("crate"),
@@ -180,7 +176,8 @@ class App {
     });
     this.queryView = new QueryView(document.getElementById("view-query"), {
       getMeta: () => this.meta,
-      getTracks: () => [...this.trackById.values()],
+      getTracks: () => this.libraryView.rows,
+      onSaveRules: () => this.smart.saveQuery(this.queryView),
       onReturnLibrary: () => {
         this.switchView("library");
         this.libraryView.root.querySelector("#lib-refine")?.focus({ preventScroll: true });
@@ -214,6 +211,8 @@ class App {
       onOpenLibrary: () => this._openPlaylist(null),
       onReloadLibrary: async () => {
         await this._loadData();
+        const rules = captureRules(this.libraryView);
+        this.history.load();
         this.selection.refreshTracks();
         this.roamView.meta = this.meta;
         if (this.currentView !== "roam") this.roamView.data = null;
@@ -228,6 +227,17 @@ class App {
         this.crateView.invalidate();
         this.showcaseView.invalidate();
         this.mapView.setGalaxy(this.galaxy);
+        if (rules.entries.length) {
+          const request = ++this.smart.request;
+          const generation = this.libraryView.sound.generation;
+          try {
+            const apply = await prepareRules(this, rules);
+            if (request === this.smart.request && generation === this.libraryView.sound.generation) apply();
+          } catch {
+            this.smart.active = null;
+            toast("索引已更新，部分条件已失效，请重新选择");
+          }
+        }
         if (document.getElementById("view-empty").classList.contains("active")) {
           this.switchView(this.currentView);
           return;
@@ -254,7 +264,8 @@ class App {
         this.switchView("map");
       },
     });
-    this.settingsView = new SettingsView(document.getElementById("view-settings"));
+    this.session = new ListeningSession(this);
+    this.settingsView = new SettingsView(document.getElementById("view-settings"), this.session, this.history);
 
     player.onRoamClick = (id) => this.jumpToRoam(id);
     player.onEmptyPlay = () => {
@@ -293,11 +304,14 @@ class App {
     document.getElementById("sidebar-pl-add-btn")?.addEventListener("click", () => {
       this.switchView("manage", { focusImport: true });
     });
+    this.smart = this.libraryView.smart = new SmartLists(this);
+    this.selection.compare = new Compare(this);
     this.renderHome();
     if (new URLSearchParams(location.search).get("view") === "explore") {
       if (this.switchView("showcase", { targeted: true })) this.showcaseView.ensureLoaded(false, true);
     }
-    await this._loadSidebarPlaylists();
+    await Promise.all([this._loadSidebarPlaylists(), this.smart.load(), this.history.load()]);
+    await this.session.start();
     if (this.meta.task_active) this.manageView.ensureLoaded();
   }
 
@@ -312,6 +326,8 @@ class App {
   }
 
   _openPlaylist(pl) {
+    if (this.smart.active) this.libraryView.resetFilters();
+    this.smart.active = null;
     this._setActivePlaylist(pl);
     this.libraryView.filterMode = "all";
     this.switchView("library");
@@ -323,6 +339,7 @@ class App {
     if (prev === next || (prev && next && prev.id === next.id && prev.name === next.name &&
         prev.track_ids.length === next.track_ids.length && prev.track_ids.every((id, i) => next.track_ids[i] === id))) return;
     this.activePlaylist = next;
+    if (this.smart) this.smart.active = null;
     this._queryCoversCache.clear();
     this._syncSidebarPlaylistActive(next ? String(next.id) : "");
     this.roamView?.setPlaylistScope?.(next);
@@ -485,6 +502,10 @@ class App {
 
   _bindGlobal() {
     const openAllLibrary = () => {
+      if (this.smart.active) {
+        this.smart.active = null;
+        this.libraryView.resetFilters();
+      }
       this._setActivePlaylist(null);
       this.switchView("library");
     };
@@ -595,7 +616,10 @@ class App {
   }
 
   switchView(name, { targeted = false, focusImport = false } = {}) {
+    cancelTransfer();
+    this.smart.request++;
     const prev = this.currentView;
+    if (prev === "library" && name !== prev) this.session.rememberPosition();
     const main = document.getElementById("app-main");
     if (prev !== name) audition.stop(false);
     if (prev !== name && ["home", "library", "query"].includes(prev)) {
@@ -605,6 +629,7 @@ class App {
     if (prev === "crate" && name !== "crate") this.crateView?.onLeave?.();
     this.libraryView?._hidePopover?.();
     this.currentView = name;
+    this.smart.sync();
 
     // Portrait & Showcase share the unified "声音年鉴" sidebar navigation slot
     const navKey = name === "portrait" ? "showcase" : name;
@@ -687,8 +712,17 @@ class App {
   }
 
   async jumpToRoam(trackId, lens = null) {
+    const source = this.rightInspector.isOpen && this.rightInspector.currentId === trackId
+      ? takeCover(this.rightInspector.body.querySelector(".ri-cover-wrap img")) : null;
     if (!this.switchView("roam", { targeted: true })) return;
-    return this.loadRoam(trackId, lens);
+    await this.loadRoam(trackId, lens);
+    if (source && this.currentView === "roam" && this.roamView.data?.center.id === trackId) {
+      const disc = this.roamView.root.querySelector(".center-disc");
+      if (!disc) return;
+      const box = disc.parentElement.getBoundingClientRect();
+      const w = disc.offsetWidth * .59;
+      landCover(source, { left: box.left + (box.width - w) / 2, top: box.top + (disc.offsetHeight - w) / 2, width: w, height: w }, true);
+    }
   }
 
   async loadRoam(trackId, lens = null) {
@@ -721,9 +755,11 @@ class App {
       if (prev.mode === route.mode && prev.name === route.name && prev.artistHint === route.artistHint) return;
       this.detailTrail.push({ route: { ...prev, scroll } });
     }
+    const source = this.currentView === "crate" && route.mode === "album" &&
+      takeCover(document.querySelector(".crate-sleeve.is-active .crate-jacket img"));
     this.switchView("artist");
     this.rightInspector.setOpen(false);
-    return this.artistView.load(route);
+    return this.artistView.load(route, source);
   }
 
   _backFromDetail() {
@@ -752,14 +788,23 @@ class App {
     }
   }
 
+  connectTracks(src, dst) {
+    if (!src) return;
+    if (!dst) return this.jumpToBridge(src);
+    Object.assign(this.bridgeView, { src, dst, alt: 0 });
+    if (this.switchView("bridge", { targeted: true })) this.bridgeView.compute();
+  }
+
   async jumpToBridge(track) {
     if (!this.switchView("bridge", { targeted: true })) return;
     await this.bridgeView.ensureReady(track);
   }
 
   async jumpToMap(trackId) {
+    const source = this.currentView === "roam" && this.roamView.data?.center.id === trackId &&
+      takeCover(this.roamView.root.querySelector(".orbit-label"), true);
     if (!this.switchView("map", { targeted: true })) return;
-    await this.mapView.ensureLoaded(trackId);
+    await this.mapView.ensureLoaded(trackId, source);
   }
 
   async jumpToMapPreset(preset = {}) {

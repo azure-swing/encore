@@ -37,7 +37,8 @@ function fileToResizedDataUrl(file, maxEdge = 1280) {
 }
 
 export class QueryView {
-  constructor(rootEl, { onRoam, onInspect, onReturnLibrary, selection, getCovers, getTracks, getMeta }) {
+  constructor(rootEl, { onRoam, onInspect, onReturnLibrary, onSaveRules, selection, getCovers, getTracks, getMeta }) {
+    this.onSaveRules = onSaveRules;
     this.root = rootEl;
     this.onRoam = onRoam;
     this.getCovers = getCovers;
@@ -163,6 +164,7 @@ export class QueryView {
     const list = this._visibleItems();
     this.cursor = Math.max(0, Math.min(this.cursor, list.length - 1));
     const filtered = this.text.trim() || this.sound.size || this.dismissed.size;
+    this.root.querySelector("[data-save-rules]").hidden = !filtered || !!this.source || !!this.sound.vector || !!this.dismissed.size;
     this.root.querySelector("#find-count").textContent = `${filtered ? "匹配 " : ""}${list.length.toLocaleString("zh-CN")} 首`;
     const byVector = this.sound.vector && this.sort === "default";
     const ranked = this.sound.ranked;
@@ -264,8 +266,7 @@ export class QueryView {
   _visibleItems() {
     if (this.mode === "embed") return (this.embedRes?.items || []).filter(t => !this.dismissed.has(t.id));
     const words = this.text.trim().toLowerCase().split(/\s+/);
-    const tracks = this.scope().filter(t => !this.dismissed.has(t.id) && words.every(w =>
-      [t.title,t.artist,t.album,t.lang,t.mood].join(" ").toLowerCase().includes(w)));
+    const tracks = this.scope().filter(t => !this.dismissed.has(t.id) && words.every(w => t.searchText.includes(w)));
     return this.sound.filter(tracks,this.sort);
   }
 
@@ -472,6 +473,7 @@ export class QueryView {
           <span id="find-count" class="tnum" role="status"></span>
           <button type="button" class="btn sm" data-condition aria-controls="query-tags"></button>
           <button type="button" class="btn sm ghost" data-reset hidden>清除条件</button>
+          <button type="button" class="btn sm ghost" data-save-rules hidden>保存为智能歌单</button>
         </div>
       </div>
       <div class="tag-browser" id="query-tags"></div>
@@ -637,6 +639,7 @@ export class QueryView {
         });
       };
       toggle.onclick = () => { this.sound.collapsed = !this.sound.collapsed; syncBrowser(); };
+      this.root.querySelector("[data-save-rules]").onclick = this.onSaveRules;
       this.root.querySelector("[data-reset]").onclick = () => {
         this.sound.clearRules();
         toggle.focus({ preventScroll: true });

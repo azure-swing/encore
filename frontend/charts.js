@@ -141,7 +141,7 @@ export function renderTopScenesBlock(sceneScores = []) {
   `;
 }
 
-export function renderRadar10(baseScores = []) {
+export function renderRadar10(baseScores = [], comparison = null) {
   if (!baseScores || baseScores.length < 3) return "";
   const w = 276;
   const h = 236;
@@ -169,8 +169,10 @@ export function renderRadar10(baseScores = []) {
     })
     .join("");
 
-  const dataPts = baseScores.map((s, i) => pt(i, Math.max(0.08, Math.min(1, Number(s.score) / 5))));
-  const poly = dataPts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+  const points = scores => scores.map((s, i) => pt(i, Math.max(0, Math.min(1, Number(s.score) / 5))));
+  const polygon = pts => pts.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ");
+  const dataPts = points(baseScores);
+  const poly = polygon(dataPts);
 
   const dots = dataPts
     .map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" class="radar-dot" />`)
@@ -190,7 +192,7 @@ export function renderRadar10(baseScores = []) {
       ${rings}
       ${spokes}
       <polygon points="${poly}" class="radar-poly" />
-      ${dots}
+      ${comparison ? `<polygon points="${polygon(points(comparison))}" class="radar-poly radar-b"/>` : dots}
       ${labels}
     </svg>
   `;

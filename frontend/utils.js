@@ -87,6 +87,7 @@ export function toast(msg) {
 
 let _coverAmbientActive = false;
 const _coverPaletteCache = new Map();
+const paletteRequests = new WeakMap();
 
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -138,6 +139,7 @@ export function hasCoverAmbient() {
 
 export function setAmbientColor(hex) {
   if (!hex || !hex.startsWith("#") || hex.length < 7) return;
+  paletteRequests.delete(document.documentElement);
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
@@ -146,13 +148,20 @@ export function setAmbientColor(hex) {
   document.documentElement.style.setProperty("--ambient-secondary", `rgba(${nr}, ${ng}, ${nb}, 0.09)`);
 }
 
-export function applyCoverAmbient(coverUrl) {
+export function applyCoverAmbient(coverUrl, target = document.documentElement) {
   if (!coverUrl) return;
-  const applyRgb = ([p, s]) => {
-    _coverAmbientActive = true;
-    document.documentElement.style.setProperty("--ambient-color", `rgba(${p[0]}, ${p[1]}, ${p[2]}, 0.24)`);
-    document.documentElement.style.setProperty("--ambient-secondary", `rgba(${s[0]}, ${s[1]}, ${s[2]}, 0.15)`);
-    document.documentElement.style.setProperty("--cover-tint", `rgb(${p[0]}, ${p[1]}, ${p[2]})`);
+  coverUrl = new URL(coverUrl, document.baseURI).href;
+  const targets = target.id === "player-bar" ? [target, document.documentElement] : [target];
+  for (const el of targets) paletteRequests.set(el, coverUrl);
+  const applyRgb = ([p, s, accent]) => {
+    for (const el of targets) {
+      if (paletteRequests.get(el) !== coverUrl) continue;
+      if (el === document.documentElement) _coverAmbientActive = true;
+      el.style.setProperty("--ambient-color", `rgba(${p.join(",")}, 0.24)`);
+      el.style.setProperty("--ambient-secondary", `rgba(${s.join(",")}, 0.15)`);
+      el.style.setProperty("--cover-tint", `rgb(${p.join(",")})`);
+      el.style.setProperty("--cover-accent", `rgb(${accent.join(",")})`);
+    }
   };
   if (_coverPaletteCache.has(coverUrl)) {
     applyRgb(_coverPaletteCache.get(coverUrl));
@@ -225,7 +234,12 @@ export function applyCoverAmbient(coverUrl) {
         secondary = hslToRgb((h + 0.12) % 1, Math.max(0.24, s * 0.8), Math.max(0.36, l * 0.9));
       }
 
-      const pair = [primary, secondary];
+      // Prefer a vivid detail with enough area to survive compression noise.
+      const detail = buckets.filter(b => b.w > Math.max(.5, buckets[0].w * .08))
+        .map(b => rgbToHsl(b.r / b.w, b.g / b.w, b.b / b.w))
+        .sort((a, b) => b[1] - a[1])[0] || rgbToHsl(...primary);
+      const pair = [primary, secondary, hslToRgb(detail[0], Math.min(.8, Math.max(.38, detail[1])), .5)];
+      if (_coverPaletteCache.size >= 256) _coverPaletteCache.delete(_coverPaletteCache.keys().next().value);
       _coverPaletteCache.set(coverUrl, pair);
       applyRgb(pair);
     } catch {

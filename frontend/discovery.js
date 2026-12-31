@@ -221,6 +221,7 @@ export class DiscoveryView {
           </div>
           <div class="disc-shelf-grid" id="disc-shelf-grid">${this._renderShelfCards(shelf, lead ? 1 : 0)}</div>
         </section>` : ""}
+        <section class="disc-section" id="rediscover" hidden></section>
         ${hasInsights ? `<section class="disc-section disc-insight-band" id="disc-insight-band"></section>` : ""}
       </div>
     `;
@@ -248,6 +249,7 @@ export class DiscoveryView {
       reveal(band, ".disc-local-info > *", { step: 34, limit: 5 });
       if (shelfGrid) this._dealShelf(shelfGrid);
     }
+    this.cb.onRediscover();
     if (hasInsights) this._renderInsightSection();
   }
 

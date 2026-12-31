@@ -62,7 +62,7 @@
 | `backend/viewer/spectrum.py` | 整曲相对音高走势缩略图生成与 `/api/spectrum/{track_id}` 只读校验 |
 | `backend/viewer/control.py` | `/api/control/*` 管理接口：读写 `%LOCALAPPDATA%\Encore\preferences.json`、Windows DPAPI 密钥存储、曲库统计、子进程启停 `main.py` / `embeddings.py` 及日志解析 |
 | `backend/viewer/media.py` | 私有格式内存解密 LRU 缓存（默认 8 首）、封面提取（插件 / `mutagen` / 同目录图 / SVG 兜底）与缩略图缓存 |
-| `backend/viewer/user_store.py` | `database/viewer_user.db` 存储层（收藏、备注、关联好差评、漫游历史、导入歌单） |
+| `backend/viewer/user_store.py` | `database/viewer_user.db` 存储层（收藏、备注、关联好差评、漫游历史、导入歌单、智能歌单规则、播放统计及记录开关） |
 | `backend/viewer/playlists.py` | 多平台公开歌单解析器（网易云 / QQ 音乐 / 酷狗 / Spotify / Apple Music）与本地曲库三级匹配器（专有头部 `musicId` → 标题+歌手+时长 → 标题+时长） |
 | `backend/viewer/data/gemini-embedding-2-image-mean-24.npy` | 内置 3,072 维 `float32` 纯图参考均值向量，用于纯图跨模态检索偏移校正 |
 
@@ -72,6 +72,7 @@
 | --- | --- |
 | `frontend/index.html` / `styles.css` / `app.js` | 单页应用骨架、模块化样式清单、路由与视图协调 |
 | `frontend/spotlight.js` / `favorites.js` / `track-notes.js` / `motion.js` | 全库搜索与范围选歌、收藏同步、备注草稿与评分、入场动画及加载提示 |
+| `frontend/smart-lists.js` / `session.js` / `compare.js` / `history.js` | 智能歌单条件保存与重算、按曲库恢复浏览和播放、双曲对比、主播放器计数及重新发现 |
 | `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `motion` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |
 | `frontend/utils.js` / `palette.js` / `theme.js` / `cover-tint.js` | API 封装、导出/Toast、调色板、明暗主题切换与封面环境取色 |
 | `frontend/player.js` / `audition.js` / `listening.js` / `pitch-line.js` / `press-art.js` | 全局播放器（队列/副歌跳转/悬浮试听）、对比试听控制器、听感线索、音高走势线与装饰绘景 |

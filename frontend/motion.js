@@ -11,7 +11,7 @@ export function reveal(root, selector, {
   delay = 0, step = 0, duration = 370, limit = 1,
   easing = "cubic-bezier(.2,.78,.23,1)",
 } = {}) {
-  if (reducedMotion.matches || !root?.closest(".view.active, .right-inspector, .player-bar") || !Element.prototype.animate) return;
+  if (reducedMotion.matches || !root?.closest(".view.active, .right-inspector, .player-bar, dialog[open]") || !Element.prototype.animate) return;
   const nodes = limit === 1 ? [root.querySelector(selector)] : root.querySelectorAll(selector);
   for (let i = 0; i < Math.min(nodes.length, limit); i++) {
     const el = nodes[i];
@@ -31,4 +31,45 @@ export function loading(label, motif = "levels") {
     <span class="load-${motif}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
     ${label}
   </div>`;
+}
+
+// Keep only a viewport rect and a URL while the destination is loading.
+// A recycled virtual row may already refer to a different track on arrival.
+let transfer;
+export function takeCover(image, round = false) {
+  if (!image?.naturalWidth || reducedMotion.matches || !image.animate) return;
+  const box = image.getBoundingClientRect();
+  if (!box.width || box.bottom < 0 || box.top > innerHeight || box.left >= innerWidth) return;
+  return { box, src: image.currentSrc || image.src, round, at: performance.now() };
+}
+
+export function cancelTransfer() {
+  transfer?.cancel();
+  transfer = null;
+}
+
+export function landCover(from, to, round = false) {
+  if (!from || !to?.width || reducedMotion.matches || performance.now() - from.at > 700) return;
+  cancelTransfer();
+  const image = document.createElement("img");
+  image.alt = "";
+  image.className = "cover-transfer";
+  image.src = from.src;
+  document.body.append(image);
+  const pose = (rect, circle) => ({
+    transform: `translate3d(${rect.left}px,${rect.top}px,0) scale(${rect.width / 200},${rect.height / 200})`,
+    borderRadius: circle ? "50%" : "5%",
+  });
+  const animation = image.animate([
+    { ...pose(from.box, from.round), opacity: .95 },
+    { opacity: .98, offset: .73 },
+    { ...pose(to, round), opacity: 0 },
+  ], { duration: 425, easing: "cubic-bezier(.23,.76,.26,1)" });
+  transfer = animation;
+  active.add(animation);
+  animation.onfinish = animation.oncancel = () => {
+    active.delete(animation);
+    if (transfer === animation) transfer = null;
+    image.remove();
+  };
 }

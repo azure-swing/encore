@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -339,9 +340,17 @@ def api_bridge_random_pair(playlist_id: int | None = None):
 
 
 @app.get("/api/galaxy")
-def api_galaxy():
-    eng = _get_engine()
-    return eng.get_galaxy_payload()
+def api_galaxy(request: Request):
+    data = _get_engine().galaxy_gzip()
+    headers = {"Vary": "Accept-Encoding", "Cache-Control": "private, no-store"}
+    for option in request.headers.get("accept-encoding", "").lower().split(","):
+        coding, _, param = option.strip().partition(";")
+        if coding.strip() == "gzip" and not re.fullmatch(r"\s*q\s*=\s*0(?:\.0*)?\s*", param):
+            headers["Content-Encoding"] = "gzip"
+            break
+    else:
+        data = gzip.decompress(data)
+    return Response(content=data, media_type="application/json", headers=headers)
 
 
 @app.get("/api/galaxy/projection")
@@ -804,6 +813,63 @@ class NoteUpdate(BaseModel):
     favorite: bool | None = None
     important: bool | None = None
     note: str | None = None
+
+
+@app.get("/api/user/history")
+def listening_history():
+    return _get_store().listening_history(_get_engine().id_to_idx)
+
+
+@app.post("/api/user/history/{track_id}")
+def record_play(track_id: int):
+    if track_id not in _get_engine().id_to_idx:
+        raise HTTPException(404, "曲目已移除")
+    return {"item": _get_store().record_play(track_id)}
+
+
+@app.put("/api/user/history")
+def set_history_enabled(enabled: bool):
+    _get_store().set_history_enabled(enabled)
+    return {"enabled": enabled}
+
+
+@app.delete("/api/user/history")
+def clear_listening_history():
+    _get_store().clear_listening_history()
+    return {"ok": True}
+
+
+class SmartPlaylist(BaseModel):
+    id: int | None = Field(default=None, gt=0)
+    name: str = Field(min_length=1, max_length=64)
+    rules: dict[str, Any]
+
+
+@app.get("/api/user/smart")
+def list_smart_playlists():
+    return {"items": _get_store().smart_playlists()}
+
+
+@app.post("/api/user/smart")
+def save_smart_playlist(item: SmartPlaylist):
+    rules = item.rules
+    entries = rules.get("entries")
+    if (not item.name.strip() or rules.get("version") != 1 or not isinstance(entries, list)
+            or len(json.dumps(rules, ensure_ascii=False)) > 65536):
+        raise HTTPException(400, "请检查智能歌单名称和筛选条件")
+    try:
+        pid = _get_store().save_smart_playlist(item.id, item.name.strip(), rules)
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "已有同名智能歌单，请换一个名字") from None
+    if pid is None:
+        raise HTTPException(404, "这份智能歌单已被删除")
+    return {"id": pid}
+
+
+@app.delete("/api/user/smart/{pid}")
+def delete_smart_playlist(pid: int):
+    _get_store().delete_smart_playlist(pid)
+    return {"ok": True}
 
 
 @app.post("/api/user/track/{track_id}")

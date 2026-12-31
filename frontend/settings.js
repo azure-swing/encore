@@ -21,7 +21,9 @@ function limitFields(cfg, prefix) {
 }
 
 export class SettingsView {
-  constructor(rootEl) {
+  constructor(rootEl, session, history) {
+    this.history = history;
+    this.session = session;
     this.root = rootEl;
     this.status = null;
     this.advancedOpen = false;
@@ -89,6 +91,20 @@ export class SettingsView {
           </label>
         </section>
 
+        <section class="settings-card personal-settings">
+          <h2 class="settings-title">本地记录</h2>
+          <label class="toggle-row">
+            <span><span class="toggle-label">下次继续</span>
+              <span class="toggle-desc">在此浏览器记住曲库位置、筛选与播放队列。打开时暂停，关闭此项会清除恢复记录。</span></span>
+            <span class="switch"><input type="checkbox" id="pref-resume" ${this.session.enabled ? "checked" : ""}><span class="slider"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span><span class="toggle-label">记录播放，重新发现</span>
+              <span class="toggle-desc">主播放器听满 10 秒记一次。仅在本地保存次数和最后播放时间，试听不计入。关闭后保留已有记录。</span></span>
+            <span class="switch"><input type="checkbox" id="pref-history"><span class="slider"></span></span>
+          </label>
+          <button class="inline-link" id="clear-history">清空播放记录</button>
+        </section>
         <!-- Directory & API Settings -->
         <section class="settings-card config-card">
           <h2 class="settings-title">音乐目录与分析</h2>
@@ -152,6 +168,8 @@ export class SettingsView {
   }
 
   _bindEvents() {
+    this.history.bindSettings(this.root);
+    this.root.querySelector("#pref-resume").onchange = e => this.session.setEnabled(e.target.checked);
     this.root.querySelector("#pref-preview-chorus")?.addEventListener("change", (e) => {
       player.setPreference("previewChorus", e.target.checked);
       toast(e.target.checked ? "已开启：默认从副歌开始播放" : "已关闭：默认从头播放");

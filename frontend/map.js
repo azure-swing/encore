@@ -1,4 +1,4 @@
-import { loading, reducedMotion, reveal } from "./motion.js";
+import { landCover, loading, reducedMotion, reveal } from "./motion.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 import { CLUSTER_PALETTE, moodQuadrant, QUAD_COLOR as QUAD_PALETTE, QUAD_ORDER } from "./palette.js";
@@ -34,7 +34,7 @@ const COLOR_MODES = [
 ];
 
 const PROJECTION_METHODS = [
-  ["tsne", "星团", "星团聚类 (t-SNE · 默认)：最擅长把听起来像的歌聚成清晰的星团，便于发现同气质曲群。"],
+  ["tsne", "星团", "星团聚类 (t-SNE) 将听感相近的歌曲聚在一起。大曲库首次计算可能需要几分钟。"],
   ["pca", "全局", "全局投影 (PCA)：按整体听感差异拉开大方向布局，忠实反映宏观远近。"],
   ["isomap", "渐变", "连续渐变 (Isomap)：顺着曲风的平滑过渡铺开，最适合看风格如何一步步演变。"],
   ["mds", "距离", "真实距离 (MDS)：尽量保持任意两首歌之间的真实听感远近关系。"],
@@ -460,13 +460,14 @@ export class MapView {
     try {
       let payload = this.projCache.get(method);
       if (!payload) {
-        payload = await api(`/api/galaxy/projection?method=${encodeURIComponent(method)}`);
+        payload = await api(`/api/galaxy/projection?method=${encodeURIComponent(method)}`, { timeout: 600000 });
         if (request !== this.projectionRequest) return;
         this.projCache.set(method, payload);
       }
       if (request !== this.projectionRequest) return;
       if (payload.coords_2d?.length !== this.data.points.length) throw new Error("曲库已更新，请刷新后再切换投影");
-      this.projection = method;
+      this.projection = payload.method === "pca" ? "pca" : method;
+      if (this.projection !== method) toast("当前曲库改用全局投影显示");
 
       this._syncMapControls();
       const pts = this.data.points;
@@ -731,7 +732,7 @@ export class MapView {
     this.animToken++;
     this.projCache.clear();
     this.projLoading = null;
-    this.projection = "tsne";
+    this.projection = data.projection === "pca" ? "pca" : "tsne";
     this.data = { ...data, points: data.points.map(p => ({ ...p })), clusters: (data.clusters || []).map(c => ({ ...c })) };
     this.idMap = new Map(this.data.points.map(p => [p.id, p]));
     this.curPos = this.curPos3D = this.fieldCache = null;
@@ -742,6 +743,7 @@ export class MapView {
     } else {
       this.root.querySelector(".map-busy").hidden = true;
       this.root.querySelector("#map-proj-select")?.classList.remove("is-loading");
+      this._syncMapControls();
       this._renderChips();
       this._syncPlaylistPill();
       this._updateCard();
@@ -749,7 +751,7 @@ export class MapView {
     }
   }
 
-  async ensureLoaded(focusTrackId = null) {
+  async ensureLoaded(focusTrackId = null, source = null) {
     if (!this.data) {
       this.setGalaxy(await api("/api/galaxy"));
     } else {
@@ -767,7 +769,7 @@ export class MapView {
       const idx = this.data.points.findIndex((x) => x.id === focusTrackId);
       const p = this.data.points[idx];
       const [wx, wy] = this._ptCoords(idx);
-      if (this.selected !== p) {
+      if (this.selected !== p || this.viewMode !== "2d" || this.camX !== -wx || this.camY !== -wy) {
         this._setViewMode("2d");
         this.camX = -wx;
         this.camY = -wy;
@@ -775,6 +777,11 @@ export class MapView {
       }
       this.selected = p;
       this._updateCard();
+      if (source && this.root.classList.contains("active")) {
+        const [x, y] = this._worldToScreen(wx, wy);
+        const box = this.canvas.getBoundingClientRect();
+        landCover(source, { left: box.left + x - 7, top: box.top + y - 7, width: 14, height: 14 }, true);
+      }
     }
     this.draw();
     // Only the sky moves. Keep the interactive canvas aligned with hit testing.

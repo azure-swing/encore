@@ -11,6 +11,7 @@ import numpy as np
 from viewer.cache import save_cache
 
 METHODS = ("tsne", "pca", "isomap", "mds", "spectral", "lle", "ica")
+DEFER_TSNE_AT = 8_000
 log = logging.getLogger(__name__)
 
 
@@ -87,7 +88,7 @@ def _project(method: str, dim: int, features: np.ndarray) -> np.ndarray:
     return values
 
 
-def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path) -> dict:
+def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path, *, startup: bool = False) -> dict:
     n = len(tracks)
     if method not in METHODS:
         raise ValueError(f"Unsupported projection method: {method}")
@@ -103,12 +104,21 @@ def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path)
     cached = _read_cache(path, n, method)
     if cached is not None:
         return cached
+    # Preserve the same input scaling and family assignment as a later t-SNE
+    # request. Only the final coordinate step uses the fast PCA projection.
+    deferred = startup and method == "tsne" and n >= DEFER_TSNE_AT
+    if deferred:
+        method = "pca"
+        path = cache_dir / f"projection_v2_initial_{digest.hexdigest()}.json"
+        cached = _read_cache(path, n, method)
+        if cached is not None:
+            return cached
     try:
         from sklearn.cluster import KMeans
         from sklearn.decomposition import PCA
 
         features = matrix
-        if method != "tsne" and n > 6:
+        if method != "tsne" and not deferred and n > 6:
             centered = matrix - matrix.mean(axis=0)
             features = centered / np.maximum(np.linalg.norm(centered, axis=1, keepdims=True), 1e-8)
         pca = PCA(n_components=min(50, n - 1, features.shape[1]), random_state=42).fit_transform(features)
