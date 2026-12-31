@@ -3,6 +3,7 @@ import { landCover, loading, reveal } from "./motion.js";
 import { api, esc, fmtTime, setAmbientColor } from "./utils.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
+import { bindSongRows, playOverlay, rowActions } from "./track-actions.js";
 import { extractSoftGalleryTint } from "./cover-tint.js";
 
 // One entry point for listening: choose the commonest sound family, then the tempo nearest the mean.
@@ -230,6 +231,7 @@ export class ArtistView {
       `;
     } else {
       area.innerHTML = this._tracks(a.tracks, this.route.mode === "artist");
+      bindSongRows(area);
     }
   }
 
@@ -237,9 +239,9 @@ export class ArtistView {
     return list.map((t, idx) => `
       <div class="lib-row artist-track-row" data-preview-id="${t.id}">
         <div class="col-song">
-          <button class="lib-cover" data-play-index="${idx}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
+          <button class="lib-cover" data-play-index="${idx}" aria-label="${htmlMsg("library.042", esc(t.title))}">
             <img src="${esc(t.cover_url)}" alt="" loading="lazy">
-            <span class="lib-play-ov"><i class="sample-glyph"></i></span>
+            ${playOverlay}
           </button>
           <div class="lib-song-meta">
             <button class="lib-song-title" title="${esc(t.title)}" data-inspect-id="${t.id}">${esc(t.title)}</button>
@@ -253,7 +255,7 @@ export class ArtistView {
         <div class="col-mood">${esc(t.top_moods?.[0]?.name || "—")}</div>
         <div class="col-family"><span class="lib-family-tag"><span class="lib-fam-name">${esc(t.cluster_name)}</span></span></div>
         <div class="col-bpm tnum">${t.bpm ? Math.round(t.bpm) + " BPM" : fmtTime(t.duration_sec)}</div>
-        <div class="col-actions">${this.selection.button(t)}<button class="btn sm ghost" data-roam-id="${t.id}">${htmlMsg("index.010")}</button></div>
+        <div class="col-actions" data-no-preview>${rowActions(t, this.selection)}</div>
       </div>`).join("");
   }
 

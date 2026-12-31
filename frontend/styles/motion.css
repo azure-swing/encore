@@ -51,6 +51,11 @@
   @keyframes spin-record { to { rotate: 1turn; } }
   @keyframes glint { 0%,100% { opacity: .3; scale: .62; } 48% { opacity: 1; scale: 1.05; } }
 
+  .track-menu:popover-open, .play-queue:popover-open, .local-playlists[open] {
+    animation: pop-in var(--hover-time) var(--ease);
+  }
+  @keyframes pop-in { from { translate: 0 3px; opacity: .4; } }
+
   .spotlight-dialog[open] { animation: settle .22s var(--ease); }
   .spotlight-dialog[open]::backdrop { animation: load-in .2s ease-out; }
   @keyframes settle { from { translate: 0 7px; opacity: .2; } }

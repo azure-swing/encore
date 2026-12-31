@@ -20,6 +20,7 @@ function paint(button) {
   const id = Number(button.dataset.favId);
   const active = favoriteIds.has(id);
   button.title = active ? trText("favorites.001") : trText("index.028");
+  button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-pressed", String(active));
   button.setAttribute("aria-busy", String(pending.has(id)));
   button.classList.toggle("active-heart", active);
@@ -44,6 +45,16 @@ export function refreshFavorites() {
     notify();
   }).finally(() => { loading = null; });
   return loading;
+}
+
+export function favoriteButton(id, tile = false) {
+  return `<button type="button" data-no-preview class="${tile ? "lib-tile-fav" : "lib-icon-act"}" data-fav-id="${id}">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
+  </button>`;
+}
+
+export function bindRowFavorites(root) {
+  root.querySelectorAll("[data-fav-id]").forEach(el => bindFavorite(el, Number(el.dataset.favId)));
 }
 
 export function bindFavorite(button, id) {

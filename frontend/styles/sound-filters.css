@@ -27,7 +27,7 @@
 .sf-count { padding: 9px 0; min-height: 38px; }
 .q-recovery { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
 .q-recovery button { font-size: 12px; color: var(--accent); }
-.q-listen { display: grid; place-items: center; width: 30px; height: 32px; padding: 0; border: 0; color: var(--ink-2); background: none; border-radius: 50%; }
+.q-listen { display: grid; place-items: center; color: var(--ink-2); background: none; border-radius: 50%; }
 .q-listen:hover, .q-listen[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 @container library (max-width:750px) {
  .lib-row:has(.sf-evidence) .col-family { display:block; }
@@ -90,7 +90,6 @@
 }
 .find-list .q-row { scroll-margin: 0; grid-template-columns: 40px minmax(0,1.2fr) minmax(0,1fr) 64px auto; gap: 12px; padding: 7px 6px 7px 10px; }
 .find-list .q-row:focus-visible { outline-offset: -2px; }
-.find-list .q-actions { gap: 6px; }
 .find-list .q-reasons { display: grid; gap: 1px; max-height: 39px; overflow: auto; scrollbar-width: thin; }
 .find-list .q-reasons span { line-height: 18px; }
 .find-list #more-hits { display: block; margin: 15px auto; }
@@ -133,14 +132,14 @@
 .sf-advanced[open] { flex: 1 1 245px; max-width: 450px; }
 
 @container matches (max-width: 725px) {
-  .find-list .q-roam span { display: none; }
   .find-list .q-row { gap: 9px; }
-  .find-list .q-actions { gap: 2px; }
+  .find-list .q-roam { display: none; }
   .find-matches .q-shortcuts { display: none; }
 }
 @container matches (max-width: 555px) {
   .find-list .q-row { grid-template-columns: 36px minmax(0,1.1fr) minmax(0,1fr) auto; }
   .find-list .q-tempo { display: none; }
+  .find-list :is(.q-actions, .q-reasons) { grid-area: auto; }
 }
 @container matches (max-width: 420px) {
   .find-list .q-row { grid-template-columns: 36px minmax(0,1fr) auto; }

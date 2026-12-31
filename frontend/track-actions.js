@@ -1,6 +1,6 @@
 import { trText, htmlMsg } from "./i18n.js";
 import { api, esc, toast } from "./utils.js";
-import { favoriteIds, toggleFavorite } from "./favorites.js";
+import { bindRowFavorites, favoriteButton, favoriteIds, toggleFavorite } from "./favorites.js";
 import { player } from "./player.js";
 import { audition } from "./audition.js";
 
@@ -20,9 +20,47 @@ const paths = {
   inspect: "M3 4h18v16H3zM14 4v16M7 9h3m-3 4h2", reveal: "M3 5h7l2 3h9v11H3z",
 };
 
+export const playOverlay = `<span class="lib-play-ov">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+    <path d="M7 4v16l13-8z"/><path d="M6 5h4v14H6zM14 5h4v14h-4z"/>
+  </svg></span>`;
+
+// Refresh just the previous and current rows, including newly mounted virtual rows.
+function syncPlayback(root) {
+  const current = player.current?.id;
+  const selector = `:is(.lib-row, .lib-tile, .q-row):is(.is-current, [data-preview-id="${current}"])`;
+  root.querySelectorAll(selector).forEach(row => {
+    const active = Number(row.dataset.previewId) === current;
+    row.classList.toggle("is-current", active);
+    row.classList.toggle("is-playing", active && !player.audio.paused);
+    if (active) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+  });
+}
+
+export function bindSongRows(root) {
+  bindRowFavorites(root);
+  syncPlayback(root);
+}
+
+export function rowActions(t, selection, find = false) {
+  return `<button type="button" class="${find ? "q-roam" : "lib-text-act"}" data-roam-id="${t.id}"
+      aria-label="${htmlMsg("library.051", esc(t.title))}" title="${htmlMsg("library.052")}">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="${paths.roam}"/></svg>
+    </button>
+    ${selection.button(t)}${favoriteButton(t.id)}
+    <button type="button" data-song-menu class="song-more" aria-haspopup="menu"
+      title="${htmlMsg("track.actions")}" aria-label="${htmlMsg("track.actions")} · ${esc(t.title)}">
+      <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <circle cx="4" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/>
+      </svg>
+    </button>`;
+}
+
 export class TrackActions {
   constructor(app) {
     this.app = app;
+    player.onChange(() => syncPlayback(document));
     document.addEventListener("contextmenu", e => this.open(e));
     document.addEventListener("keydown", e => {
       if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) this.open(e, true);

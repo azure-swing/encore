@@ -24,7 +24,7 @@ export class LibraryViewport {
     this.count = count;
     this.target = null;
     this.size = size;
-    this.listPitch = compact ? 45 : 61;
+    this.listPitch = compact ? 44 : 60;
     this.dock = this.root.querySelector(".lib-filter-dock");
     this.panel = this.dock.querySelector("#lib-rule-panel");
     this.body = this.root.querySelector("#lib-table-body");

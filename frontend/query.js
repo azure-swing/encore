@@ -1,6 +1,7 @@
 import { trText, htmlMsg } from "./i18n.js";
 import { loading, reveal } from "./motion.js";
 import { onFavoritesChange } from "./favorites.js";
+import { bindSongRows, playOverlay, rowActions } from "./track-actions.js";
 import { sampleCovers } from "./cover-tint.js";
 import { inPlaylist } from "./library-results.js";
 import { audition } from "./audition.js";
@@ -409,8 +410,8 @@ export class QueryView {
         ? `<div class="q-sim" title="${htmlMsg("query.022")}"><div class="q-sim-track"><span class="q-sim-fill" style="width:${Math.round((t.rel_score || 0) * 100)}%"></span></div>${Number(t.similarity || 0).toFixed(3)}</div>`
         : `<span class="q-tempo mono">${esc(bpm || t.language_zh)}</span>`;
       return `<div class="q-row ${idx === this.cursor ? "cursor" : ""}" tabindex="-1" data-row-idx="${idx}" data-preview-id="${t.id}">
-        <button type="button" class="q-play" data-play-idx="${idx}" aria-label="${htmlMsg("selection.014", esc(t.title))}">
-          <img class="q-cover" src="${esc(t.cover_url)}" loading="lazy" alt="">
+        <button type="button" class="q-play" data-play-idx="${idx}" aria-label="${htmlMsg("library.042", esc(t.title))}">
+          <img class="q-cover" src="${esc(t.cover_url)}" loading="lazy" alt="">${playOverlay}
         </button>
         <div class="q-name">
           <button type="button" class="inline-link" data-inspect="${t.id}" title="${htmlMsg("library.043", esc(t.title))}"><strong>${esc(t.title)}</strong></button>
@@ -419,16 +420,12 @@ export class QueryView {
         <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t)
           : t.album ? `<button class="inline-link" data-q-album="${idx}" title="${esc(t.album)}">${esc(t.album)}</button>` : ""}</div>
         ${value}
-        <div class="q-actions">
+        <div class="q-actions" data-no-preview>
           <button type="button" class="q-listen" data-audition="${t.id}" aria-pressed="${audition.track?.id === t.id}"
             title="${htmlMsg("find.preview")}" aria-label="${htmlMsg("find.preview")}">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12V9a8 8 0 0 1 16 0v3"/><rect x="2" y="10" width="4" height="7" rx="1.5"/><rect x="14" y="10" width="4" height="7" rx="1.5"/></svg>
           </button>
-          ${this.selection.button(t)}
-          <button class="q-roam" data-roam-id="${t.id}" title="${htmlMsg("query.023")}" aria-label="${htmlMsg("query.023")}">
-            <svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" fill="none" stroke-width="1.45"><circle cx="10" cy="10" r="3"/><circle cx="4" cy="4" r="2"/><circle cx="16" cy="5" r="2"/><circle cx="15" cy="16" r="2"/><path d="M5.5 5.5 8 8m4 0 2.5-2M12 12l2 2.5"/></svg>
-            <span>${htmlMsg("index.010")}</span>
-          </button>
+          ${rowActions(t, this.selection, true)}
         </div>
       </div>`;
     }).join("");
@@ -768,6 +765,7 @@ export class QueryView {
   }
 
   _bindRows(box,list) {
+    bindSongRows(box);
     box.querySelectorAll("[data-play-idx]").forEach((el) => {
       el.addEventListener("click", () => {
         const i = Number(el.dataset.playIdx);

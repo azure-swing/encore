@@ -7,8 +7,8 @@ reducedMotion.addEventListener("change", () => {
 });
 
 export function reveal(root, selector, {
-  from = { opacity: 0, translate: "0 9px" },
-  delay = 0, step = 0, duration = 370, limit = 1,
+  from = { opacity: 0, translate: "0 6px" },
+  delay = 0, step = 0, duration = 260, limit = 1,
   easing = "cubic-bezier(.2,.78,.23,1)",
 } = {}) {
   if (reducedMotion.matches || !root?.closest(".view.active, .right-inspector, .player-bar, dialog[open]") || !Element.prototype.animate) return;
@@ -64,7 +64,7 @@ export function landCover(from, to, round = false) {
     { ...pose(from.box, from.round), opacity: .95 },
     { opacity: .98, offset: .73 },
     { ...pose(to, round), opacity: 0 },
-  ], { duration: 425, easing: "cubic-bezier(.23,.76,.26,1)" });
+  ], { duration: 330, easing: "cubic-bezier(.23,.76,.26,1)" });
   transfer = animation;
   active.add(animation);
   animation.onfinish = animation.oncancel = () => {

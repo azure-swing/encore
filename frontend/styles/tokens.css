@@ -120,6 +120,11 @@
   --font-mono: "Encore Mono", "Cascadia Mono", "SF Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
 
   /* Workspace Geometry */
+  --row-action: 32px;
+  --control-sm: 34px;
+  --control-md: 36px;
+  --control-lg: 42px;
+  --hover-time: 140ms;
   --sidebar-w: 212px;
   --inspector-w: 336px;
   --player-h: 70px;

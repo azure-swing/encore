@@ -84,7 +84,7 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .lib-count { color: var(--ink); font-weight: 650; }
 .lib-total-time::before { content: ""; display: inline-block; vertical-align: .12em; margin-right: 12px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .lib-mast .am-page-actions { flex-wrap: nowrap; gap: 9px; }
-.lib-mast .am-page-actions .btn { height: 37px; padding: 0 15px; border-radius: 30px; font-size: 13px; white-space: nowrap; }
+.lib-mast .am-page-actions .btn { height: 40px; padding: 0 15px; border-radius: 30px; font-size: 13px; white-space: nowrap; }
 .lib-mast .am-page-actions svg { height: 16px; width: 16px; }
 .lib-mast #lib-play-all { padding-inline: 16px 21px; }
 .lib-mast #lib-shuffle-play { border: 1px solid var(--rule-strong); background: transparent; }
@@ -590,7 +590,7 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .lib-table-wrap .col-mood { flex: 0 0 clamp(90px, 9cqi, 132px); }
 .lib-table-wrap .col-family { flex: 1.5 1 0; }
 .lib-table-wrap .col-time { flex: 0 0 49px; }
-.lib-table-wrap .col-actions { flex: 0 0 88px; }
+.lib-table-wrap .col-actions { flex: 0 0 calc(4 * var(--row-action)); }
 .lib-table-wrap.no-album .col-album, .lib-table-wrap.no-mood .col-mood, .lib-table-wrap.no-family .col-family { display: none; }
 .lib-metric { font-size: 12px; color: var(--ink); }
 .lib-mini-stat { display: none; }
@@ -621,7 +621,7 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 }
 .lib-row::after { content:""; pointer-events: none; position: absolute; bottom: 0; inset-inline: 56px 0; height: 1px; background: var(--rule); }
 .lib-row .col-time { font-size: 12px; color: var(--ink-2); }
-.lib-row .lib-cover { width: 46px; height: 46px; border-radius: 4px; border: 0; padding: 0; }
+.lib-row .lib-cover { width: 44px; height: 44px; border-radius: 4px; border: 0; padding: 0; }
 .lib-row .lib-song-title, .lib-tile .lib-song-title { display: block; max-width: 100%; font-weight: 550; letter-spacing: -.01em; line-height: 21px; }
 .lib-row .lib-song-artist, .lib-tile .lib-song-artist { display: flex; align-items: center; gap: 9px; }
 .lib-row .lib-song-artist span { color: var(--ink-3); font-size: 11px; }
@@ -666,14 +666,16 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .lib-row .lib-mood-cell.hl { background: none; }
 .lib-row .lib-family-tag { vertical-align: middle; }
 .lib-row .lib-fam-dot { width: 7px; height: 7px; }
-.lib-row .col-actions { gap: 0; }
-.lib-row .col-actions button { width: 29px; height: 29px; padding: 0; border-radius: 50%; border: 0; flex: none; }
-.lib-row .col-actions button:not([aria-pressed="true"]) { background: none; box-shadow: none; }
+.lib-row .col-actions, .q-row .q-actions { gap: 0; }
+:is(.lib-row .col-actions, .q-row .q-actions) button {
+  width: var(--row-action); height: var(--row-action); padding: 0; border-radius: 50%; border: 0; flex: none;
+}
+:is(.lib-row .col-actions, .q-row .q-actions) button:not([aria-pressed="true"]) { background: none; box-shadow: none; }
 .lib-row .col-actions :where(.pick-song[aria-pressed="false"]) { opacity: 0; }
-.lib-row .col-actions :where(.lib-icon-act:not(.active-heart)) { opacity: .6; }
+.lib-row .col-actions :where(.lib-icon-act:not(.active-heart)) { opacity: .65; }
 .lib-row:is(:hover,:focus-within,.is-current,.is-inspected) .col-actions button { opacity: 1; }
-.lib-row .col-actions button:hover { background: var(--surface-active); color: var(--accent); }
-.lib-row .col-actions .active-heart:hover { color: var(--rose); }
+:is(.lib-row .col-actions, .q-row .q-actions) button:is(:hover,:focus-visible) { background: var(--surface-active); color: var(--accent); }
+:is(.lib-row .col-actions, .q-row .q-actions) .active-heart:hover { color: var(--rose); }
 .lib-row:is(:hover,:focus-within) { background: var(--surface); }
 .lib-row.is-inspected { background: var(--tonal-control); box-shadow: inset 2px 0 var(--ink-2); }
 .lib-row.is-current { background: var(--accent-soft); }
@@ -681,9 +683,9 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .lib-row.is-current .col-time { color: var(--accent); }
 .lib-window .lib-row.jump-target { box-shadow: inset 3px 0 var(--accent); background: var(--tonal-pill); }
 .lib-window .jump-target .lib-song-title { color: var(--accent); }
-.lib-window .lib-play-ov path:last-child, .lib-window .is-playing .lib-play-ov path:first-child { display: none; }
-.lib-window .is-playing .lib-play-ov path:last-child { display: inline; }
-.lib-window .lib-cover:focus-visible .lib-play-ov { opacity: 1; }
+.lib-play-ov path:last-child, .is-playing .lib-play-ov path:first-child { display: none; }
+.is-playing .lib-play-ov path:last-child { display: inline; }
+:is(.lib-cover, .q-play):is(:hover, :focus-visible) .lib-play-ov { opacity: 1; }
 .is-compact .lib-row .lib-cover { width: 33px; height: 33px; }
 .is-compact .lib-row .col-song { gap: 10px; }
 .is-compact .lib-row .lib-song-title { font-size: 13.5px; line-height: 18px; }
@@ -792,7 +794,6 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
   opacity: 0;
   transition: opacity 130ms ease;
 }
-.lib-cover:hover .lib-play-ov { opacity: 1; }
 
 .lib-song-meta { min-width: 0; flex: 1; }
 .lib-song-title {
@@ -863,10 +864,10 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .col-bpm { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); text-align: right; }
 
 .col-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.lib-icon-act, .lib-text-act {
+.lib-icon-act, .lib-text-act, .song-more {
   display: inline-grid; place-items: center; color: var(--ink-3);
   border: 0; background: none; cursor: pointer;
-  transition: opacity .13s, color .13s, background .13s;
+  transition: opacity var(--hover-time), color var(--hover-time), background var(--hover-time);
 }
 .lib-icon-act.active-heart { color: var(--rose); }
 .lib-text-act { opacity: 0; }
@@ -1677,15 +1678,14 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
 .artist-tabs [aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -2px var(--accent); }
 .artist-track-row {
   display: grid;
-  position: relative; min-height: 61px; padding-block: 7px;
-  grid-template-columns: minmax(0, 2fr) minmax(0, .85fr) minmax(0, 1.25fr) 74px 108px;
+  position: relative; min-height: 60px; padding-block: 7px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, .85fr) minmax(0, 1.25fr) 74px calc(4 * var(--row-action));
 }
 .artist-track-row :is(.col-mood, .col-bpm) { color: var(--ink-2); }
 .artist-track-row .col-bpm { font: 12px var(--font-mono); text-align: right; }
 .artist-track-row .col-mood { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .artist-track-row .lib-cover { border: 0; padding: 0; }
 .artist-track-row .lib-song-title { border: 0; padding: 0; display: block; max-width: 100%; background: none; text-align: left; }
-.artist-track-row .col-actions { gap: 5px; }
 .artist-body .am-shelf-title { margin-bottom: 14px; }
 .artist-body .am-album-card { text-align: left; padding: 0; background: none; border: 0; }
 .artist-body .am-album-meta { max-width: 100%; }
@@ -1732,7 +1732,8 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
   .col-album { display: none; }
 }
 @container library (max-width: 750px) {
-  .col-family { display: none; }
+  .lib-table-wrap .col-actions { flex-basis: calc(3 * var(--row-action)); }
+  .lib-text-act, .col-family { display: none; }
 }
 @container library (max-width: 610px) {
   .lib-table-wrap.has-jump-index { grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -1772,11 +1773,11 @@ body:has(#view-library.active) .side-tab.active svg { color: inherit; }
   .lib-table-wrap .col-actions { gap: 0; }
 }
 @container artist (max-width: 790px) {
-  .artist-track-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 108px; }
-  .col-family, .col-bpm { display: none; }
+  .artist-track-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) calc(3 * var(--row-action)); }
+  .lib-text-act, .col-family, .col-bpm { display: none; }
 }
 @container artist (max-width: 490px) {
-  .artist-track-row { grid-template-columns: minmax(0, 1fr) 96px; }
+  .artist-track-row { grid-template-columns: minmax(0, 1fr) calc(3 * var(--row-action)); }
   .col-mood { display: none; }
 }
 .lib-row .lib-mood-cell .lib-unrated { grid-row: 1 / span 2; align-self: center; color: var(--ink-3); }

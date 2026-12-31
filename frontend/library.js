@@ -6,7 +6,8 @@ import { extractSoftGalleryTint } from "./cover-tint.js";
 import { durationGroup, librarySleeves, listeningTime } from "./library-display.js";
 import { LibraryViewport } from "./library-viewport.js";
 import { inPlaylist, inRegion, libraryResults, metricText, sortByNumber, sortMetric, sortValue } from "./library-results.js";
-import { bindFavorite, favoriteIds, onFavoritesChange, refreshFavorites } from "./favorites.js";
+import { favoriteButton, favoriteIds, onFavoritesChange, refreshFavorites } from "./favorites.js";
+import { bindSongRows, playOverlay, rowActions } from "./track-actions.js";
 import { downloadExport, esc, fmtTime, toast } from "./utils.js";
 import { player } from "./player.js";
 import { ENG_ANCHOR, moodQuadrant, VAL_ANCHOR, QUAD_COLOR, QUAD_DESC, QUAD_META } from "./palette.js";
@@ -214,7 +215,6 @@ export class LibraryView {
     };
 
     this._prepareRows();
-    this._syncPlayback();
     onFavoritesChange(() => {
       if (!this.viewport.active) return;
       if (this.filterMode === "fav") {
@@ -346,18 +346,6 @@ export class LibraryView {
     this.inspectedId = id;
     this.root.querySelector(".is-inspected")?.classList.remove("is-inspected");
     if (id) this.root.querySelector(`[data-track-id="${Number(id)}"]`)?.classList.add("is-inspected");
-  }
-
-  _syncPlayback() {
-    player.onChange((cur, playing) => {
-      if (!this.root.classList.contains("active")) return;
-      this.root.querySelectorAll(".lib-row, .lib-tile").forEach((el) => {
-        const id = Number(el.dataset.trackId);
-        const isCurrent = Boolean(cur && cur.id === id);
-        el.classList.toggle("is-current", isCurrent);
-        el.classList.toggle("is-playing", isCurrent && playing);
-      });
-    });
   }
 
   ensureLoaded(restore = 0) {
@@ -613,8 +601,6 @@ export class LibraryView {
   }
 
   _renderRowsHtml(visible, offset = 0) {
-    const curId = player.current?.id;
-    const isPlaying = !player.audio.paused;
     if (visible.length === 0) {
       if (this.rows.length === 0) {
         return `
@@ -640,9 +626,7 @@ export class LibraryView {
         <button class="btn sm" id="lib-reset-results" type="button">${pl && this.result.scope.length ? trText("library.040") : trText("library.041")}</button></div>`;
     }
     return visible.map((t, idx) => {
-      const isCur = curId === t.id;
-      const state = [isCur && "is-current", isPlaying && isCur && "is-playing",
-        this.inspectedId === t.id && "is-inspected"].filter(Boolean).join(" ");
+      const state = this.inspectedId === t.id ? "is-inspected" : "";
       const title = esc(t.title);
       const artist = esc(t.artist);
       const album = esc(t.album);
@@ -652,12 +636,7 @@ export class LibraryView {
       const family = t.cluster_name && (t.has_tags || t.has_embedding);
       const art = `<button type="button" class="${this.coverMode ? "lib-tile-art" : "lib-cover"}" data-play-id="${t.id}" aria-label="${htmlMsg("library.042", title)}">
         <img src="${esc(t.cover_url)}" alt="" loading="lazy" decoding="async" />
-        <span class="lib-play-ov"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <path d="M7 4v16l13-8z"/><path d="M6 5h4v14H6zM14 5h4v14h-4z"/>
-        </svg></span></button>`;
-      const fav = `<button type="button" data-no-preview class="${this.coverMode ? "lib-tile-fav" : "lib-icon-act"}" data-fav-id="${t.id}" title="${htmlMsg("index.028")}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
-      </button>`;
+        ${playOverlay}</button>`;
       const name = `<button type="button" class="inline-link lib-song-title" title="${title}" aria-label="${htmlMsg("library.043", title)}">${title}</button>`;
       const by = `<button type="button" class="inline-link" data-artist-link="${artist}" title="${artist}">${artist}</button>`;
       if (this.coverMode) {
@@ -670,7 +649,7 @@ export class LibraryView {
               ${family ? `<span class="lib-tile-fam">${esc(t.cluster_name)}</span>` : ""}
             </span>`;
         return `<article class="lib-tile ${state}" data-track-id="${t.id}" data-preview-id="${t.id}">
-          ${art}${fav}${this.selection.button(t)}
+          ${art}${favoriteButton(t.id, true)}${this.selection.button(t)}
           ${name}<div class="lib-song-artist">${by}<span class="mono">${time}</span></div>
           <div class="lib-tile-meta">${tileMeta}</div>
         </article>`;
@@ -714,12 +693,7 @@ export class LibraryView {
           </button>` : "—"}
         </div>
         <div class="col-time mono tnum" ${showMood ? "" : detail}>${time}</div>
-        <div class="col-actions" data-no-preview>
-          <button type="button" class="lib-text-act" data-roam-id="${t.id}" aria-label="${htmlMsg("library.051", title)}" title="${htmlMsg("library.052")}">
-            <svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="3"/><circle cx="4" cy="5" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="m6 6.6 2.8 2.5m4.4 3.8 2.8 2.5"/></svg>
-          </button>
-          ${this.selection.button(t)}${fav}
-        </div>
+        <div class="col-actions" data-no-preview>${rowActions(t, this.selection)}</div>
       </div>`;
     }).join("");
   }
@@ -1702,19 +1676,19 @@ export class LibraryView {
       });
     });
 
-    container.querySelectorAll("[data-fav-id]").forEach(el => bindFavorite(el, Number(el.dataset.favId)));
+    bindSongRows(container);
 
     container.querySelectorAll(".lib-song-title").forEach((el) => {
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const row = el.closest(".lib-row, .lib-tile");
-        if (row) this.onInspect?.(Number(row.dataset.trackId));
+        if (row && ev.detail < 2) this.onInspect?.(Number(row.dataset.trackId));
       });
     });
 
     container.querySelectorAll(".lib-row").forEach((row) => {
       row.addEventListener("click", (ev) => {
-        if (ev.target.closest("button")) return;
+        if (ev.detail > 1 || ev.target.closest("button")) return;
         this.onInspect?.(Number(row.dataset.trackId));
       });
       row.addEventListener("dblclick", (ev) => {
