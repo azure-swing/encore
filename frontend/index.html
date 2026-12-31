@@ -178,6 +178,77 @@
     <button class="icon-btn" type="button" id="preview-stop" data-i18n-aria-label="queue.stop" data-i18n-title="queue.stop">×</button>
   </aside>
 
+  <dialog id="focus-player" data-i18n-aria-label="focus.open">
+    <header class="focus-head">
+      <div><img src="/static/encore.svg" width="28" height="28" alt="">Encore</div>
+      <span id="focus-source"></span>
+      <button class="focus-exit" id="focus-close" data-i18n-title="focus.close" data-i18n-aria-label="focus.close">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 9 7 7 7-7"/></svg>
+        <kbd>Esc</kbd>
+      </button>
+    </header>
+    <div class="focus-stage">
+      <div class="focus-art">
+        <div class="focus-vinyl" aria-hidden="true"><div class="focus-label"><img alt=""></div></div>
+        <div class="focus-sleeve"><img alt=""></div>
+      </div>
+      <section class="focus-song">
+        <div class="focus-kicker">
+          <i aria-hidden="true"></i><span id="focus-state"></span><span id="focus-bpm" class="mono track-bpm"></span>
+        </div>
+        <h1><button id="focus-title" data-i18n-title="track.browse"></button></h1>
+        <div class="focus-credit">
+          <button class="inline-link" id="focus-artist" data-i18n-title="index.027"></button>
+          <button class="inline-link" id="focus-album" data-i18n-title="focus.album"></button>
+        </div>
+        <div class="focus-actions">
+          <button class="icon-btn" id="focus-fav" data-i18n-title="index.028">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
+          </button>
+          <span id="focus-pick"></span>
+          <button id="focus-profile" class="btn ghost sm" data-i18n="index.038"></button>
+          <button class="icon-btn" data-song-menu aria-haspopup="menu" data-i18n-aria-label="track.actions" data-i18n-title="track.actions">•••</button>
+        </div>
+        <div id="focus-cues" data-i18n-aria-label="focus.hear"></div>
+      </section>
+    </div>
+    <div class="focus-transport">
+      <div class="focus-timeline">
+        <time id="focus-time" class="mono"></time>
+        <div class="focus-rail">
+          <input type="range" id="focus-seek" min="0" step="0.1" value="0" data-i18n-aria-label="focus.seek">
+          <button id="focus-chorus" data-i18n-title="index.024" data-i18n-aria-label="index.025" hidden></button>
+        </div>
+        <time id="focus-duration" class="mono"></time>
+      </div>
+      <div class="focus-controls">
+        <div class="focus-volume">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 9h4l6-5v16l-6-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg>
+          <input type="range" id="focus-volume" min="0" max="1" step="0.02" data-i18n-aria-label="index.035">
+        </div>
+        <div class="focus-buttons">
+          <button id="focus-restart" class="icon-btn" data-i18n-title="focus.from" data-i18n-aria-label="focus.from">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 4v6h6M3.5 10a8.5 8.5 0 1 1 1.5 7"/></svg>
+          </button>
+          <button id="focus-prev" class="icon-btn" data-i18n-title="index.030" data-i18n-aria-label="index.030">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M5 5h2v14H5zm4 7 10 7V5z"/></svg>
+          </button>
+          <button id="focus-toggle" autofocus data-i18n-title="index.031" data-i18n-aria-label="index.031">
+            <svg width="27" height="27" viewBox="0 0 24 24" fill="currentColor"><path class="focus-play" d="M7 4v16l13-8z"/><path class="focus-pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+          </button>
+          <button id="focus-next" class="icon-btn" data-i18n-title="index.032" data-i18n-aria-label="index.032">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M17 5h2v14h-2zm-2 7L5 5v14z"/></svg>
+          </button>
+          <button id="focus-mode" class="icon-btn"></button>
+        </div>
+        <button id="focus-queue" popovertarget="play-queue" data-i18n-title="queue.title" data-i18n-aria-label="queue.title">
+          <span id="focus-next-label"></span>
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18M3 11h11M3 17h8"/><path d="m15 13 6 4-6 4z" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Audio player -->
   <footer id="player-bar" class="player-bar empty">
     <div class="player-progress-track" id="player-progress-track" data-i18n-title="index.023">
@@ -186,12 +257,12 @@
     </div>
     <div class="player-inner">
       <div class="player-track">
-        <div class="player-cover-wrap" id="player-cover-wrap" data-i18n-title="index.026">
+        <button type="button" class="player-cover-wrap" id="player-cover-wrap" data-i18n-title="focus.open" data-i18n-aria-label="focus.open" aria-haspopup="dialog" aria-controls="focus-player">
           <img id="player-cover" src="" alt="" />
-        </div>
+        </button>
         <div class="player-meta">
-          <div class="player-title clickable-title" id="player-title" data-i18n-title="index.026" data-i18n="index.053"></div>
-          <div class="player-artist clickable-artist" id="player-artist" data-i18n-title="index.027"></div>
+          <button class="player-title clickable-title" id="player-title" data-i18n-title="index.026" data-i18n="index.053"></button>
+          <button class="player-artist clickable-artist" id="player-artist" data-i18n-title="index.027"></button>
         </div>
         <button class="icon-btn player-fav-btn" id="player-fav-btn" type="button" data-i18n-title="index.028" disabled>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>

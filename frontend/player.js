@@ -169,15 +169,11 @@ class PlayerController {
     document.getElementById("player-next-btn")?.addEventListener("click", () => this.next());
     this.modeBtn?.addEventListener("click", () => this.cyclePlayMode());
 
-    const vol = document.getElementById("player-volume");
-    vol?.addEventListener("input", () => {
-      this.volume = Number(vol.value);
-      vol.style.setProperty("--volume", `${this.volume * 100}%`);
-      this.audio.volume = this.volume;
-      if (!this.previewAudio.paused && !this.previewFadingOut) {
-        this.previewAudio.volume = Math.max(0, Math.min(1, this.volume * (this.previewVolumeRatio || 0.7)));
-      }
-    });
+    this.volumeControls = document.querySelectorAll("#player-volume, #focus-volume");
+    for (const control of this.volumeControls) {
+      control.addEventListener("input", () => this.setVolume(Number(control.value)));
+    }
+    this.setVolume(this.volume);
 
     this.previewAudio.addEventListener("ended", () => this.stopHoverPreview({ fade: false, includeAmbient: true }));
     this.previewAudio.addEventListener("error", () => {
@@ -193,18 +189,10 @@ class PlayerController {
       if (!duration) return;
       const rect = track.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      this._seekTo(ratio * duration);
+      this.seekTo(ratio * duration);
     });
 
-    this.chorusMarker?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!this.current) return;
-      const target = this._previewStartSec(this.current);
-      if (target <= 0) return;
-      this._seekTo(target);
-      if (this.audio.paused) this.toggle();
-      toast(trText("player.003", fmtTime(this.current.chorus_start_sec || target)));
-    });
+    this.chorusMarker?.addEventListener("click", () => this.jumpToChorus());
 
     this.autoBtn?.addEventListener("click", () => {
       this.setPreference("autoNext", !this.autoNext);
@@ -218,9 +206,6 @@ class PlayerController {
       if (this.onDetailClick) this.onDetailClick();
     });
     this.title?.addEventListener("click", () => {
-      if (this.current && this.onDetailClick) this.onDetailClick(true);
-    });
-    document.getElementById("player-cover-wrap")?.addEventListener("click", () => {
       if (this.current && this.onDetailClick) this.onDetailClick(true);
     });
     this.artist?.addEventListener("click", () => {
@@ -298,6 +283,27 @@ class PlayerController {
     this.audio.play().catch(err => {
       if (err.name === "NotAllowedError") toast(trText("player.007"));
     });
+  }
+
+  setVolume(value) {
+    this.volume = Math.min(1, Math.max(0, value));
+    for (const el of this.volumeControls) {
+      el.value = this.volume;
+      el.style.setProperty("--volume", `${this.volume * 100}%`);
+    }
+    this.audio.volume = this.volume;
+    if (!this.previewAudio.paused && !this.previewFadingOut) {
+      this.previewAudio.volume = Math.min(1, this.volume * (this.previewVolumeRatio || 0.7));
+    }
+  }
+
+  jumpToChorus() {
+    if (!this.current) return;
+    const target = this._previewStartSec(this.current);
+    if (target <= 0) return;
+    this.seekTo(target);
+    if (this.audio.paused) this.toggle();
+    toast(trText("player.003", fmtTime(this.current.chorus_start_sec || target)));
   }
 
   _updateChorusMarker() {
@@ -631,7 +637,7 @@ class PlayerController {
     this.priorityCount = Number.isInteger(priority) ? Math.max(0, Math.min(priority, queue.length - this.queueIdx - 1)) : 0;
     this._presentTrack(track);
     // Defer even the audio request until the listener explicitly resumes.
-    this._seekTo(seconds);
+    this.seekTo(seconds);
     this._emit();
   }
 
@@ -678,7 +684,7 @@ class PlayerController {
     }
   }
 
-  _seekTo(seconds) {
+  seekTo(seconds) {
     const duration = this.audio.duration || this.current?.duration_sec;
     const target = Math.max(0, Math.min(duration || Infinity, seconds));
     if (this.audio.duration) this.audio.currentTime = target;
@@ -690,7 +696,7 @@ class PlayerController {
   }
 
   seekRelative(deltaSec) {
-    if (this.current) this._seekTo((this.pendingSeekSec ?? this.audio.currentTime) + deltaSec);
+    if (this.current) this.seekTo((this.pendingSeekSec ?? this.audio.currentTime) + deltaSec);
   }
 
   prev() {

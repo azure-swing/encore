@@ -432,5 +432,12 @@
   "track.createHint": "任意の曲を右クリックすると、ローカルプレイリストに追加できます。",
   "track.created": "「{0}」を作成しました",
   "nav.mine": "マイミュージック",
-  "nav.favorites": "お気に入り"
+  "nav.favorites": "お気に入り",
+  "focus.open": "没入再生",
+  "focus.close": "没入再生を終了",
+  "focus.hear": "聴感の手がかり",
+  "focus.from": "最初から再生",
+  "focus.seek": "再生位置",
+  "focus.album": "アルバムを開く",
+  "focus.next": "次は「{0}」"
 }

@@ -432,5 +432,12 @@
   "track.createHint": "Right-click any track to add it to a local playlist.",
   "track.created": "Created \"{0}\"",
   "nav.mine": "My Music",
-  "nav.favorites": "Favorites"
+  "nav.favorites": "Favorites",
+  "focus.open": "Focus player",
+  "focus.close": "Exit focus player",
+  "focus.hear": "Listening cues",
+  "focus.from": "Play from start",
+  "focus.seek": "Playback progress",
+  "focus.album": "Open album",
+  "focus.next": "Up next · {0}"
 }

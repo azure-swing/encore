@@ -7,6 +7,7 @@ import { applyTheme, initTheme } from "./theme.js";
 import { ACCENT_HEX, quadIdOf, quadLabelOf } from "./palette.js";
 import { player } from "./player.js";
 import { QueuePanel } from "./queue-panel.js";
+import { FocusPlayer } from "./focus-player.js";
 import { TrackActions } from "./track-actions.js";
 import { localShelf, DiscoveryView } from "./discovery.js";
 import { LibraryView } from "./library.js";
@@ -254,6 +255,7 @@ class App {
     });
 
     this.queuePanel = new QueuePanel(this);
+    this.focusPlayer = new FocusPlayer(this);
     this.trackActions = new TrackActions(this);
     player.getQueueOrigin = () => ({
       view: this.currentView, playlist: this.activePlaylist?.id,
@@ -269,7 +271,7 @@ class App {
     };
     player.onDetailClick = (forceOpen = null) => {
       if (forceOpen === true) {
-        if (player.current) this.rightInspector.loadTrack(player.current.id, { autoOpen: true });
+        if (player.current) this.inspectTrack(player.current.id);
       } else {
         this.rightInspector.toggle();
         if (this.rightInspector.isOpen && player.current) {

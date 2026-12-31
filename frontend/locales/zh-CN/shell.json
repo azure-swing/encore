@@ -432,5 +432,12 @@
   "track.createHint": "右键点击任意歌曲，就能把它添加到本地歌单。",
   "track.created": "已新建「{0}」",
   "nav.mine": "我的音乐",
-  "nav.favorites": "收藏"
+  "nav.favorites": "收藏",
+  "focus.open": "沉浸播放",
+  "focus.close": "退出沉浸播放",
+  "focus.hear": "听感线索",
+  "focus.from": "从头播放",
+  "focus.seek": "播放进度",
+  "focus.album": "打开专辑",
+  "focus.next": "下一首是《{0}》"
 }

@@ -98,8 +98,9 @@ export class TrackActions {
       if (!key) return;
       menu.hidePopover();
       if (["roam", "bridge", "map", "inspect", "similar", "play"].includes(key)) {
-        if (parent?.matches("dialog[open]")) parent.close();
+        if (parent?.matches("dialog[open]") && !(parent.id === "focus-player" && key === "play")) parent.close();
         else if (parent?.matches(":popover-open")) parent.hidePopover();
+        if (key !== "play") parent?.closest("#focus-player[open]")?.close();
       }
       this.run(key, t, active).catch(err => toast(err.message));
     };

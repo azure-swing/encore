@@ -1,0 +1,185 @@
+/* The focus view keeps the cover and the groove separate so either can be still. */
+.player-cover-wrap { border: 0; padding: 0; }
+.player-cover-wrap::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; opacity: 0;
+  background: rgb(0 0 0 / .32) center / 21px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath stroke='white' stroke-width='2' stroke-linecap='round' fill='none' d='M4 11V4h7m2 16h7v-7M4 4l6 6m4 4 6 6'/%3E%3C/svg%3E");
+  transition: opacity 130ms ease;
+}
+.player-cover-wrap:is(:hover,:focus-visible)::after { opacity: 1; }
+.player-meta button {
+  display: block; text-align: left; max-width: 100%;
+  border: 0; background: none; padding: 0;
+}
+#focus-player {
+  --focus-ink: color-mix(in srgb, var(--cover-accent, var(--accent)) 42%, var(--ink));
+  --focus-rule: color-mix(in srgb, var(--ink) 13%, transparent);
+  --focus-side: clamp(42px, 6vw, 122px);
+  position: fixed; inset: 0; margin: 0; width: 100vw; height: 100dvh;
+  max-width: none; max-height: none; border: none;
+  color: var(--ink); background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse at 21% 40%, var(--ambient-color), transparent 63%),
+    radial-gradient(ellipse at 88% 105%, var(--ambient-secondary), transparent 68%),
+    linear-gradient(116deg, var(--bg-elev), transparent 68%);
+  padding: clamp(18px, 3.6vh, 42px) var(--focus-side) clamp(25px, 5.4vh, 64px);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+#focus-player[open] { display: grid; grid-template-rows: auto minmax(min-content,1fr) auto; }
+#focus-player::backdrop { background: var(--bg); }
+#focus-player :is(.focus-head,.focus-stage,.focus-transport) {
+  width: min(100%, 1510px); justify-self: center;
+}
+.focus-head, .focus-head > div, .focus-exit, .focus-actions, .focus-kicker,
+.focus-timeline, .focus-volume, .focus-buttons, #focus-queue {
+  display: flex; align-items: center;
+}
+.focus-head { gap: 24px; }
+.focus-head > div { gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: -.04em; }
+.focus-head img { border-radius: 8px; box-shadow: var(--control-shadow); }
+#focus-source { color: var(--ink-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-exit {
+  border: 1px solid var(--focus-rule); color: var(--ink-2); background: transparent; gap: 9px;
+  margin-left: auto; padding: 7px 13px; border-radius: 24px;
+}
+.focus-exit kbd { font: 12px var(--font-mono); }
+.focus-exit:hover, .focus-actions .icon-btn:hover { color: var(--ink); background: var(--surface-active); }
+
+.focus-stage {
+  display: grid; grid-template-columns: 1.15fr 1fr; align-items: center;
+  gap: clamp(38px, 6.4vw, 125px); padding-block: clamp(28px, 6vh, 96px);
+}
+.focus-art {
+  position: relative; width: min(100%, 78vh, 750px); aspect-ratio: 1.48;
+  isolation: isolate; justify-self: center; user-select: none;
+}
+.focus-sleeve, .focus-vinyl { position: absolute; aspect-ratio: 1; }
+.focus-sleeve {
+  height: 100%; left: 0; top: 0; border-radius: 4px; overflow: hidden;
+  background: var(--surface);
+  transform: perspective(1500px) rotateY(3deg) rotateZ(-3deg);
+  box-shadow: 2px 1px 0 rgb(28 28 33 / .24), 0 3px 4px rgb(0 0 0 / .15),
+    0 16px 30px -12px rgb(0 0 0 / .26), 0 42px 74px -22px rgb(0 0 0 / .22);
+}
+.focus-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.focus-sleeve::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, #fff2, #0002 .9%, #fff2 1.6%, transparent 2.4%, transparent 99%, #0002),
+              linear-gradient(144deg, #fff2, transparent 52%);
+  box-shadow: inset 0 0 0 1px #0001; pointer-events: none;
+}
+.focus-vinyl {
+  right: 0; top: 2%; height: 96%; border-radius: 50%; background: #101014; overflow: hidden;
+  box-shadow: inset 0 1px 1px #ffffff75, 1px 2px 2px #0004, 0 20px 32px -13px #0005;
+}
+.focus-vinyl::before, .focus-vinyl::after {
+  content: ""; position: absolute; border-radius: inherit; inset: 1.6%;
+}
+.focus-vinyl::before {
+  background: repeating-radial-gradient(circle closest-side, transparent 0 2px, rgb(255 255 255 / .066) 2.5px 3px),
+    radial-gradient(circle closest-side, #121214 40%, #26272b 40.5% 43%, #131316 43.3% 59%, #08080b 59.2% 60%,
+      #18191c 60.2% 73%, #0b0b0e 73.4% 74%, #141417 74.5% 85%, #08080a 85.4% 86%, #111214 86.4%);
+}
+.focus-vinyl::after {
+  background: conic-gradient(from -24deg, transparent 0deg, #ffffff09 44deg, #ffffff3d 69deg, #ffffff08 80deg,
+    transparent 100deg, transparent 136deg, #ffffff12 158deg, transparent 179deg, #fff3 224deg, transparent 286deg);
+}
+.focus-label {
+  position: absolute; inset: 32%; border-radius: 50%; overflow: hidden;
+  box-shadow: 0 0 0 2px #fffffe1c;
+}
+.focus-label::after {
+  content: ""; position: absolute; inset: 47%; border-radius: 50%; background: #111; box-shadow: 1px 1px 2px #fff9;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .focus-label { animation: focus-spin 16s linear infinite paused; }
+  #focus-player.is-playing .focus-label { animation-play-state: running; }
+  #focus-player[open] .focus-sleeve { animation: sleeve-arrive 480ms var(--ease); }
+  #focus-player[open] .focus-vinyl { animation: disc-arrive 650ms var(--ease); }
+}
+@keyframes focus-spin { to { rotate: 360deg; } }
+@keyframes sleeve-arrive { from { translate: 4% 3%; opacity: .55; } }
+@keyframes disc-arrive { from { translate: -32% 0; } }
+
+.focus-song { min-width: 0; max-width: 580px; }
+.focus-kicker { gap: 10px; font-size: 13px; font-weight: 550; color: var(--focus-ink); }
+.focus-kicker i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; }
+.is-playing .focus-kicker i { background: currentColor; }
+#focus-bpm { margin-left: 6px; color: var(--ink-3); font-size: 12px; }
+.focus-song h1 { margin: 15px 0 12px; font-size: clamp(34px, min(4.3vw,7.1vh), 74px); line-height: 1.14; }
+#focus-title {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; text-align: left;
+  text-wrap: balance; padding: 0 0 .04em; font: inherit; letter-spacing: -.035em; font-weight: 650;
+  overflow-wrap: anywhere; color: inherit; border: 0; background: none;
+}
+#focus-title:hover { color: var(--focus-ink); }
+.focus-credit { display: flex; flex-wrap: wrap; gap: 5px 15px; color: var(--ink-2); }
+.focus-credit .inline-link {
+  font-size: clamp(16px,1.43vw,22px); font-weight: 500; line-height: 1.55;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100%;
+}
+#focus-album::before { content: "·"; margin-right: 12px; }
+#focus-artist[hidden] + #focus-album::before { display: none; }
+.focus-actions { gap: 8px; margin-top: clamp(16px,3.2vh,36px); }
+.focus-actions :is(.icon-btn,.pick-song), #focus-profile { width: 37px; height: 37px; border-radius: 50%; }
+.focus-actions :is(.icon-btn,.pick-song):not(.active-heart,[aria-pressed=true]), #focus-profile {
+  background: transparent; border: 1px solid var(--focus-rule); color: var(--ink);
+}
+.focus-actions :is(.icon-btn,.pick-song,#focus-profile):hover { background: var(--surface-hover); }
+#focus-profile { width: auto; border-radius: 18px; padding-inline: 16px; }
+#focus-pick { display: flex; }
+#focus-cues:not(:empty) { margin-top: clamp(16px,4vh,44px); }
+#focus-cues h2 { font-size: 12px; font-weight: 550; color: var(--ink-3); margin: 0 0 8px; }
+#focus-cues p { margin: 0 0 10px; font-size: 15px; line-height: 1.65; text-wrap: pretty; }
+#focus-cues .profile-pitch { margin-top: 18px; color: var(--focus-ink); }
+#focus-cues .profile-pitch svg { height: clamp(32px,6vh,68px); }
+#focus-cues .mood-tag-badge { background: var(--surface-hover); }
+
+.focus-timeline { gap: 17px; }
+.focus-timeline time { font-size: 12px; color: var(--ink-2); }
+.focus-rail { flex: 1; position: relative; display: flex; align-items: center; }
+#focus-seek, #focus-volume {
+  appearance: none; width: 100%; height: 24px; padding: 0; border: none; margin: 0; cursor: pointer;
+  --fill: var(--elapsed, var(--volume, 0%));
+  background: linear-gradient(to right, var(--focus-ink) var(--fill), var(--focus-rule) var(--fill)) center / 100% 4px no-repeat;
+}
+#focus-player input[type=range]::-webkit-slider-thumb {
+  appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--focus-ink);
+}
+#focus-player input[type=range]::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--focus-ink); border: 0;
+}
+#focus-chorus {
+  position: absolute; top: 50%; translate: -50% -50%; width: 12px; height: 12px; border-radius: 3px;
+  padding: 0; border: 2px solid var(--bg); background: var(--accent); rotate: 45deg;
+}
+.focus-controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-top: 15px; gap: 24px; }
+.focus-volume { gap: 12px; color: var(--ink-2); }
+#focus-volume { width: clamp(92px, 10vw, 152px); }
+.focus-buttons { gap: clamp(10px,1.8vw,30px); }
+.focus-buttons .icon-btn { width: 40px; height: 40px; color: var(--ink); }
+#focus-restart, #focus-mode { color: var(--ink-2); }
+#focus-mode svg { width: 21px; height: 21px; }
+#focus-mode:not([data-mode=order]) { color: var(--accent); background: var(--accent-soft); }
+#focus-toggle {
+  width: 62px; height: 62px; background: var(--ink); color: var(--bg);
+  display: grid; place-items: center; border: none; border-radius: 50%; transition: scale 160ms var(--ease);
+}
+#focus-toggle:hover { scale: 1.055; }
+#focus-player.is-playing .focus-play, #focus-player:not(.is-playing) .focus-pause { display: none; }
+#focus-queue {
+  border: none; padding: 10px 0 10px 12px; background: none; justify-self: end;
+  min-width: 0; max-width: 100%; color: var(--ink-2); font-size: 13px; gap: 13px;
+}
+#focus-queue svg { flex: none; }
+#focus-next-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#focus-queue:hover { color: var(--accent); }
+#focus-player .play-queue { inset: auto var(--focus-side) 16vh auto; max-height: 74vh; }
+#focus-player .preview-strip, #focus-player .toast { bottom: 20vh; }
+@media (max-height: 720px) {
+  #focus-player { padding-block: 16px 24px; }
+  .focus-stage { padding-block: 24px; }
+  .focus-song h1 { margin: 10px 0 6px; }
+  #focus-cues:not(:empty), .focus-actions { margin-top: 12px; }
+  .focus-controls { margin-top: 8px; }
+  #focus-toggle { width: 52px; height: 52px; }
+}
