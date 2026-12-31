@@ -140,6 +140,6 @@ export class Spotlight {
     if (action === "detail") this.onDetail(track);
     else if (action === "roam") this.onRoam(track);
     else if (this.choose) this.choose(track);
-    else player.play(track, { queue: this.items });
+    else player.play(track, { queue: this.items, origin: { view: "search" } });
   }
 }

@@ -196,7 +196,7 @@ export class ListeningHistory {
       const btn = e.target.closest("[data-index]");
       if (!btn) return;
       dialog.close();
-      player.play(queue[Number(btn.dataset.index)], { queue });
+      player.play(queue[Number(btn.dataset.index)], { queue, origin: { view: "recent" } });
     };
     dialog.querySelector("header button").onclick = () => dialog.close();
     dialog.onclose = () => dialog.remove();

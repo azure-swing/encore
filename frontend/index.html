@@ -151,6 +151,23 @@
     </div>
   </aside>
 
+  <aside id="play-queue" class="play-queue" popover="auto" data-i18n-aria-label="queue.title">
+    <header>
+      <div><h2 data-i18n="queue.title"></h2><small id="queue-source"></small></div>
+      <button class="inline-link" id="queue-clear" type="button" data-i18n="queue.clear"></button>
+      <button class="icon-btn" type="button" popovertarget="play-queue" popovertargetaction="hide" data-i18n-aria-label="history.023">×</button>
+    </header>
+    <div id="queue-list" tabindex="0"></div>
+    <button type="button" id="queue-current"></button>
+  </aside>
+
+  <aside id="preview-strip" class="preview-strip" hidden data-i18n-aria-label="queue.preview">
+    <img alt="" width="36" height="36">
+    <div class="preview-info"><strong></strong><small><span data-i18n="queue.preview"></span> · <time></time></small></div>
+    <button class="btn sm" type="button" id="preview-play" data-i18n="queue.full"></button>
+    <button class="icon-btn" type="button" id="preview-stop" data-i18n-aria-label="queue.stop" data-i18n-title="queue.stop">×</button>
+  </aside>
+
   <!-- Audio player -->
   <footer id="player-bar" class="player-bar empty">
     <div class="player-progress-track" id="player-progress-track" data-i18n-title="index.023">
@@ -195,6 +212,9 @@
       </div>
 
       <div class="player-options">
+        <button class="icon-btn player-opt-btn" id="player-queue-btn" type="button" popovertarget="play-queue" data-i18n-title="queue.title" data-i18n-aria-label="queue.title">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h16M2 9h8M2 14h6M14 9v6"/><path d="M14 9l4-1"/><ellipse cx="12.5" cy="15.5" rx="2" ry="1.55" fill="currentColor"/></svg>
+        </button>
         <button class="icon-btn player-opt-btn active" id="toggle-auto-next" type="button" data-i18n-title="index.033" data-i18n-aria-label="index.034">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12"/><path d="M4 12h10"/><path d="M4 18h7"/><path d="m16 14 4 3-4 3v-6Z"/></svg>
         </button>

@@ -395,5 +395,20 @@
   "track-notes.010": "メモが未保存です。再試行できます",
   "nav.back": "戻る",
   "nav.forward": "進む",
-  "nav.return": "{0}に戻る"
+  "nav.return": "{0}に戻る",
+  "queue.title": "再生キュー",
+  "queue.next": "次に再生",
+  "queue.add": "再生キューに追加",
+  "queue.up": "上へ移動",
+  "queue.down": "下へ移動",
+  "queue.remove": "キューから削除",
+  "queue.empty": "キューに曲がありません",
+  "queue.now": "再生中",
+  "queue.clear": "再生待ちをクリア",
+  "queue.added": "再生キューに追加しました",
+  "queue.after": "現在の曲の次に追加しました",
+  "queue.source": "{0}から",
+  "queue.preview": "試聴中",
+  "queue.stop": "試聴を終了",
+  "queue.full": "フル再生"
 }

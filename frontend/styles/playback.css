@@ -1,0 +1,64 @@
+/* Queue edits live in the player. Its origin and the current row stay in view. */
+.play-queue {
+  position: fixed;
+  inset: auto 16px calc(var(--player-h) + 12px) auto;
+  margin: 0; padding: 0; width: min(420px, 85vw);
+  max-height: min(610px, calc(100vh - var(--player-h) - 40px));
+  color: var(--ink); background: var(--bg); border: 1px solid var(--rule);
+  border-radius: 15px; box-shadow: var(--shadow-popover);
+}
+.play-queue:popover-open { display: flex; flex-direction: column; }
+.play-queue header {
+  display: flex; align-items: center; gap: 14px;
+  padding: 18px 16px 14px 22px; border-bottom: 1px solid var(--rule);
+}
+.play-queue header div { flex: 1; min-width: 0; }
+.play-queue h2 { font-size: 17px; margin: 0; }
+.play-queue header small, .queue-track small { font-size: 12px; color: var(--ink-3); margin-top: 3px; }
+.play-queue .inline-link { font-size: 12px; color: var(--ink-2); }
+.play-queue .icon-btn { width: 28px; height: 30px; font-size: 16px; color: var(--ink-2); }
+.play-queue .icon-btn:disabled { opacity: .25; }
+.play-queue :is(small,strong), #queue-current, .preview-info strong {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+#queue-list { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 8px; }
+#queue-list:focus-visible { outline-offset: -2px; }
+.queue-row {
+  display: grid; grid-template-columns: 33px minmax(0, 1fr) repeat(3,28px);
+  align-items: center; padding: 4px; border-radius: 7px;
+}
+.queue-row:hover { background: var(--surface-hover); }
+.queue-row[aria-current] { color: var(--accent); background: var(--accent-soft); }
+.queue-row.drop-target { box-shadow: inset 0 2px var(--accent); }
+.queue-row .mono { text-align: center; color: var(--ink-3); font-size: 10px; cursor: grab; }
+.queue-track {
+  min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding: 4px; border: 0; color: inherit; text-align: left; background: none;
+}
+.queue-track span { min-width: 0; }
+.queue-track img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; }
+.queue-track strong { font-size: 13px; font-weight: 600; }
+.queue-track:hover strong { text-decoration: underline; }
+.queue-more, #queue-current:not([hidden]) {
+  display: block; border: 0; padding: 13px 20px; background: none;
+  color: var(--accent); font-size: 12px; width: 100%;
+}
+#queue-current:not([hidden]) { text-align: left; border-top: 1px solid var(--rule); background: var(--bg-elev); flex: none; }
+.preview-strip:not([hidden]) {
+  position: fixed; bottom: calc(var(--player-h) + 16px); left: 50%; transform: translateX(-50%);
+  z-index: 72; display: flex; gap: 12px; align-items: center; padding: 10px 14px;
+  color: var(--ink); background: var(--bg); border: 1px solid var(--rule);
+  box-shadow: var(--shadow-popover); border-radius: 12px;
+  max-width: min(520px, 80vw); overflow: hidden;
+}
+.preview-strip::after {
+  content: ""; position: absolute; inset: auto auto 0 0; width: var(--elapsed,0%);
+  height: 2px; background: var(--accent);
+}
+.preview-strip img { border-radius: 4px; object-fit: cover; }
+.preview-info { min-width: 0; flex: 1; text-align: left; }
+.preview-info strong { font-size: 13px; font-weight: 600; }
+.preview-info small { font-size: 11px; color: var(--ink-2); }
+.preview-info time { font-variant-numeric: tabular-nums; }
+.preview-strip button { flex: none; }
+.preview-strip .icon-btn { width: 26px; height: 26px; font-size: 17px; }

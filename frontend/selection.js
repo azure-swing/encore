@@ -216,7 +216,7 @@ export class Selection {
     const list = this.items;
     if (btn.hasAttribute("data-play")) {
       this.dialog.close();
-      this.player.play(list[Number(btn.dataset.play)], { queue: list, forcePreview: false });
+      this.player.play(list[Number(btn.dataset.play)], { queue: list, forcePreview: false, origin: { view: "selection" } });
     } else if (btn.hasAttribute("data-compare")) {
       this.dialog.close();
       this.compare.open(list[0], list[1], list);

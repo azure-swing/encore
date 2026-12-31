@@ -395,5 +395,20 @@
   "track-notes.010": "备注未保存，可以重试",
   "nav.back": "后退",
   "nav.forward": "前进",
-  "nav.return": "返回{0}"
+  "nav.return": "返回{0}",
+  "queue.title": "播放队列",
+  "queue.next": "接下来播放",
+  "queue.add": "添加到播放队列",
+  "queue.up": "上移",
+  "queue.down": "下移",
+  "queue.remove": "移出队列",
+  "queue.empty": "队列里还没有歌",
+  "queue.now": "正在播放",
+  "queue.clear": "清空待播",
+  "queue.added": "已加入播放队列",
+  "queue.after": "已排在当前歌曲之后",
+  "queue.source": "来自{0}",
+  "queue.preview": "正在试听",
+  "queue.stop": "结束试听",
+  "queue.full": "完整播放"
 }

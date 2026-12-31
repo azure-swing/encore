@@ -6,6 +6,7 @@ import { refreshFavorites } from "./favorites.js";
 import { applyTheme, initTheme } from "./theme.js";
 import { ACCENT_HEX, quadIdOf, quadLabelOf } from "./palette.js";
 import { player } from "./player.js";
+import { QueuePanel } from "./queue-panel.js";
 import { localShelf, DiscoveryView } from "./discovery.js";
 import { LibraryView } from "./library.js";
 import { RoamView } from "./roam.js";
@@ -256,6 +257,11 @@ class App {
       onLanguageChange: (pref) => this.switchLanguage(pref),
     });
 
+    this.queuePanel = new QueuePanel(this);
+    player.getQueueOrigin = () => ({
+      view: this.currentView, playlist: this.activePlaylist?.id,
+      artist: this.currentView === "artist" ? this.artistView.route?.name : undefined,
+    });
     player.onRoamClick = onRoam;
     player.onEmptyPlay = () => {
       const list = this.libraryView?._filteredRows?.() || [...this.trackById.values()];

@@ -56,6 +56,8 @@ class PlayerController {
     this.current = null;
     this.queue = [];
     this.queueIdx = -1;
+    this.queueOrigin = null;
+    this.priorityCount = 0;
     this.compatible = new Set();
     this.pendingSeekSec = null;
     this.listeners = new Set();
@@ -258,7 +260,7 @@ class PlayerController {
     });
 
     this.audio.addEventListener("ended", () => {
-      if (this.playMode === "repeat_one" && this.current) {
+      if (this.playMode === "repeat_one" && this.current && !(this.autoNext && this.priorityCount)) {
         this.audio.currentTime = 0;
         this._startAudio();
         return;
@@ -522,23 +524,89 @@ class PlayerController {
       (trackId === null || Number(this.previewTrack.id) === Number(trackId));
   }
 
-  play(track, { queue = null, forcePreview = null, startAtStart = false, silent = false } = {}) {
+  // Copy on edit. Library results, bridge steps and crate records belong to
+  // their views. The queue shares those lists until the first manual change.
+  enqueue(track, next = false) {
     if (!track) return;
-    // Always stop temporary hover / ambient preview immediately when real playback begins
-    this.stopHoverPreview({ fade: false, includeAmbient: true });
-    if (queue) {
-      this.queue = queue;
-      this.queueIdx = queue.findIndex((t) => t.id === track.id);
-    } else if (this.queue.length === 0) {
-      this.queue = [track];
-      this.queueIdx = 0;
+    if (!this.current) {
+      this.restore(track, [track], 0, { origin: this.getQueueOrigin?.() });
     } else {
-      const found = this.queue.findIndex((t) => t.id === track.id);
-      if (found >= 0) this.queueIdx = found;
+      const items = this.queue.slice();
+      const at = next ? this.queueIdx + 1 : items.length;
+      items.splice(at, 0, track);
+      this.queue = items;
+      if (next) this.priorityCount++;
+      this._emit();
+    }
+    toast(next ? trText("queue.after") : trText("queue.added"));
+  }
+
+  move(from, to) {
+    if (![from, to].every(i => Number.isInteger(i) && i >= 0 && i < this.queue.length) || from === to) return;
+    const items = this.queue.slice();
+    items.splice(to, 0, items.splice(from, 1)[0]);
+    if (from === this.queueIdx) this.queueIdx = to;
+    else if (from < this.queueIdx && to >= this.queueIdx) this.queueIdx--;
+    else if (from > this.queueIdx && to <= this.queueIdx) this.queueIdx++;
+    this.queue = items;
+    this.priorityCount = 0;
+    this._emit();
+  }
+
+  remove(index) {
+    if (index === this.queueIdx || !Number.isInteger(index) || !this.queue[index]) return;
+    this.queue = this.queue.filter((_, i) => i !== index);
+    if (index < this.queueIdx) this.queueIdx--;
+    else if (index <= this.queueIdx + this.priorityCount) this.priorityCount--;
+    this._emit();
+  }
+
+  clearQueue() {
+    this.queue = this.current ? [this.current] : [];
+    this.queueIdx = this.current ? 0 : -1;
+    this.priorityCount = 0;
+    this._emit();
+  }
+
+  playAt(index, advance = false) {
+    const track = this.queue[index];
+    if (!track) return;
+    this.priorityCount = advance ? Math.max(0, this.priorityCount - 1) : 0;
+    this.queueIdx = index;
+    // A song can appear twice. Never look up its first occurrence when advancing.
+    this.play(track, { positioned: true, forcePreview: this.previewChorus });
+  }
+
+  playFull(track) {
+    if (!track) return;
+    if (this.current && track.id !== this.current.id) {
+      const queue = this.queue.slice();
+      const existing = queue.findIndex((t, i) => i > this.queueIdx && t.id === track.id);
+      if (existing >= 0) queue.splice(existing, 1);
+      queue.splice(++this.queueIdx, 0, track);
+      this.queue = queue;
+      this.priorityCount = 0;
+    }
+    this.play(track, { positioned: !!this.current, forcePreview: false, startAtStart: true });
+  }
+
+  play(track, { queue = null, forcePreview = null, startAtStart = false, silent = false,
+    positioned = false, origin = null } = {}) {
+    if (!track) return;
+    this.stopHoverPreview({ fade: false, includeAmbient: true });
+    if (!positioned) {
+      const items = queue || this.queue;
+      const index = items.findIndex(t => t.id === track.id);
+      if (queue || index < 0) {
+        this.queue = index < 0 ? [track] : items;
+        this.queueOrigin = origin || this.getQueueOrigin?.() || null;
+      }
+      this.queueIdx = Math.max(0, index);
+      this.priorityCount = 0;
     }
 
     const same = this.current?.id === track.id;
-    if (same && forcePreview === null) {
+    if (same && forcePreview === null && !startAtStart) {
       this.toggle();
       return;
     }
@@ -549,16 +617,18 @@ class PlayerController {
     this.audio.volume = this.volume;
     this.audio.src = this._source(track);
     this._startAudio();
-    if (!silent && forcePreview === true) {
+    if (!positioned && !silent && forcePreview === true) {
       toast(trText("player.011", track.title));
     }
     this._emit();
   }
 
-  restore(track, queue, seconds) {
+  restore(track, queue, seconds, { index, origin, priority } = {}) {
     if (this.current || !track) return;
     this.queue = queue;
-    this.queueIdx = queue.indexOf(track);
+    this.queueIdx = Number.isInteger(index) && queue[index] === track ? index : queue.indexOf(track);
+    this.queueOrigin = origin || null;
+    this.priorityCount = Number.isInteger(priority) ? Math.max(0, Math.min(priority, queue.length - this.queueIdx - 1)) : 0;
     this._presentTrack(track);
     // Defer even the audio request until the listener explicitly resumes.
     this._seekTo(seconds);
@@ -627,9 +697,7 @@ class PlayerController {
       if (this.onEmptyPlay) this.onEmptyPlay();
       return;
     }
-    const idx = (this.queueIdx - 1 + this.queue.length) % this.queue.length;
-    this.queueIdx = idx;
-    this.play(this.queue[idx], { forcePreview: null, startAtStart: !this.previewChorus });
+    this.playAt((this.queueIdx - 1 + this.queue.length) % this.queue.length);
   }
 
   next() {
@@ -638,15 +706,14 @@ class PlayerController {
       return;
     }
     let idx;
-    if (this.playMode === "shuffle" && this.queue.length > 1) {
+    if (this.playMode === "shuffle" && this.queue.length > 1 && !this.priorityCount) {
       do {
         idx = Math.floor(Math.random() * this.queue.length);
       } while (idx === this.queueIdx);
     } else {
       idx = (this.queueIdx + 1) % this.queue.length;
     }
-    this.queueIdx = idx;
-    this.play(this.queue[idx], { forcePreview: null, startAtStart: !this.previewChorus });
+    this.playAt(idx, true);
   }
 }
 

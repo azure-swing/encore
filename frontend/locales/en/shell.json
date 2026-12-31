@@ -395,5 +395,20 @@
   "track-notes.010": "Note not saved; try again",
   "nav.back": "Back",
   "nav.forward": "Forward",
-  "nav.return": "Back to {0}"
+  "nav.return": "Back to {0}",
+  "queue.title": "Play Queue",
+  "queue.next": "Play Next",
+  "queue.add": "Add to Queue",
+  "queue.up": "Move Up",
+  "queue.down": "Move Down",
+  "queue.remove": "Remove from Queue",
+  "queue.empty": "Queue is empty",
+  "queue.now": "Now Playing",
+  "queue.clear": "Clear Up Next",
+  "queue.added": "Added to queue",
+  "queue.after": "Queued to play next",
+  "queue.source": "From {0}",
+  "queue.preview": "Previewing",
+  "queue.stop": "Stop preview",
+  "queue.full": "Play full track"
 }

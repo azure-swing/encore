@@ -58,7 +58,9 @@ export class ListeningSession {
         const items = this.read("queue");
         const queue = Array.isArray(items) ? items.map(i => this.match(i)).filter(Boolean) : [];
         if (!queue.includes(track)) queue.unshift(track);
-        player.restore(track, queue, Number.isFinite(cursor.seconds) ? Math.max(0, cursor.seconds) : 0);
+        player.restore(track, queue, Number.isFinite(cursor.seconds) ? Math.max(0, cursor.seconds) : 0, {
+          index: cursor.index, origin: cursor.origin, priority: cursor.priority,
+        });
         this.queue = queue;
       }
       const state = this.read("browse");
@@ -109,7 +111,8 @@ export class ListeningSession {
       this.write("queue", player.queue.map(t => identity(this.app.trackById.get(t.id) || t)));
       this.queue = player.queue;
     }
-    this.write("cursor", { song: identity(player.current), seconds: player.pendingSeekSec ?? player.audio.currentTime });
+    this.write("cursor", { song: identity(player.current), seconds: player.pendingSeekSec ?? player.audio.currentTime,
+      index: player.queueIdx, origin: player.queueOrigin, priority: player.priorityCount });
   }
 
   save() {
