@@ -763,6 +763,43 @@ export class MapView {
     }
   }
 
+  navigationState() {
+    const { projection, colorMode, filterGroup, xAxis, yAxis, viewMode, search,
+      camX, camY, zoom, yaw, pitch, zoom3d, pan3dX, pan3dY, autoRotate } = this;
+    return {
+      projection, viewMode, selectedId: this.selected?.id, route: this.route.map(p => ({ id: p.id })),
+      legend: this.root.querySelector(".map-legend")?.open,
+      fields: { colorMode, filterGroup, xAxis, yAxis, search, camX, camY, zoom, yaw, pitch, zoom3d, pan3dX, pan3dY, autoRotate },
+    };
+  }
+
+  async restoreNavigation(state, stillHere) {
+    await this.ensureLoaded();
+    if (!stillHere()) return;
+    if (this.projection !== state.projection || this.projLoading) {
+      this.projLoading = null;
+      await this._setProjection(state.projection);
+      if (!stillHere()) return;
+    }
+    this.animToken++;
+    this._setViewMode(state.viewMode);
+    this.setRoute(state.route);
+    Object.assign(this, state.fields);
+    this.velPitch = this.velYaw = 0;
+    this.hovered = null;
+    this.selected = this.idMap.get(state.selectedId) || null;
+    this.curPos = this._computeTargetPos(this.xAxis, this.yAxis);
+    this.curPos3D = this._buildCurrentPos3D();
+    this.fieldCache = null;
+    this.root.querySelector("#map-search").value = this.search;
+    this.root.querySelector(".map-legend").open = Boolean(state.legend);
+    this.root.querySelector("#map-spin-btn")?.classList.toggle("active", this.autoRotate);
+    this._renderChips();
+    this._updateCard();
+    if (this.viewMode === "3d") this._ensureOrbitLoop();
+    this.draw();
+  }
+
   async ensureLoaded(focusTrackId = null, source = null) {
     if (!this.data) {
       this.setGalaxy(await api("/api/galaxy"));

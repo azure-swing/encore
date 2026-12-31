@@ -392,5 +392,8 @@
   "track-notes.007": "未保存",
   "track-notes.008": "待保存",
   "track-notes.009": "已保存",
-  "track-notes.010": "备注未保存，可以重试"
+  "track-notes.010": "备注未保存，可以重试",
+  "nav.back": "后退",
+  "nav.forward": "前进",
+  "nav.return": "返回{0}"
 }

@@ -49,6 +49,12 @@ export class RightInspector {
     this.setOpen(!this.isOpen);
   }
 
+  async restoreNavigation(state) {
+    this.trail = [...state.trail];
+    this.profile = null;
+    await this.loadTrack(state.id, { autoOpen: true, restore: state });
+  }
+
   async loadTrack(trackId, { autoOpen = false, via, restore } = {}) {
     if (!trackId) return;
     const source = autoOpen && takeCover(document.querySelector(

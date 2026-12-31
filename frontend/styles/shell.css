@@ -55,7 +55,14 @@
   color: var(--ink);
 }
 .brand-line { display: flex; align-items: center; justify-content: space-between; }
-.brand-line .brand { width: auto; }
+.brand-line .brand { width: auto; padding-inline: 2px; gap: 7px; }
+.nav-history { display: flex; align-items: center; }
+.nav-history button {
+  width: 25px; height: 30px; padding: 0; border: none; background: none;
+  display: grid; place-items: center; border-radius: 6px; color: var(--ink-2);
+}
+.nav-history button:disabled { opacity: .33; cursor: default; }
+.nav-history button:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 #collapse-sidebar {
   display: grid;
   place-items: center;

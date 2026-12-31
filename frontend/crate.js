@@ -144,6 +144,21 @@ export class CrateView {
     this.invalidate();
   }
 
+  navigationState() {
+    const { shelf, shelfId, seed, payload, records, activeIdx, totalInShelf, hasMore, nextOffset, analysisOpen } = this;
+    return { shelf, shelfId, seed, payload, records: records.slice(), activeIdx, totalInShelf, hasMore, nextOffset, analysisOpen };
+  }
+
+  async restoreNavigation(state) {
+    this.invalidate();
+    Object.assign(this, state, { records: state.records.slice(), loadingMore: false, exitingRecord: null, relatedItems: [] });
+    if (!state.payload || state.shelf === "favorites") return this.ensureLoaded(true);
+    this._renderFull();
+    this._scheduleRelatedLoad();
+    this._updateBackdropTint();
+    this._preloadNeighborCovers();
+  }
+
   async ensureLoaded(force = false) {
     if (!force && this.payload) {
       this._syncPlaybackVisuals();

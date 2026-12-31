@@ -392,5 +392,8 @@
   "track-notes.007": "未保存",
   "track-notes.008": "保存待ち",
   "track-notes.009": "保存済み",
-  "track-notes.010": "メモが未保存です。再試行できます"
+  "track-notes.010": "メモが未保存です。再試行できます",
+  "nav.back": "戻る",
+  "nav.forward": "進む",
+  "nav.return": "{0}に戻る"
 }

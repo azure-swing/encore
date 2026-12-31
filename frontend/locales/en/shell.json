@@ -392,5 +392,8 @@
   "track-notes.007": "Unsaved",
   "track-notes.008": "Saving…",
   "track-notes.009": "Saved",
-  "track-notes.010": "Note not saved; try again"
+  "track-notes.010": "Note not saved; try again",
+  "nav.back": "Back",
+  "nav.forward": "Forward",
+  "nav.return": "Back to {0}"
 }

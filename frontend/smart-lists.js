@@ -112,6 +112,7 @@ export class SmartLists {
     try {
       const apply = await prepareRules(this.app, item.rules);
       if (request !== this.request) return;
+      this.app.navigation?.mark();
       apply();
       this.active = item.id;
       this.app.scrollPositions.delete("library");

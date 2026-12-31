@@ -26,6 +26,7 @@ import { RightInspector } from "./inspector.js";
 import { SmartLists, captureRules, prepareRules } from "./smart-lists.js";
 import { ListeningSession } from "./session.js";
 import { Compare } from "./compare.js";
+import { PageHistory } from "./navigation.js";
 import { ListeningHistory } from "./history.js";
 
 function shuffled(list) {
@@ -49,7 +50,6 @@ class App {
     this._queryCoversCache = new Map();
     this.currentView = "home";
     this.scrollPositions = new Map();
-    this.detailTrail = [];
     this.homeRequest = 0;
     this.hoverTimer = null;
   }
@@ -134,6 +134,7 @@ class App {
       onMapTrail: steps => this.showRoute(steps),
       onArtist, onAlbum,
       onRandomRoam: () => this.randomRoam(),
+      onStep: () => this.navigation?.visit("roam", true),
     });
     this.bridgeView = new BridgeView(document.getElementById("view-bridge"), {
       selection: this.selection,
@@ -167,6 +168,7 @@ class App {
       getTracks: () => this.libraryView.rows,
       onSaveRules: () => this.smart.saveQuery(this.queryView),
       onReturnLibrary: () => {
+        if (this.navigation?.previousView === "library" && this.navigation.back()) return;
         this.switchView("library");
         this.libraryView.root.querySelector("#lib-refine")?.focus({ preventScroll: true });
       },
@@ -186,7 +188,7 @@ class App {
     this.artistView = new ArtistView(document.getElementById("view-artist"), {
       related,
       selection: this.selection,
-      onBack: () => this._backFromDetail(),
+      onBack: () => { if (!this.navigation?.back()) this.switchView("library"); },
       onRoam, onArtist, onAlbum, onJumpToQuery, onInspect,
     });
     this.manageView = new ManageView(document.getElementById("view-manage"), {
@@ -194,6 +196,7 @@ class App {
       onOpenLibrary: () => this._openPlaylist(null),
       onReloadLibrary: async () => {
         await this._loadData();
+        this.navigation?.reset();
         const rules = captureRules(this.libraryView);
         this.history.load();
         this.selection.refreshTracks();
@@ -243,6 +246,7 @@ class App {
         this._openPlaylist(pl);
       },
       onOpenPlaylistMap: (pl) => {
+        this.navigation?.mark();
         this._setActivePlaylist(pl);
         this.switchView("map");
       },
@@ -297,6 +301,7 @@ class App {
     }
     await Promise.all([this._loadSidebarPlaylists(), this.smart.load(), this.history.load()]);
     await this.session.start();
+    this.navigation = new PageHistory(this);
     if (this.meta.task_active) this.manageView.ensureLoaded();
   }
 
@@ -311,6 +316,7 @@ class App {
   }
 
   _openPlaylist(pl) {
+    this.navigation?.mark();
     if (this.smart.active) this.libraryView.resetFilters();
     this.smart.active = null;
     this._setActivePlaylist(pl);
@@ -439,6 +445,7 @@ class App {
       if (this.currentView === "settings") this.settingsView.render();
       return;
     }
+    this.navigation?.reset();
     player.refreshLanguage();
     this._renderSidebarPlaylists();
     this.smart?.render();
@@ -541,6 +548,7 @@ class App {
 
   _bindGlobal() {
     const openAllLibrary = () => {
+      if (this.smart.active || this.activePlaylist) this.navigation?.mark();
       if (this.smart.active) {
         this.smart.active = null;
         this.libraryView.resetFilters();
@@ -654,7 +662,8 @@ class App {
     window.addEventListener("blur", () => cancel());
   }
 
-  switchView(name, { targeted = false, focusImport = false } = {}) {
+  switchView(name, { targeted = false, focusImport = false, revisiting = false } = {}) {
+    if (!revisiting) this.navigation?.visit(name, targeted);
     cancelTransfer();
     this.smart.request++;
     const prev = this.currentView;
@@ -768,7 +777,7 @@ class App {
     const view = this.roamView;
     if (!view.data) view.render();
     try {
-      await view.load(trackId, { lens });
+      await view.load(trackId, { lens, fromNavigation: true });
     } catch {
       if (!view.data) view.renderEmptyState(this.quickPicks.slice(0, 6), () => this.randomRoam(), () => {
         this.openSpotlight(track => this.jumpToRoam(track.id), trText("app.012"));
@@ -786,28 +795,13 @@ class App {
   }
 
   _openDetail(route) {
-    const scroll = document.getElementById("app-main").scrollTop;
-    if (this.currentView !== "artist") {
-      this.detailTrail = [{ view: this.currentView, scroll }];
-    } else if (this.artistView.route) {
-      const prev = this.artistView.route;
-      if (prev.mode === route.mode && prev.name === route.name && prev.artistHint === route.artistHint) return;
-      this.detailTrail.push({ route: { ...prev, scroll } });
-    }
+    const prev = this.currentView === "artist" && this.artistView.route;
+    if (prev && prev.mode === route.mode && prev.name === route.name && prev.artistHint === route.artistHint) return;
     const source = this.currentView === "crate" && route.mode === "album" &&
       takeCover(document.querySelector(".crate-sleeve.is-active .crate-jacket img"));
-    this.switchView("artist");
+    this.switchView("artist", { targeted: true });
     this.rightInspector.setOpen(false);
     return this.artistView.load(route, source);
-  }
-
-  _backFromDetail() {
-    const previous = this.detailTrail.pop();
-    this.rightInspector.setOpen(false);
-    if (previous?.route) return this.artistView.load(previous.route);
-    const view = previous?.view || "library";
-    this.switchView(view);
-    if (previous && view !== "library") document.getElementById("app-main").scrollTop = previous.scroll;
   }
 
   async randomRoam(clusterId = null) {
@@ -830,8 +824,9 @@ class App {
   connectTracks(src, dst) {
     if (!src) return;
     if (!dst) return this.jumpToBridge(src);
+    if (!this.switchView("bridge", { targeted: true })) return;
     Object.assign(this.bridgeView, { src, dst, alt: 0 });
-    if (this.switchView("bridge", { targeted: true })) this.bridgeView.compute();
+    this.bridgeView.compute();
   }
 
   async jumpToBridge(track) {

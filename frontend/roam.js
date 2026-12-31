@@ -91,7 +91,7 @@ function connectOrbitAudio(el) {
 }
 
 export class RoamView {
-  constructor(rootEl, { onPick, selection, meta, onJumpToQuery, onJumpToBridge, onJumpToMap, onMapTrail, onArtist, onAlbum, onRandomRoam }) {
+  constructor(rootEl, { onPick, selection, meta, onJumpToQuery, onJumpToBridge, onJumpToMap, onMapTrail, onArtist, onAlbum, onRandomRoam, onStep }) {
     this.root = rootEl;
     this.meta = meta;
     this.onPick = onPick;
@@ -104,6 +104,7 @@ export class RoamView {
     this.onArtist = onArtist;
     this.onAlbum = onAlbum;
     this.onRandomRoam = onRandomRoam;
+    this.onStep = onStep;
 
     this.lens = "hybrid";
     this.excludeSameArtist = true;
@@ -158,7 +159,17 @@ export class RoamView {
     this.data = null;
   }
 
-  async load(trackId, { lens = null, recordTrail = true } = {}) {
+  restoreNavigation(state) {
+    this.loadId++;
+    Object.assign(this, state, { trail: [...state.trail] });
+    if (this.data) {
+      applyCoverAmbient(this.data.center.cover_url);
+      this._updateStageTint(this.data.center);
+    }
+    this.render();
+  }
+
+  async load(trackId, { lens = null, recordTrail = true, fromNavigation = false } = {}) {
     if (lens && lens !== "groove") this.lens = lens;
     if (this.lens === "groove") this.lens = "hybrid";
     if (this.root.classList.contains("active")) audition.stop(false);
@@ -169,6 +180,7 @@ export class RoamView {
       `/api/roam/${trackId}?lens=${encodeURIComponent(this.lens)}&exclude_same_artist=${this.excludeSameArtist}&limit=8${plParam}`
     );
     if (id !== this.loadId) return;
+    if (!fromNavigation && recordTrail && prevId && prevId !== trackId && this.root.classList.contains("active")) this.onStep?.();
     this.data = res;
     if (!this._visibleLenses().some(l => l.id === this.lens)) this.lens = "hybrid";
     this.selectedNbIdx = 0;
