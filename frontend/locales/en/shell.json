@@ -175,7 +175,7 @@
   "manage.030": "No folder configured",
   "manage.031": "Failed to read task status. Please reconnect.",
   "manage.032": "Current folder is unavailable. Set a local music folder in Settings.",
-  "manage.033": "Play right after scanning. Sound Tags power mood filters and Sound Almanac; Audio Embeddings power similarity and multimodal Find. Both run independently.",
+  "manage.033": "Scan to start listening. Sound tags power mood filters and Sound Almanac. Audio embeddings support similarity and text or image searches. Either analysis can run independently.",
   "manage.034": "Choose Folder",
   "manage.035": "Install FFmpeg to complete local analysis",
   "manage.036": "Add an API key to enable online analysis",
@@ -220,7 +220,7 @@
   "manage.075": "Folder & API Settings ↗",
   "manage.076": "Local Library",
   "manage.077": "Reload Index",
-  "manage.078": "Scanning runs locally. Online tasks only process the current folder. Tagging uploads a compressed full track; embedding uploads audio clips. Both may use Gemini quota. Limit track count in Task Options.",
+  "manage.078": "Only tracks in the current folder are sent to Gemini. Sound tagging uploads compressed full tracks. Similarity analysis uploads audio clips. Both use API quota.",
   "manage.079": "Eligible",
   "manage.080": "Chorus Detected",
   "manage.081": "Pitch Contour",
@@ -439,5 +439,12 @@
   "focus.from": "Play from start",
   "focus.seek": "Playback progress",
   "focus.album": "Open album",
-  "focus.next": "Up next · {0}"
+  "focus.next": "Up next · {0}",
+  "manage.local": "Local only",
+  "manage.online": "Online analysis · Optional",
+  "manage.sound": "Sound tags",
+  "manage.related": "Similarity analysis",
+  "manage.tags": "Identify genre, mood & instruments",
+  "manage.embedding": "Analyze audio similarity",
+  "manage.refresh": "Refresh library"
 }

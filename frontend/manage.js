@@ -176,12 +176,14 @@ export class ManageView {
   render() {
     const inv = this.status?.inventory || {};
     const ust = this.userStats || {};
-    const steps = [
-      ["scan", trText("manage.022"), "total", trText("manage.023"), "mgr-scan-btn"],
-      ["run", trText("manage.024"), "done", trText("manage.025"), "mgr-tag-btn"],
-      ["embed", trText("manage.026"), "embed_done", trText("manage.027"), "mgr-embed-btn"],
-      ["browse", trText("manage.028"), null, trText("manage.029"), "mgr-open-library"],
-    ];
+    const stage = (kind, title, key, label, id, model = "") => `
+      <div class="mgr-stage" data-kind="${kind}">
+        <span>${htmlMsg(title)}${model ? `<small>${model}</small>` : ""}</span>
+        <strong ${key ? `data-inventory="${key}"` : ""}>${key ? "—" : this.loadedCount?.toLocaleString(getLanguage()) ?? "—"}</strong>
+        <div class="mgr-meter" aria-hidden="true" data-key="${key || ""}"></div>
+        <button class="btn sm ${key ? "" : "primary"}" id="${id}" type="button" ${key ? "data-job-control" : ""}
+          ${model ? 'aria-describedby="mgr-privacy"' : ""}>${htmlMsg(label)}</button>
+      </div>`;
     const st = this.status;
     const needSetup = st && (!st.directory_ready || !st.ffmpeg || !st.key_source);
     this.root.innerHTML = `
@@ -198,13 +200,12 @@ export class ManageView {
           <div class="mgr-directory">
             <h2 class="settings-title">${htmlMsg("manage.076")}</h2>
             <span>${esc(this.status?.settings?.directory || trText("manage.030"))}</span>
-            <button type="button" class="inline-link" id="mgr-reload-idx" title="${htmlMsg("manage.069")}">${htmlMsg("manage.077")}</button>
+            <button type="button" class="inline-link" id="mgr-reload-idx" title="${htmlMsg("manage.069")}">${htmlMsg("manage.refresh")}</button>
           </div>
           <div class="mgr-guide">
             <p>${!st ? trText("manage.031") :
               !st.directory_ready ? trText("manage.032") :
               trText("manage.033")}</p>
-            <p>${htmlMsg("manage.078")}</p>
             ${needSetup ? `<button type="button" class="inline-link" data-setup>${[
               !st.directory_ready && trText("manage.034"), !st.ffmpeg && trText("manage.035"),
               !st.key_source && trText("manage.036"),
@@ -212,13 +213,22 @@ export class ManageView {
             ${!st ? `<button class="btn sm" data-retry>${htmlMsg("manage.037")}</button>` : ""}
           </div>
           <div class="mgr-stages">
-            ${steps.map(([kind, title, key, label, id]) => `
-              <div class="mgr-stage" data-kind="${kind}">
-                <span>${title}</span>
-                <strong ${key ? `data-inventory="${key}"` : ""}>${key ? "—" : this.loadedCount?.toLocaleString(getLanguage()) ?? "—"}</strong>
-                <div class="mgr-meter" aria-hidden="true" data-key="${key || ""}"></div>
-                <button class="btn sm ${key ? "" : "primary"}" id="${id}" type="button" ${key ? "data-job-control" : ""}>${label}</button>
-              </div>`).join("")}
+            <section class="mgr-stage-group" aria-labelledby="mgr-local-head">
+              <h3 id="mgr-local-head"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                ${htmlMsg("manage.local")}</h3>
+              ${stage("scan", "manage.022", "total", "manage.023", "mgr-scan-btn")}
+              ${stage("browse", "manage.028", null, "manage.029", "mgr-open-library")}
+            </section>
+            <section class="mgr-stage-group online" aria-labelledby="mgr-online-head">
+              <h3 id="mgr-online-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18a5 5 0 1 1 .3-10A6.5 6.5 0 0 1 19 10a4 4 0 0 1 0 8M12 21V11m-4 4 4-4 4 4"/></svg>
+                ${htmlMsg("manage.online")}</h3>
+              ${stage("run", "manage.sound", "done", "manage.tags", "mgr-tag-btn", "Decision")}
+              ${stage("embed", "manage.related", "embed_done", "manage.embedding", "mgr-embed-btn", "Embedding")}
+            </section>
+          </div>
+          <div class="mgr-policy">
+            <p id="mgr-privacy">${htmlMsg("manage.078")}</p>
+            <label>${htmlMsg("manage.091")} <input type="number" id="mgr-limit" required min="0" max="1000000" step="1" value="${this.taskLimit}" data-job-control> <span>${htmlMsg("manage.092")}</span></label>
           </div>
           <div class="mgr-inventory">
             <span>${htmlMsg("manage.079")} <b data-inventory="eligible"></b></span>
@@ -236,7 +246,6 @@ export class ManageView {
               <label><input type="checkbox" id="mgr-metadata-only" ${this.metadataOnly ? "checked" : ""} data-job-control> ${htmlMsg("manage.088")}</label>
               <label><input type="checkbox" id="mgr-opt-retry" ${this.optRetry ? "checked" : ""} data-job-control> ${htmlMsg("manage.089")}</label>
               <label><input type="checkbox" id="mgr-opt-upgrade" ${this.optUpgrade ? "checked" : ""} data-job-control> ${htmlMsg("manage.090")}</label>
-              <label>${htmlMsg("manage.091")} <input type="number" id="mgr-limit" min="0" max="1000000" step="1" value="${this.taskLimit}" data-job-control> <span class="dim">${htmlMsg("manage.092")}</span></label>
             </div>
           </details>
           <div class="mgr-job-status">
@@ -442,7 +451,6 @@ export class ManageView {
     const showOptions = () => {
       this.root.querySelector("#mgr-current-options").textContent = [
         this.metadataOnly && trText("manage.108"), this.optRetry && trText("manage.089"), this.optUpgrade && trText("manage.090"),
-        this.taskLimit > 0 && trText("manage.109", this.taskLimit),
       ].filter(Boolean).join(" · ");
     };
     showOptions();
@@ -468,7 +476,6 @@ export class ManageView {
 
     this.root.querySelector("#mgr-limit")?.addEventListener("input", (e) => {
       this.taskLimit = Math.max(0, Math.floor(Number(e.target.value) || 0));
-      showOptions();
     });
     this.root.querySelector("#mgr-opt-retry")?.addEventListener("change", (e) => {
       this.optRetry = Boolean(e.target.checked);
@@ -491,12 +498,8 @@ export class ManageView {
         return this.onOpenSettings();
       }
       const input = this.root.querySelector("#mgr-limit");
-      if (!input.checkValidity()) {
-        this.root.querySelector(".mgr-options").open = true;
-        input.reportValidity();
-        return;
-      }
-      const limit = this.taskLimit;
+      if (kind !== "scan" && !input.reportValidity()) return;
+      const limit = kind === "scan" ? 0 : input.valueAsNumber;
       this.starting = true;
       this._syncJob();
       try {

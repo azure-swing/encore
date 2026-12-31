@@ -837,7 +837,10 @@
   mask-image: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 6px);
 }
 .mgr-runner .mgr-stage strong { color: var(--led); font-family: var(--font-mono); font-size: clamp(25px, 3.8cqi, 40px); font-weight: 500; }
-.mgr-runner .mgr-stage .btn { border-radius: 42px; padding-inline: 16px; color: var(--ink); }
+.mgr-runner .mgr-stage .btn {
+  border-radius: var(--radius-lg); padding: 7px 14px; color: var(--ink);
+  max-width: 100%; height: auto; min-height: 36px; white-space: normal; line-height: 1.4;
+}
 .mgr-runner .mgr-stage .btn.primary { background: var(--accent); color: var(--ink-inv); }
 .mgr-directory span { font-family: var(--font-mono); }
 .mgr-state::before { display: inline-block; content: ""; width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; background: currentColor; }
@@ -855,12 +858,31 @@
 .mgr-directory .settings-title { margin-bottom: 0; white-space: nowrap; }
 .mgr-directory .inline-link { margin-left: auto; font-size: 12px; color: var(--ink-2); flex: none; }
 .mgr-directory span { font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; }
-.mgr-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 24px 0; }
-.mgr-stage { display: flex; gap: 7px; flex-direction: column; align-items: flex-start; border-left: 1px solid var(--rule-strong); padding-left: clamp(12px, 3.3cqi, 44px); }
-.mgr-stage:first-child { padding-left: 0; border-left: none; }
+.mgr-stages { display: grid; grid-template-columns: 0.92fr 1.08fr; gap: clamp(24px, 4cqi, 56px); margin: 22px 0 18px; }
+.mgr-stage-group {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr;
+  gap: 16px clamp(12px,2cqi,24px); min-width: 0;
+}
+.mgr-stage-group h3 {
+  display: flex; align-items: center; gap: 8px; grid-column: 1 / -1;
+  margin: 0; padding-block: 0 9px; border-bottom: 1px solid var(--rule-strong);
+  font-size: 14px; font-weight: 600; color: #ace4d8;
+}
+.mgr-stage-group.online h3 { color: #c4ceff; }
+.mgr-stage-group h3 svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.mgr-stage { display: flex; gap: 7px; min-width: 0; flex-direction: column; align-items: flex-start; }
 .mgr-stage > span { color: var(--ink-2); font-size: var(--fs-sm); font-weight: 570; }
+.mgr-stage > span small { margin-left: 7px; color: var(--ink-3); font: 11px var(--font-mono); }
+.mgr-policy {
+  display: flex; gap: 12px 30px; align-items: center; justify-content: space-between;
+  border-block: 1px solid var(--rule); padding: 13px 0; margin-bottom: 17px;
+  color: var(--ink-2); font-size: 12.5px; line-height: 1.65;
+}
+.mgr-policy p { margin: 0; max-width: 70ch; }
+.mgr-policy label { display: flex; flex: none; align-items: center; gap: 9px; color: var(--ink); }
+.mgr-policy span { color: var(--ink-3); font-size: 12px; }
 .mgr-stage strong { font: 650 clamp(26px, 3.3cqi, 36px)/1.2 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.04em; margin-bottom: 6px; }
-.mgr-stage.running strong, .mgr-stage:last-child strong, .mgr-state[data-state="running"] { color: var(--accent); }
+.mgr-stage.running strong, .mgr-state[data-state="running"] { color: var(--accent); }
 .mgr-stage .btn:not(.primary) { background: var(--bg); border: 1px solid var(--rule-strong); }
 .mgr-stage .btn:not(.primary):hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
 .mgr-inventory, .mgr-options-row, .mgr-job-heading, .config-key-actions, .config-save { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
@@ -893,9 +915,16 @@
   .playback-card .toggle-desc { line-height: 1.55; }
   .playback-card .toggle-label { font-size: 14px; }
 }
+@container control (max-width: 870px) {
+  .mgr-policy { flex-direction: column; align-items: flex-start; }
+  .mgr-policy p { max-width: none; }
+  .mgr-stage > span small { display: block; margin-left: 0; }
+}
+@container control (max-width: 760px) {
+  .mgr-stages { grid-template-columns: 1fr; row-gap: 22px; }
+  .mgr-stage > span small { display: inline; margin-left: 7px; }
+}
 @container control (max-width: 680px) {
-  .mgr-stages { grid-template-columns: 1fr 1fr; row-gap: 22px; }
-  .mgr-stage:nth-child(3) { border: none; padding: 0; }
   .config-card .form-grid { grid-template-columns: 1fr 1fr; }
 }
 .settings-card { padding: 24px 26px; border-radius: 8px; background: var(--surface); }

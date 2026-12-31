@@ -220,7 +220,7 @@
   "manage.075": "目录与 API 设置 ↗",
   "manage.076": "本地曲库",
   "manage.077": "重载索引",
-  "manage.078": "扫描在本机完成。在线任务只处理当前目录。打标会发送压缩后的整曲，向量化会发送音频片段，均可能消耗 Gemini 配额。可在任务选项里限制首数。",
+  "manage.078": "在线任务只处理当前目录。识别听感标签会发送压缩后的整曲，分析声音相似度会发送音频片段，两项都会使用 Gemini 配额。",
   "manage.079": "可入库",
   "manage.080": "副歌定位",
   "manage.081": "音高线",
@@ -439,5 +439,12 @@
   "focus.from": "从头播放",
   "focus.seek": "播放进度",
   "focus.album": "打开专辑",
-  "focus.next": "下一首是《{0}》"
+  "focus.next": "下一首是《{0}》",
+  "manage.local": "仅在本机",
+  "manage.online": "在线分析 · 可选",
+  "manage.sound": "听感标签",
+  "manage.related": "相似度分析",
+  "manage.tags": "识别曲风、情绪与乐器",
+  "manage.embedding": "分析声音相似度",
+  "manage.refresh": "刷新曲库"
 }
