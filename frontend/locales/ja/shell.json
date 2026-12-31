@@ -430,5 +430,7 @@
   "track.delete": "プレイリスト「{0}」を削除しますか？ローカルの音楽ファイルは保持されます。",
   "track.organize": "プレイリストを作成・インポート",
   "track.createHint": "任意の曲を右クリックすると、ローカルプレイリストに追加できます。",
-  "track.created": "「{0}」を作成しました"
+  "track.created": "「{0}」を作成しました",
+  "nav.mine": "マイミュージック",
+  "nav.favorites": "お気に入り"
 }

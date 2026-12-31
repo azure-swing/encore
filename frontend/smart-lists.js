@@ -96,6 +96,7 @@ export class SmartLists {
   }
 
   sync() {
+    this.app.syncNavigation();
     const lib = this.app.libraryView;
     const active = this.app.currentView === "library" && this.active;
     const current = active ? JSON.stringify(captureRules(lib)) : "";
@@ -104,6 +105,8 @@ export class SmartLists {
       el.classList.toggle("selected", match);
       el.classList.toggle("modified", match && current !== JSON.stringify(this.items[i].rules));
       el.querySelector("button").setAttribute("aria-pressed", String(match));
+      if (match) el.querySelector("button").setAttribute("aria-current", "page");
+      else el.querySelector("button").removeAttribute("aria-current");
     });
   }
 

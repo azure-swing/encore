@@ -980,6 +980,7 @@ export class LibraryView {
     this.compassFloating = false;
     this._drag = null;
     const activePl = this.getPlaylist();
+    const title = activePl?.name || trText(this.filterMode === "fav" && !this.smart?.active ? "nav.favorites" : "index.007");
     const filterCount = this.sound.size;
     const jumpHtml = this._renderJumpButtons(filtered);
 
@@ -992,7 +993,7 @@ export class LibraryView {
               ${activePl
                 ? activePl.cover_url ? `<img class="lib-pl-head-cover" src="${esc(activePl.cover_url)}" alt="" referrerpolicy="no-referrer">` : ""
                 : `<i lang="en" aria-hidden="true">Opus</i>`}
-              <h1 class="${activePl ? "lib-pl-name" : ""}" title="${esc(activePl?.name || trText("index.007"))}">${esc(activePl?.name || trText("index.007"))}</h1>
+              <h1 class="${activePl ? "lib-pl-name" : ""}" title="${esc(title)}">${esc(title)}</h1>
             </div>
             <div class="lib-summary tnum" role="status">${this._renderSummary(filtered)}</div>
             <div class="am-page-actions">

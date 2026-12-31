@@ -2,7 +2,7 @@ import { trText, htmlMsg, initLanguage, setLanguage } from "./i18n.js";
 import { api, applyCoverAmbient, bindLibrary, esc, hasCoverAmbient, setAmbientColor, toast } from "./utils.js";
 import { needsTracks, showCollectionPrompt } from "./onboarding.js";
 import { loading, takeCover, cancelTransfer, landCover } from "./motion.js";
-import { refreshFavorites } from "./favorites.js";
+import { favoriteIds, onFavoritesChange, refreshFavorites } from "./favorites.js";
 import { applyTheme, initTheme } from "./theme.js";
 import { ACCENT_HEX, quadIdOf, quadLabelOf } from "./palette.js";
 import { player } from "./player.js";
@@ -288,7 +288,6 @@ class App {
     this._bindGlobal();
     this._bindHoverPreview();
     this.sidebarPlaylists = [];
-    this.activeSidebarPlaylistId = "";
     this.activePlaylist = null;
     document.getElementById("sidebar-pl-add-btn").onclick = () => this.trackActions.playlists();
     this.smart = this.libraryView.smart = new SmartLists(this);
@@ -337,7 +336,7 @@ class App {
 
   _openPlaylist(pl) {
     this.navigation?.mark();
-    if (this.smart.active) this.libraryView.resetFilters();
+    if (this.smart.active || pl?.id !== this.activePlaylist?.id) this.libraryView.resetFilters();
     this.smart.active = null;
     this._setActivePlaylist(pl);
     this.libraryView.filterMode = "all";
@@ -352,7 +351,7 @@ class App {
     this.activePlaylist = next;
     if (this.smart) this.smart.active = null;
     this._queryCoversCache.clear();
-    this._syncSidebarPlaylistActive(next ? String(next.id) : "");
+    this.syncNavigation();
     this.roamView?.setPlaylistScope?.(next);
     this.bridgeView?.setPlaylistScope?.(next);
     this.queryView?.setPlaylistScope?.(next);
@@ -412,18 +411,26 @@ class App {
     }
   }
 
-  _syncSidebarPlaylistActive(pid = "") {
-    this.activeSidebarPlaylistId = pid ? String(pid) : "";
-    document.querySelectorAll(".sidebar-pl-item").forEach((el) => {
-      const active = el.dataset.plId === this.activeSidebarPlaylistId;
-      el.classList.toggle("active", active);
-      el.setAttribute("aria-pressed", String(active));
+  syncNavigation() {
+    const inLibrary = this.currentView === "library";
+    const scope = this.activePlaylist;
+    const scoped = scope || this.smart?.active;
+    const favorites = inLibrary && !scoped && this.libraryView.filterMode === "fav";
+    const view = this.currentView === "portrait" ? "showcase" : this.currentView;
+    const highlight = (button, active) => {
+      button.classList.toggle("active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    };
+    highlight(document.getElementById("sidebar-favorites"), favorites);
+    document.querySelectorAll(".side-tab").forEach(btn => {
+      highlight(btn, view === btn.dataset.view && !(inLibrary && (scoped || favorites)));
     });
-    document.querySelector(".sidebar-pl-item.active")?.scrollIntoView({ block: "nearest" });
-    if (this.currentView === "library") {
-      const libTab = document.querySelector('.side-tab[data-view="library"]');
-      if (libTab) libTab.classList.toggle("active", !this.activeSidebarPlaylistId);
-    }
+    document.querySelectorAll("#sidebar-pl-list [data-pl-id]").forEach(btn => {
+      const included = Number(btn.dataset.plId) === scope?.id;
+      highlight(btn, included && inLibrary && !this.smart?.active);
+      btn.setAttribute("aria-pressed", String(included));
+    });
   }
 
   _renderSidebarPlaylists() {
@@ -447,7 +454,7 @@ class App {
       </button>`
       )
       .join("");
-    this._syncSidebarPlaylistActive(this.activeSidebarPlaylistId);
+    this.syncNavigation();
     listEl.querySelectorAll(".sidebar-pl-item").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pl = items.find((x) => x.id === Number(btn.dataset.plId));
@@ -567,15 +574,26 @@ class App {
   }
 
   _bindGlobal() {
-    const openAllLibrary = () => {
-      if (this.smart.active || this.activePlaylist) this.navigation?.mark();
-      if (this.smart.active) {
+    const openLibrary = (mode = "all") => {
+      const lib = this.libraryView;
+      if (this.smart.active || this.activePlaylist || lib.filterMode !== mode) {
+        this.navigation?.mark();
         this.smart.active = null;
-        this.libraryView.resetFilters();
+        this._setActivePlaylist(null);
+        lib.resetFilters();
+        lib.filterMode = mode;
+        this.scrollPositions.delete("library");
       }
-      this._setActivePlaylist(null);
       this.switchView("library");
     };
+    const syncFavorites = () => {
+      const count = document.getElementById("sidebar-favorite-count");
+      count.hidden = !favoriteIds.size;
+      count.textContent = favoriteIds.size;
+    };
+    onFavoritesChange(syncFavorites);
+    syncFavorites();
+    document.getElementById("sidebar-favorites").onclick = () => openLibrary("fav");
     document.getElementById("brand-btn").addEventListener("click", () => this.switchView("home"));
     const collapse = document.getElementById("collapse-sidebar");
     const updateRail = (compact) => {
@@ -594,7 +612,7 @@ class App {
     document.querySelectorAll(".side-tab").forEach((btn) => {
       btn.title = btn.getAttribute("aria-label");
       btn.addEventListener("click", () => {
-        if (btn.dataset.view === "library") openAllLibrary();
+        if (btn.dataset.view === "library") openLibrary();
         else this.switchView(btn.dataset.view);
       });
     });
@@ -696,15 +714,6 @@ class App {
     this.currentView = name;
     this.smart.sync();
 
-    // Portrait & Showcase share the unified "声音年鉴" sidebar navigation slot
-    const navKey = name === "portrait" ? "showcase" : name;
-    document.querySelectorAll(".side-tab").forEach((b) => {
-      if (b.dataset.view === "library" && name === "library" && this.activeSidebarPlaylistId) {
-        b.classList.remove("active");
-      } else {
-        b.classList.toggle("active", b.dataset.view === navKey);
-      }
-    });
     const count = this.activePlaylist
       ? this.activePlaylist.track_ids.filter(id => this.trackById.has(id)).length : this.trackById.size;
     const empty = needsTracks(name, count);

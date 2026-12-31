@@ -430,5 +430,7 @@
   "track.delete": "删除歌单「{0}」？本机音乐文件会保留。",
   "track.organize": "新建或导入歌单",
   "track.createHint": "右键点击任意歌曲，就能把它添加到本地歌单。",
-  "track.created": "已新建「{0}」"
+  "track.created": "已新建「{0}」",
+  "nav.mine": "我的音乐",
+  "nav.favorites": "收藏"
 }

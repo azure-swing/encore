@@ -159,7 +159,7 @@ export class Selection {
 
   sync() {
     const ids = new Set(this.items.map(t => t.id));
-    if (this.sidebar) this.sidebar.hidden = !ids.size;
+    this.sidebar?.classList.toggle("is-empty", !ids.size);
     document.querySelectorAll("[data-selection-count]").forEach(el => el.textContent = ids.size);
     document.querySelectorAll("[data-pick]").forEach(btn => {
       const active = ids.has(Number(btn.dataset.pick));

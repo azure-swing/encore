@@ -108,7 +108,8 @@ export class PageHistory {
 
   sync() {
     const prev = this.steps[this.index - 1]?.snapshot;
-    const label = prev && document.querySelector(`.side-tab[data-view="${prev.view}"]`)?.getAttribute("aria-label");
+    const label = prev?.view === "library" && prev.page?.fields.filterMode === "fav" && !prev.playlist && !prev.page.smart
+      ? trText("nav.favorites") : prev && document.querySelector(`.side-tab[data-view="${prev.view}"]`)?.getAttribute("aria-label");
     this.prev.disabled = !this.index;
     this.next.disabled = this.index === this.steps.length - 1;
     this.prev.title = label ? trText("nav.return", label) : trText("nav.back");

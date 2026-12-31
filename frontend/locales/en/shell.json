@@ -430,5 +430,7 @@
   "track.delete": "Delete playlist \"{0}\"? Local music files will be kept.",
   "track.organize": "Create or import playlist",
   "track.createHint": "Right-click any track to add it to a local playlist.",
-  "track.created": "Created \"{0}\""
+  "track.created": "Created \"{0}\"",
+  "nav.mine": "My Music",
+  "nav.favorites": "Favorites"
 }
