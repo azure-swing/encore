@@ -148,10 +148,13 @@
 
   <!-- Track detail panel -->
   <aside id="right-inspector" class="right-inspector" data-i18n-aria-label="index.021">
+    <div id="ri-resize" role="separator" tabindex="0" aria-controls="right-inspector-body" aria-orientation="vertical"
+         data-i18n-aria-label="inspector.resize" data-i18n-title="inspector.reset"></div>
     <div class="ri-head">
       <span data-i18n="index.038"></span>
       <button type="button" id="ri-back" class="inline-link" hidden></button>
-      <button class="icon-btn" id="right-inspector-close" type="button" data-i18n-title="index.022" style="width:28px;height:28px;">×</button>
+      <button class="icon-btn" id="ri-menu" type="button" data-song-menu aria-haspopup="menu" data-i18n-aria-label="track.actions" data-i18n-title="track.actions" hidden>•••</button>
+      <button class="icon-btn" id="right-inspector-close" type="button" data-i18n-title="index.022" data-i18n-aria-label="index.022">×</button>
     </div>
     <div id="right-inspector-body" class="ri-body">
       <div class="dim" style="padding:24px 18px;text-align:center;" data-i18n="index.052"></div>

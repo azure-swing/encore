@@ -93,6 +93,9 @@ class App {
 
     this.rightInspector = new RightInspector(document.getElementById("right-inspector"), {
       onInspected: id => this.libraryView?.markInspected(id),
+      getPlaylist: () => this.activePlaylist,
+      getMeta: () => this.meta,
+      pitchCache: () => this.libraryView.pitchLines,
       selection: this.selection,
       related,
       onRoam, onBridge, onArtist, onAlbum, onJumpToQuery,
@@ -350,6 +353,11 @@ class App {
         prev.track_ids.length === next.track_ids.length && prev.track_ids.every((id, i) => next.track_ids[i] === id))) return;
     this.activePlaylist = next;
     if (this.smart) this.smart.active = null;
+    const inspector = this.rightInspector;
+    if (inspector?.isOpen && inspector.currentId) {
+      if (next && !next.track_ids.includes(inspector.currentId)) inspector.setOpen(false);
+      else inspector.loadTrack(inspector.currentId);
+    }
     this._queryCoversCache.clear();
     this.syncNavigation();
     this.roamView?.setPlaylistScope?.(next);

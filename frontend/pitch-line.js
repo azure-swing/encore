@@ -87,8 +87,9 @@ export function drawPitchLine(svg, cache) {
     cache.delete(url);
     return null;
   }));
-  cache.get(url).then(line => {
-    if (!svg.isConnected || !line) return;
+  return cache.get(url).then(line => {
+    if (!svg.isConnected || !line) return false;
     for (const path of svg.children) path.setAttribute("d", line[path.dataset.layer]);
+    return Boolean(line.detail);
   });
 }

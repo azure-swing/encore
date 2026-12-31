@@ -47,7 +47,8 @@ class Audition {
       const active = this.track?.id === Number(el.dataset.audition);
       el.setAttribute("aria-pressed", active);
       const label = el.querySelector("[data-audition-label]");
-      if (label) label.textContent = active ? trText("audition.001") : trText("audition.002");
+      if (label) label.textContent = active ? trText("audition.001")
+        : label.hasAttribute("data-duration-label") ? trText("find.preview") : trText("audition.002");
     }
   }
 }

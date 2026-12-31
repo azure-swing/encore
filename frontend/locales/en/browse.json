@@ -418,5 +418,16 @@
   "find.selected": "Selected filters",
   "find.single": "Single select",
   "find.preview": "Preview 12s",
-  "find.restore": "Restore all ({0})"
+  "find.restore": "Restore all ({0})",
+  "inspector.resize": "Resize track profile",
+  "inspector.more": "Detailed analysis",
+  "inspector.style": "This track leans toward {0}, featuring {1}.",
+  "inspector.sound": "Features {0} in the arrangement.",
+  "inspector.genre": "This track leans toward {0}.",
+  "inspector.mood": "The overall mood is {0}.",
+  "inspector.evidence": "Tags are sorted by relevance. Hover to see confidence.",
+  "inspector.marks": "Relevance {0} · Confidence {1}",
+  "inspector.match": "Relevance {0}",
+  "inspector.all": "All sound tags",
+  "inspector.reset": "Drag or use the arrow keys to resize. Double-click to reset."
 }

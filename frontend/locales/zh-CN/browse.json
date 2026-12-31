@@ -418,5 +418,16 @@
   "find.selected": "已选条件",
   "find.single": "单选",
   "find.preview": "试听 12 秒",
-  "find.restore": "全部恢复（{0}）"
+  "find.restore": "全部恢复（{0}）",
+  "inspector.resize": "调整曲目档案宽度",
+  "inspector.more": "详细分析",
+  "inspector.style": "这首歌偏向{0}，能听到{1}。",
+  "inspector.sound": "编曲中能听到{0}。",
+  "inspector.genre": "这首歌偏向{0}。",
+  "inspector.mood": "整体听感{0}。",
+  "inspector.evidence": "标签按符合度排列，悬停可查看置信度。",
+  "inspector.marks": "符合度 {0} · 置信度 {1}",
+  "inspector.match": "符合度 {0}",
+  "inspector.all": "全部听感标签",
+  "inspector.reset": "拖动或按左右键调整，双击恢复默认宽度"
 }

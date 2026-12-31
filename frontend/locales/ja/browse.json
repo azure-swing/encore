@@ -418,5 +418,16 @@
   "find.selected": "選択中の条件",
   "find.single": "単一選択",
   "find.preview": "12秒試聴",
-  "find.restore": "すべて復元（{0}）"
+  "find.restore": "すべて復元（{0}）",
+  "inspector.resize": "楽曲プロフィールの幅を調整",
+  "inspector.more": "詳細分析",
+  "inspector.style": "この曲は{0}寄りで、{1}が聴こえます。",
+  "inspector.sound": "アレンジに{0}が聴こえます。",
+  "inspector.genre": "この曲は{0}寄りです。",
+  "inspector.mood": "雰囲気は{0}寄りです。",
+  "inspector.evidence": "タグは関連度順に並んでいます。ホバーで信頼度を表示します。",
+  "inspector.marks": "関連度 {0} · 信頼度 {1}",
+  "inspector.match": "関連度 {0}",
+  "inspector.all": "すべてのサウンドタグ",
+  "inspector.reset": "ドラッグまたは左右キーで幅を調整、ダブルクリックで初期値に戻す"
 }

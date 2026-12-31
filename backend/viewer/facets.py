@@ -8,7 +8,7 @@ import math
 import sqlite3
 import threading
 import zlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 
@@ -32,18 +32,18 @@ class FacetIndex:
                 "SELECT track_id, updated_at FROM track_decisions_archive"
             ))
 
-    def _read_confidence(self) -> dict[str, np.ndarray]:
+    def _confidence_rows(self, track_id: int | None = None) -> Iterator[tuple[int, str, float]]:
         eng = self.engine
-        columns = {}
+        where, params = ("", ()) if track_id is None else (" WHERE track_id = ?", (track_id,))
         with snapshot(eng.db_path) as conn:
-            tables = tables_in(conn)
             if conn is None:
-                return columns
+                return
+            tables = tables_in(conn)
             # The dense packs contain answers, not confidence. The sparse table is a
             # fallback for older libraries and only contains positive tag answers.
             if "decision_nouls" in tables:
                 for tid, key, prob, conf in raw_cursor(conn).execute(
-                    "SELECT track_id, question_id, prob_true, confidence FROM decision_nouls"
+                    "SELECT track_id, question_id, prob_true, confidence FROM decision_nouls" + where, params
                 ):
                     i, col = eng.id_to_idx.get(tid), eng.noul_id_to_col.get(key)
                     if i is None or col is None or not eng.noul_present[i, col]:
@@ -52,13 +52,11 @@ class FacetIndex:
                         continue
                     if not isinstance(prob, (float, int)) or abs(eng.noul_mat[i, col] - prob) > 1e-6:
                         continue
-                    if key not in columns:
-                        columns[key] = np.full(eng.n, np.nan, dtype=np.float32)
-                    columns[key][i] = conf
+                    yield i, key, conf
             if self._stamps and "track_decisions_archive" in tables:
                 visible = {*eng.noul_id_to_col, *eng.score_id_to_col, *eng.choice_df}
                 for tid, stamp, blob in raw_cursor(conn).execute(
-                    "SELECT track_id, updated_at, payload_zlib FROM track_decisions_archive"
+                    "SELECT track_id, updated_at, payload_zlib FROM track_decisions_archive" + where, params
                 ):
                     i = eng.id_to_idx.get(tid)
                     if i is None or not eng.has_tags[i] or self._stamps.get(tid) != stamp:
@@ -76,10 +74,32 @@ class FacetIndex:
                         conf = answer.get("confidence")
                         if type(conf) not in (float, int) or not 0 <= conf <= 1:
                             continue
-                        if key not in columns:
-                            columns[key] = np.full(eng.n, np.nan, dtype=np.float32)
-                        columns[key][i] = conf
+                        yield i, key, conf
+
+    def _read_confidence(self) -> dict[str, np.ndarray]:
+        columns = {}
+        for i, key, conf in self._confidence_rows():
+            if key not in columns:
+                columns[key] = np.full(self.engine.n, np.nan, dtype=np.float32)
+            columns[key][i] = conf
         return columns
+
+    def track_tags(self, track_id: int, presentation) -> list[dict]:
+        """Use only this track's archive unless a previous filter already loaded all columns."""
+        i = presentation.id_to_idx[track_id]
+        columns = self._confidence
+        if columns is None:
+            confidence = {key: c for _, key, c in self._confidence_rows(track_id)}
+        else:
+            confidence = {k: float(c[i]) for k, c in columns.items() if math.isfinite(c[i])}
+        tags = []
+        for q in presentation.noul_qs:
+            col = q["col"]
+            score = float(presentation.noul_mat[i, col])
+            if presentation.noul_present[i, col] and score >= 0.5:
+                tags.append({"id": q["id"], "name": q["name"], "category": q["category_zh"],
+                             "relevance": score, "confidence": confidence.get(q["id"])})
+        return sorted(tags, key=lambda item: -item["relevance"])
 
     def confidence(self, key: str) -> np.ndarray | None:
         with self._lock:

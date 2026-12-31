@@ -285,6 +285,16 @@ def api_track(track_id: int):
     return prof
 
 
+@app.get("/api/track/{track_id}/tags")
+def api_track_tags(track_id: int, revision: str):
+    eng = _get_engine()
+    if revision != eng.revision:
+        raise HTTPException(409, msg("api.server.007"))
+    if track_id not in eng.id_to_idx:
+        raise HTTPException(404, msg("api.server.026"))
+    return {"items": eng.facets.track_tags(track_id, eng)}
+
+
 @app.get("/api/roam/{track_id}")
 def api_roam(
     track_id: int,

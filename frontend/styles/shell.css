@@ -389,6 +389,7 @@ body.inspector-open .app-main { right: var(--inspector-w); }
 
 /* ================= TRACK INSPECTOR ================= */
 .right-inspector {
+  container: profile / inline-size;
   position: fixed;
   top: 0;
   right: 0;
@@ -411,6 +412,17 @@ body.inspector-open .right-inspector {
   pointer-events: auto;
 }
 
+#ri-resize {
+  position: absolute; inset: 0 auto 0 0; width: 9px; z-index: 3;
+  cursor: ew-resize; touch-action: none; outline: none;
+}
+#ri-resize::before {
+  content: ""; position: absolute; left: 2px; top: calc(50% - 24px);
+  width: 3px; height: 48px; background: var(--control-border-strong);
+  border-radius: 4px; transition: background 140ms ease;
+}
+#ri-resize:is(:hover,:focus-visible)::before, .is-resizing #ri-resize::before { background: var(--accent); }
+.right-inspector.is-resizing { user-select: none; }
 .ri-head {
   display: flex;
   align-items: center;
@@ -421,17 +433,23 @@ body.inspector-open .right-inspector {
   letter-spacing: 0.04em;
   color: var(--ink-3);
 }
-.ri-head > span { flex: none; }
+.ri-head > span { flex: none; margin-right: auto; }
+.ri-head .icon-btn { flex: none; width: 32px; height: 32px; }
+#ri-menu[hidden] { display: none; }
+#ri-menu { font-size: 12px; letter-spacing: .08em; }
+#right-inspector-close { font-size: 20px; }
 #ri-back {
-  margin-inline: auto 8px; padding: 6px 8px; min-width: 0; max-width: 62%;
+  margin-inline: 6px; padding: 6px; min-width: 0; max-width: 54%;
   white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
   font-weight: 500; font-size: var(--fs-xs); color: var(--ink-2);
 }
 #ri-back:hover { color: var(--accent); }
-.ri-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 6px 22px 28px; }
+.ri-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px clamp(17px, 6cqi, 30px) 28px; overscroll-behavior: contain; }
+.ri-body .mood-tag-badges { flex-wrap: wrap; }
+.ri-timing { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; margin-top: 7px; color: var(--ink-3); }
 .ri-cover-wrap {
   position: relative;
-  width: 96px; flex: none; padding: 0; border: 0;
+  width: clamp(88px, 29cqi, 146px); flex: none; padding: 0; border: 0;
   aspect-ratio: 1 / 1;
   border-radius: var(--radius);
   overflow: hidden;
@@ -450,7 +468,7 @@ body.inspector-open .right-inspector {
 .ri-title {
   font-family: var(--font-display);
   overflow-wrap: anywhere;
-  font-size: 18px;
+  font-size: clamp(18px, 5.5cqi, 24px);
   font-weight: 600;
   color: var(--ink);
   line-height: 1.28;
@@ -465,26 +483,49 @@ body.inspector-open .right-inspector {
 }
 .ri-sub { font-size: 12px; color: var(--ink-2); margin-top: 5px; }
 .ri-sub .inline-link { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.7; }
-.ri-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 17px; }
-.ri-actions .btn { flex: 1; padding-inline: 10px; }
-.ri-actions .icon-btn { width: 32px; height: 32px; }
+.ri-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 18px; }
+.ri-actions .btn { flex: 1 1 auto; min-height: 35px; padding-inline: 9px; }
+.ri-actions :is(.icon-btn,.pick-song) { width: 32px; height: 32px; flex: none; }
 .ri-actions #ri-sample[aria-pressed="true"] { background: var(--accent); }
-.ri-timbre { font-size: 12px; color: var(--ink-2); line-height: 1.7; margin: 5px 0 9px; }
-.ri-summary { font-size: 13px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ri-summary .mono { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 11px; }
-.ri-line, .ri-neighbor, .ri-neighbor [data-ri-track] { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ri-summary { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; }
+.ri-timbre { font-size: 14px; color: var(--ink-2); line-height: 1.7; margin: 5px 0 9px; text-wrap: pretty; }
+.ri-line, .ri-neighbor, .ri-explore { display: flex; align-items: center; gap: 10px; }
 .ri-line .profile-block-title { margin: 0; }
-.ri-line { margin-bottom: 10px; }
+.ri-line { margin-bottom: 8px; }
 .ri-neighbor { padding: 5px 0; }
-.ri-neighbor img { width: 38px; height: 38px; border-radius: 3px; object-fit: cover; }
-.ri-neighbor [data-ri-track] { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; color: var(--ink); background: none; border: none; padding: 0; }
-.ri-neighbor [data-ri-track]:hover { color: var(--accent); }
-.ri-neighbor span { min-width: 0; }
-.ri-neighbor strong, .ri-neighbor small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ri-neighbor strong { font-size: 13px; font-weight: 550; }
-.ri-neighbor small { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; }
-.ri-neighbor .icon-btn { background: var(--surface); }
+.ri-neighbor [data-ri-play] {
+  flex: none; overflow: hidden; border-radius: 4px; position: relative;
+  border: 0; padding: 0; background: var(--surface);
+}
+.ri-neighbor img { display: block; width: 40px; height: 40px; object-fit: cover; }
+.ri-neighbor [data-ri-play]:is(:hover,:focus-visible)::after {
+  content: "▶"; display: grid; place-items: center; inset: 0; position: absolute; color: white;
+  background: var(--scrim-play); font-size: 12px;
+}
+.ri-neighbor > div { flex: 1; min-width: 0; }
+.ri-neighbor .inline-link {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+  text-align: left; font-weight: 550; font-size: 13px; line-height: 1.5;
+}
+.ri-neighbor [data-neighbor-artist] { font-size: 12px; color: var(--ink-3); font-weight: 400; margin-top: 1px; }
+.ri-neighbor .icon-btn { flex: none; background: var(--surface); }
 .ri-neighbor .icon-btn[aria-pressed="true"] { background: var(--tonal-pill); color: var(--accent); }
+.ri-explore { flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; margin-top: 9px; }
+.ri-explore button { padding-block: 3px; color: var(--accent); font-size: 12px; font-weight: 550; }
+.ri-tag-details .dim { font-size: 12px; line-height: 1.6; margin: 0 0 10px; }
+.ri-tags .chip { white-space: normal; overflow-wrap: anywhere; text-align: left; padding: 6px 9px; }
+.ri-tags .chip small { font: 10px var(--font-mono); margin-inline-start: 4px; }
+.profile-pitch { margin: 14px 0 0; color: var(--accent); }
+.profile-pitch figcaption { font-size: 11.5px; color: var(--ink-3); margin-bottom: 6px; }
+.profile-pitch svg { display: block; width: 100%; height: 38px; overflow: visible; }
+.profile-pitch path { fill: currentColor; opacity: .1; }
+.profile-pitch [data-layer=detail] { fill: none; stroke: currentColor; stroke-width: 1.3px; opacity: .85; }
+@container profile (max-width: 345px) {
+  .ri-actions { gap: 3px; }
+  .ri-actions .btn { padding-inline: 6px; font-size: 12px; gap: 4px; }
+  .ri-actions .sample-glyph { display: none; }
+  .ri-head { padding-inline: 16px 10px; }
+}
 .acoustic-fold summary { cursor: pointer; font-weight: 550; color: var(--ink-2); font-size: 13px; }
 .acoustic-fold[open] summary { margin-bottom: 16px; }
 .acoustic-fold .profile-block-title { margin-top: 14px; }
