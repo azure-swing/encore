@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from viewer.i18n import aliases, msg
 
+import base64
 import math
 import sqlite3
 import threading
@@ -86,38 +87,64 @@ class FacetIndex:
                 self._confidence = self._read_confidence()
             return self._confidence.get(key)
 
-    def catalogue(self, allowed_ids: set[int] | None = None, *, presentation=None) -> list[dict]:
+    def catalogue(self, allowed_ids: set[int] | None = None, *, presentation=None,
+                  include_matches: bool = False) -> list[dict]:
         """List observed questions and options in this scope, with real support counts."""
         eng = presentation or self.engine
         scope = eng._id_mask(allowed_ids)
         indices = np.flatnonzero(scope)
         result = []
+
+        def support(mask: np.ndarray) -> dict:
+            # A bit per in-scope song, in catalogue order. No second round trip
+            # when the listener types, skips a track or adjusts a threshold.
+            data = {"count": int(np.count_nonzero(mask))}
+            if include_matches:
+                bits = np.packbits(mask, bitorder="little")
+                data["matches"] = base64.b64encode(bits).decode("ascii")
+            return data
+
         for kind, questions, present, values, threshold in (
             ("tag", eng.noul_qs, eng.noul_present, eng.noul_mat, 0.5),
             ("score", eng.score_qs, eng.score_present, eng.score_mat, 3.0),
         ):
             for q in questions:
                 col = q["col"]
-                valid = scope & present[:, col]
+                valid = present[indices, col]
                 if not valid.any():
                     continue
-                count = int(np.count_nonzero(valid & (values[:, col] >= threshold)))
+                matches = valid & (values[indices, col] >= threshold)
                 result.append({"type": kind, "id": q["id"], "label": q["name"], "en": q["en"],
-                               "aliases": aliases("tax." + q["id"]), "category": q["category_zh"], "count": count})
+                               "aliases": aliases("tax." + q["id"]), "category": q["category_zh"], **support(matches)})
         for q in eng.choice_qs:
             key = q["id"]
-            counts = {}
-            for i in indices:
+            groups = {}
+            for position, i in enumerate(indices):
                 value = eng.choices[i].get(key)
                 if value:
-                    counts[value] = counts.get(value, 0) + 1
-            for value, count in counts.items():
+                    groups.setdefault(value, []).append(position)
+            for value, positions in groups.items():
+                stats = {"count": len(positions)}
+                if include_matches:
+                    mask = np.zeros(len(indices), dtype=bool)
+                    mask[positions] = True
+                    stats = support(mask)
                 result.append({"type": "choice", "id": f"{key}:{value}", "choice_id": key,
                                "label": eng.choice_label(key, value), "value": value,
-                               "aliases": aliases(f"option.{key}.{value}"), "category": q["name"], "count": count})
-        bpm_count = sum(1 for i in indices if eng.tracks[i]["bpm"] is not None)
-        if bpm_count:
-            result.append({"type": "bpm", "id": "bpm", "label": msg("api.facets.001"), "category": msg("library.020"), "count": bpm_count})
+                               "aliases": aliases(f"option.{key}.{value}"), "category": q["name"], **stats})
+        bpms = (eng.tracks[i]["bpm"] for i in indices)
+        valid_bpm = np.fromiter((v is not None and 0 <= v <= 999 for v in bpms), dtype=bool)
+        if valid_bpm.any():
+            result.append({"type": "bpm", "id": "bpm", "label": msg("api.facets.001"),
+                           "category": msg("library.020"), **support(valid_bpm)})
+        return result
+
+    def browser(self, allowed_ids: set[int] | None, presentation, include_matches: bool) -> dict:
+        result = {"revision": presentation.revision, "items": self.catalogue(
+            allowed_ids, presentation=presentation, include_matches=include_matches)}
+        if include_matches:
+            result["track_ids"] = [presentation.tracks[i]["id"]
+                                   for i in np.flatnonzero(presentation._id_mask(allowed_ids))]
         return result
 
     def values(self, kind: str, key: str) -> list[list]:

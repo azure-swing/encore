@@ -1,4 +1,5 @@
 import { trText, htmlMsg, onLanguage, getLanguage } from "./i18n.js";
+import { FacetCounts } from "./facet-counts.js";
 import { favoriteIds, refreshFavorites } from "./favorites.js";
 import { api, esc, toast } from "./utils.js";
 
@@ -73,6 +74,12 @@ function accepts(c, id) {
   if (c.type === "choice") return value === c.value;
   if (isVector(c)) return c.threshold == null || value >= c.threshold;
   return value >= c.min && value <= c.max;
+}
+
+function matchesRules(t, entries) {
+  return entries.every(c => c.type === "cluster"
+    ? (t.has_tags || t.has_embedding) && t.c === Number(c.cluster_id)
+    : accepts(c, t.id));
 }
 
 function condition(raw, rows) {
@@ -216,11 +223,13 @@ export class SoundFilters {
     this.tagScroll = 0;
     this.catalog = null;
     this.browseOptions = [];
+    this.counts = null;
+    this.redrawTags = null;
     this.category = "";
     this.tagQuery = "";
     this.collapsed = false;
     this.pickerHideZero = this.pickerHideZero ?? true;
-    this.browseHideZero = this.browseHideZero ?? true;
+    this.browseHideZero = this.browseHideZero ?? false;
     this.dialog?.close();
   }
 
@@ -283,8 +292,7 @@ export class SoundFilters {
 
   filter(tracks, sort = "default") {
     if (!this.size) return tracks;
-    const matches = tracks.filter(t => this.entries.every(c =>
-      c.type === "cluster" ? (t.has_tags || t.has_embedding) && t.c === Number(c.cluster_id) : accepts(c, t.id)));
+    const matches = tracks.filter(t => matchesRules(t, this.entries));
     const vector = this.vector;
     const ranked = this.ranked;
     if (vector && sort === "default") {
@@ -333,11 +341,14 @@ export class SoundFilters {
     if (!this.catalog || playlist !== this.catalogPlaylist) {
       this.catalogPlaylist = playlist;
       const scope = this.requestScope();
-      const request = scope.track_ids
-        ? api("/api/facets/catalog", { method: "POST", body: JSON.stringify(scope) })
-        : api("/api/facets/catalog" + (playlist ? "?playlist_id=" + playlist.id : ""));
+      const params = new URLSearchParams();
+      if (this.getResultIds) params.set("include_matches", "true");
+      if (playlist && !scope.track_ids) params.set("playlist_id", playlist.id);
+      const request = api("/api/facets/catalog?" + params, scope.track_ids
+        ? { method: "POST", body: JSON.stringify(scope) } : {});
       const pending = request.then(data => {
         if (data.revision !== this.getMeta().revision) throw new Error(trText("sound-filters.051"));
+        if (this.catalog === pending) this.counts = data.track_ids ? new FacetCounts(data.track_ids, data.items) : null;
         return data.items.sort((a,b) => a.category.localeCompare(b.category, getLanguage()) || b.count - a.count);
       });
       this.catalog = pending;
@@ -346,16 +357,13 @@ export class SoundFilters {
     return this.catalog;
   }
 
-  syncTags(root) {
-    const chosen = new Set(this.entries.map(c => `${c.type}:${c.id}`));
-    for (const button of root.querySelectorAll("[data-tag]")) {
-      const t = this.browseOptions[button.dataset.tag];
-      const selected = String(chosen.has(`${t.type}:${t.id}`));
-      if (button.getAttribute("aria-pressed") !== selected) button.setAttribute("aria-pressed", selected);
-    }
+  syncTags(root, base, results) {
+    if (root?.hidden || !this.redrawTags) return;
+    this.counts?.update(this.browseOptions, base, results, this.entries, matchesRules);
+    this.redrawTags();
   }
 
-  async browseTags(root, onEmpty) {
+  async browseTags(root, onEmpty, onReady) {
     root.innerHTML = `<small role="status">${htmlMsg("sound-filters.054")}</small> <button class="btn sm" hidden>${htmlMsg("manage.037")}</button>`;
     const status = root.querySelector("[role=status]");
     try {
@@ -368,6 +376,7 @@ export class SoundFilters {
         return;
       }
       const categories = [...new Set(options.map(t => t.category))];
+      const single = new Set(options.filter(t => t.type === "choice").map(t => t.category));
       root.innerHTML = `<div class="tag-nav">
         <select class="lib-select" aria-label="${htmlMsg("sound-filters.056")}"><option value="">${htmlMsg("sound-filters.059")}</option>
           ${categories.map(name => `<option>${esc(name)}</option>`).join("")}</select>
@@ -381,13 +390,15 @@ export class SoundFilters {
       const groups = root.querySelector(".tag-groups"), info = root.querySelector("small");
       const zeroBtn = root.querySelector("[data-toggle-zero]");
       select.value = this.category || "";
-      const draw = () => {
+      const draw = (preserve = false) => {
+        const oldTop = preserve ? groups.scrollTop : 0;
+        const focus = groups.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
         this.category = select.value;
         this.tagQuery = input.value;
         const matched = [];
         options.forEach((t, i) => {
           if (this.category && this.category !== t.category) return;
-          if (!matchesText(`${t.label} ${t.category} ${t.en || ""} ${t.id}`, this.tagQuery)) return;
+          if (!matchesText([t.label, t.category, t.en, t.id, t.aliases].join(" "), this.tagQuery)) return;
           const active = this.entries.some(c => c.type === t.type && c.id === t.id);
           matched.push({ t, i, active });
         });
@@ -404,7 +415,7 @@ export class SoundFilters {
         }
         info.textContent = fallbackZero
           ? trText("sound-filters.060", visible.length)
-          : trText("sound-filters.061", visible.length);
+          : trText(this.counts ? "find.remaining" : "sound-filters.061", visible.length);
         if (zeroCount > 0 && !fallbackZero) {
           zeroBtn.hidden = false;
           zeroBtn.textContent = this.browseHideZero ? trText("sound-filters.062", zeroCount) : trText("sound-filters.063");
@@ -412,18 +423,34 @@ export class SoundFilters {
           zeroBtn.hidden = true;
         }
         groups.innerHTML = [...sections].map(([name,buttons]) =>
-          `<section><h3>${esc(name)}</h3><div>${buttons.join("")}</div></section>`).join("") ||
+          `<section><h3>${esc(name)}${single.has(name) ? `<small>${htmlMsg("find.single")}</small>` : ""}</h3><div>${buttons.join("")}</div></section>`).join("") ||
           trText("sound-filters.064");
-        groups.scrollTop = 0;
+        groups.scrollTop = oldTop;
+        if (focus != null) groups.querySelector(`[data-tag="${focus}"]`)?.focus({ preventScroll: true });
+      };
+      this.redrawTags = () => {
+        if (!root.isConnected) return;
+        if (this.browseHideZero) return draw(true);
+        const selected = new Set(this.entries.map(c => c.type + ":" + c.id));
+        for (const btn of groups.querySelectorAll("[data-tag]")) {
+          const item = options[btn.dataset.tag];
+          const active = String(selected.has(item.type + ":" + item.id));
+          if (btn.getAttribute("aria-pressed") !== active) btn.setAttribute("aria-pressed", active);
+          btn.classList.toggle("is-zero", !item.count);
+          if (btn.lastElementChild.textContent !== String(item.count)) btn.lastElementChild.textContent = item.count;
+        }
+        zeroBtn.hidden = !groups.querySelector(".is-zero");
+        if (!zeroBtn.hidden) zeroBtn.textContent = trText("sound-filters.063");
       };
       input.oninput = e => { if (!e.isComposing) draw(); };
       input.oncompositionend = () => { if (input.value !== this.tagQuery) draw(); };
-      select.onchange = draw;
+      select.onchange = () => draw();
       zeroBtn.onclick = () => { this.browseHideZero = !this.browseHideZero; draw(); };
       groups.onscroll = () => { if (groups.isConnected) this.tagScroll = groups.scrollTop; };
       groups.onclick = async event => {
         const button = event.target.closest("[data-tag]");
         if (!button || groups.hasAttribute("aria-busy")) return;
+        if (event.detail > 0) button.blur();
         const t = options[button.dataset.tag];
         if (button.getAttribute("aria-pressed") === "true") {
           this.entries = this.entries.filter(c => c.type !== t.type || c.id !== t.id);
@@ -441,17 +468,19 @@ export class SoundFilters {
       };
       draw();
       groups.scrollTop = this.tagScroll || 0;
+      onReady?.();
     } catch (err) {
       status.textContent = err.message;
       root.querySelector("button").hidden = false;
-      root.querySelector("button").onclick = () => this.browseTags(root, onEmpty);
+      root.querySelector("button").onclick = () => this.browseTags(root, onEmpty, onReady);
     }
   }
 
-  mountRules(root) {
+  mountRules(root, only = null) {
     const tracks = this.getTracks();
-    root.innerHTML = this.entries.map((c, i) => editor(c, i, tracks)).join("");
-    root.querySelectorAll("[data-rule]").forEach((el,i) => {
+    root.innerHTML = this.entries.map((c, i) => only == null || only === i ? editor(c, i, tracks) : "").join("");
+    root.querySelectorAll("[data-rule]").forEach(el => {
+      const i = Number(el.dataset.rule);
       const c = this.entries[i];
       el.querySelector("[data-remove]").onclick = () => { this.entries.splice(i,1); this.onChange(); };
       const update = () => {

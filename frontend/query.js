@@ -3,7 +3,8 @@ import { loading, reveal } from "./motion.js";
 import { onFavoritesChange } from "./favorites.js";
 import { sampleCovers } from "./cover-tint.js";
 import { inPlaylist } from "./library-results.js";
-import { SoundFilters } from "./sound-filters.js";
+import { audition } from "./audition.js";
+import { SoundFilters, conditionLabel } from "./sound-filters.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 
@@ -45,6 +46,8 @@ export class QueryView {
     this.onRoam = onRoam;
     this.getCovers = getCovers;
     this.onReturnLibrary = onReturnLibrary;
+    this.resultScroll = 0;
+    this.editing = -1;
     this.source = null;
     this.mode = "facets";
     this.getTracks = getTracks;
@@ -55,10 +58,13 @@ export class QueryView {
       getMeta, getPlaylist: () => this.activePlaylist, getTracks: () => this.scope(),
       getResultIds: () => this.source?.ids,
       onChange: live => {
-        this.cursor = 0;
-        if (live) this.updateResults();
+        this.cursor = this.resultScroll = 0;
+        if (live) {
+          this._syncChips();
+          this.updateResults();
+        }
         else {
-          this.dismissed.clear();
+          this.editing = -1;
           this.sort = "default";
           this.limit = 50;
           if (this.mode === "facets") this._refreshRules();
@@ -85,6 +91,17 @@ export class QueryView {
     this.imageRequest = 0;
     window.addEventListener("keydown", e => this._onKey(e));
     this.activePlaylist = null;
+    // Leave the user's manual fold preference intact while the inspector is docked.
+    this.resize = new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.width) return;
+      const compact = entry.contentRect.width < 940;
+      if (compact !== this.compact) {
+        this.compact = compact;
+        this.peekTags = false;
+        this.syncBrowser?.();
+      }
+    });
+    this.resize.observe(this.root);
     onFavoritesChange(() => {
       if (this.mode === "facets" && this.root.classList.contains("active") &&
           this.sound.entries.some(c => c.type === "favorite")) this.updateResults();
@@ -102,6 +119,9 @@ export class QueryView {
     this.clearMatch();
     this.source = null;
     this.sound.reset();
+    this.resultScroll = 0;
+    this.editing = -1;
+    this.peekTags = false;
     this.limit = 50;
     this.sort = "default";
     this.text = "";
@@ -136,27 +156,39 @@ export class QueryView {
 
   ensureLoaded() { this.render(true); }
 
+  _syncChips() {
+    const chips = this.root.querySelector("#find-chips");
+    if (!chips) return;
+    const left = chips.scrollLeft;
+    chips.innerHTML = this.sound.entries.map((c, i) => {
+      const label = esc(conditionLabel(c));
+      return `<div class="find-chip">
+        <button type="button" data-edit="${i}" aria-expanded="${i === this.editing}" aria-controls="query-sound"
+          title="${htmlMsg("find.edit", label)}">${label}</button>
+        <button type="button" data-drop="${i}" aria-label="${htmlMsg("library.071", label)}">×</button>
+      </div>`;
+    }).join("");
+    chips.scrollLeft = left;
+    chips.hidden = !this.sound.size;
+  }
+
   _refreshRules() {
-    const panel = this.root.querySelector(".tag-browser");
-    if (!panel) return;
     const rules = this.root.querySelector("#query-sound");
-    const active = document.activeElement;
-    const index = active?.closest("#query-sound [data-rule]")?.dataset.rule;
-    this.sound.syncTags(panel);
+    if (!rules) return;
     this.root.querySelector("[data-reset]").hidden = !this.sound.size;
-    this.sound.mountRules(rules);
-    if (index != null) {
-      const target = rules.querySelector(`[data-rule="${Math.min(index, this.sound.size - 1)}"]`);
-      const control = active.matches("[data-invert]") ? "[data-invert]" : "[data-remove]";
-      (target?.querySelector(control) || this.root.querySelector("[data-condition]")).focus({ preventScroll: true });
-    }
+    this._syncChips();
+    rules.hidden = !this.sound.entries[this.editing];
+    if (rules.hidden) rules.replaceChildren();
+    else this.sound.mountRules(rules, this.editing);
     this.updateResults();
   }
 
   updateResults() {
     const box = this.root.querySelector("#find-results");
     if (!box) return;
-    const list = this._visibleItems();
+    const base = this._candidates();
+    const list = this.sound.filter(base, this.sort);
+    this.sound.syncTags(this.root.querySelector("#query-tags"), base, list);
     this.cursor = Math.max(0, Math.min(this.cursor, list.length - 1));
     const filtered = this.text.trim() || this.sound.size || this.dismissed.size;
     this.root.querySelector("[data-save-rules]").hidden = !filtered || !!this.source || !!this.sound.vector || !!this.dismissed.size;
@@ -169,12 +201,17 @@ export class QueryView {
       ${list.length ? order : ""}
       ${this.sound.vector && ranked.length ? `<button class="inline-link" id="switch-rank">${byVector ? trText("query.009") : trText("query.005")}</button>` : ""}
       ${this._resultsTools(list)}
-    </div>${this._renderResultRows(list.slice(0,this.limit),false)}
-    ${list.length > this.limit ? `<button class="btn sm" id="more-hits">${htmlMsg("history.025")}</button>` : ""}`;
+    </div><div class="find-list">${this._renderResultRows(list.slice(0,this.limit),false)}
+    ${list.length > this.limit ? `<button class="btn sm" id="more-hits">${htmlMsg("history.025")}</button>` : ""}</div>`;
+    const scroller = box.querySelector(".find-list");
+    scroller.scrollTop = this.resultScroll;
+    scroller.onscroll = () => {
+      if (scroller.isConnected && this.root.classList.contains("active")) this.resultScroll = scroller.scrollTop;
+    };
     box.querySelector("#more-hits")?.addEventListener("click", () => { this.limit += 50; this.updateResults(); });
     box.querySelector("#switch-rank")?.addEventListener("click", () => {
       this.sort = this.sort === "default" ? "match" : "default";
-      this.cursor = 0;
+      this.cursor = this.resultScroll = 0;
       this.updateResults();
     });
     this._bindRows(box,list);
@@ -260,20 +297,31 @@ export class QueryView {
 
   _visibleItems() {
     if (this.mode === "embed") return (this.embedRes?.items || []).filter(t => !this.dismissed.has(t.id));
+    return this.sound.filter(this._candidates(), this.sort);
+  }
+
+  _candidates() {
     const words = this.text.trim().toLowerCase().split(/\s+/);
-    const tracks = this.scope().filter(t => !this.dismissed.has(t.id) && words.every(w => t.searchText.includes(w)));
-    return this.sound.filter(tracks,this.sort);
+    return this.scope().filter(t => !this.dismissed.has(t.id) && words.every(w => t.searchText.includes(w)));
   }
 
   _onKey(e) {
     if (!this.root.classList.contains("active")) return;
+    if (e.key === "Escape" && this.compact && this.peekTags && this.syncBrowser) {
+      this.peekTags = false;
+      this.syncBrowser();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     if (document.querySelector("dialog[open]")) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-    if (document.activeElement?.closest("#right-inspector, .tag-browser")) return;
+    if (document.activeElement?.closest("#right-inspector, .tag-browser, #query-sound")) return;
     if (document.activeElement?.isContentEditable) return;
     if (e.key === " " && document.activeElement?.matches("button, summary, a")) return;
     if (!["ArrowDown", "ArrowUp", "ArrowRight", " ", "n", "N", "y", "Y"].includes(e.key)) return;
+    if (e.repeat && ["y", "n", " "].includes(e.key.toLowerCase())) return;
+    if (e.key === " " && audition.track) return;
     const list = this._visibleItems();
     if (list.length === 0) return;
 
@@ -297,6 +345,7 @@ export class QueryView {
       if (t && !this.selection.has(t.id)) this.selection.toggle(t);
     } else if (e.key.toLowerCase() === "n") {
       e.preventDefault();
+      if (audition.track?.id === list[this.cursor].id) audition.stop();
       this.dismissed.add(list[this.cursor].id);
       this.cursor = Math.max(0, Math.min(list.length - 2, this.cursor));
       if (this.mode === "facets") this.updateResults();
@@ -312,14 +361,26 @@ export class QueryView {
       el.classList.toggle("cursor", idx === this.cursor);
       if (idx === this.cursor) {
         if (focus) el.focus({ preventScroll: true });
-        el.scrollIntoView({ block: "nearest" });
+        // A sticky title can obscure a row without taking it outside the scroll box.
+        const pane = el.closest(".find-list") || this.root.closest("main");
+        const view = pane.getBoundingClientRect();
+        const top = Math.max(view.top, this.root.querySelector(".query-toolbar").getBoundingClientRect().bottom);
+        const rect = el.getBoundingClientRect();
+        if (rect.top < top) pane.scrollTop -= top - rect.top;
+        else if (rect.bottom > view.bottom) pane.scrollTop += rect.bottom - view.bottom;
       }
     });
   }
 
   _resultsTools(list) {
     if (this.dismissed.size) {
-      return `<button id="q-restore" class="inline-link">${htmlMsg("query.016", this.dismissed.size)}</button>`;
+      const id = [...this.dismissed].at(-1);
+      const items = this.mode === "embed" ? this.embedRes?.items : this.scope();
+      const name = items?.find(t => t.id === id)?.title || "";
+      return `<span class="q-recovery">
+        <button id="q-undo" class="inline-link" title="${htmlMsg("find.undoTitle", esc(name))}">↶ ${htmlMsg("find.undo")}</button>
+        <button id="q-restore" class="inline-link">${htmlMsg("find.restore", this.dismissed.size)}</button>
+      </span>`;
     }
     return list.length ? `<span class="q-shortcuts"><kbd>↑↓</kbd> ${htmlMsg("query.017")}　<kbd>${htmlMsg("query.018")}</kbd> ${htmlMsg("spotlight.003")}　<kbd>Y</kbd> ${htmlMsg("selection.008")}　<kbd>N</kbd> ${htmlMsg("query.019")}</span>` : "";
   }
@@ -348,6 +409,10 @@ export class QueryView {
         <div class="q-reasons sf-evidence">${this.mode === "facets" && this.sound.size ? this.sound.summary(t) : esc(t.album)}</div>
         ${value}
         <div class="q-actions">
+          <button type="button" class="q-listen" data-audition="${t.id}" aria-pressed="${audition.track?.id === t.id}"
+            title="${htmlMsg("find.preview")}" aria-label="${htmlMsg("find.preview")}">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12V9a8 8 0 0 1 16 0v3"/><rect x="2" y="10" width="4" height="7" rx="1.5"/><rect x="14" y="10" width="4" height="7" rx="1.5"/></svg>
+          </button>
           ${this.selection.button(t)}
           <button class="q-roam" data-roam-id="${t.id}" title="${htmlMsg("query.023")}" aria-label="${htmlMsg("query.023")}">
             <svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" fill="none" stroke-width="1.45"><circle cx="10" cy="10" r="3"/><circle cx="4" cy="4" r="2"/><circle cx="16" cy="5" r="2"/><circle cx="15" cy="16" r="2"/><path d="M5.5 5.5 8 8m4 0 2.5-2M12 12l2 2.5"/></svg>
@@ -465,9 +530,17 @@ export class QueryView {
           <button type="button" class="btn sm ghost" data-save-rules hidden>${htmlMsg("library.074")}</button>
         </div>
       </div>
-      <div class="tag-browser" id="query-tags"></div>
-      <div class="sf-controls" id="query-sound"></div>
-      <div id="find-results"></div>
+      <div class="find-chips" id="find-chips" role="group" aria-label="${htmlMsg("find.selected")}" hidden></div>
+      <div class="find-workspace">
+        <aside class="tag-browser" id="query-tags"></aside>
+        <div class="find-matches">
+          <div class="find-editor">
+            <div class="sf-controls" id="query-sound" hidden></div>
+            <button class="inline-link" type="button" data-close-rule aria-label="${htmlMsg("find.close")}">⌃</button>
+          </div>
+          <div id="find-results"></div>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -527,6 +600,7 @@ export class QueryView {
       });
     });
 
+    this.syncBrowser = null;
     if (this.mode === "embed") {
       const ta = this.root.querySelector("#embed-text-input");
       const zone = this.root.querySelector("#embed-drop-zone");
@@ -618,16 +692,47 @@ export class QueryView {
     } else {
       const panel = this.root.querySelector("#query-tags");
       const toggle = this.root.querySelector("[data-condition]");
+      const showCounts = () => {
+        const base = this._candidates();
+        this.sound.syncTags(panel, base, this.sound.filter(base, this.sort));
+      };
       const syncBrowser = () => {
-        panel.hidden = this.sound.collapsed;
+        panel.hidden = this.compact ? !this.peekTags : this.sound.collapsed;
         toggle.setAttribute("aria-expanded", String(!panel.hidden));
         toggle.textContent = panel.hidden ? trText("query.065") : trText("query.066");
         if (!panel.hidden && !panel.hasChildNodes()) this.sound.browseTags(panel, () => {
           toggle.hidden = true;
           panel.hidden = false;
-        });
+        }, showCounts);
+        else if (!panel.hidden) showCounts();
       };
-      toggle.onclick = () => { this.sound.collapsed = !this.sound.collapsed; syncBrowser(); };
+      this.syncBrowser = syncBrowser;
+      toggle.onclick = () => {
+        if (this.compact) this.peekTags = !this.peekTags;
+        else this.sound.collapsed = !this.sound.collapsed;
+        syncBrowser();
+      };
+      const chips = this.root.querySelector("#find-chips");
+      const edit = index => {
+        this.editing = this.editing === index ? -1 : index;
+        this._refreshRules();
+        chips.querySelector(`[data-edit="${index}"]`)?.focus({ preventScroll: true });
+      };
+      chips.onclick = e => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        if (btn.hasAttribute("data-edit")) edit(Number(btn.dataset.edit));
+        else {
+          const index = Number(btn.dataset.drop);
+          this.sound.entries.splice(index, 1);
+          this.sound.onChange();
+          (chips.querySelector(`[data-edit="${Math.min(index, this.sound.size - 1)}"]`) || toggle).focus({ preventScroll: true });
+        }
+      };
+      this.root.querySelector("[data-close-rule]").onclick = () => edit(this.editing);
+      this.root.querySelector("#query-sound").onkeydown = e => {
+        if (e.key === "Escape") { e.stopPropagation(); edit(this.editing); }
+      };
       this.root.querySelector("[data-save-rules]").onclick = this.onSaveRules;
       this.root.querySelector("[data-reset]").onclick = () => {
         this.sound.clearRules();
@@ -638,7 +743,7 @@ export class QueryView {
       input.oninput = e => {
         if (e.isComposing) return;
         this.text = input.value;
-        this.cursor = 0;
+        this.cursor = this.resultScroll = 0;
         this.limit = 50;
         this.updateResults();
       };
@@ -680,15 +785,33 @@ export class QueryView {
         this.onInspect(Number(btn.dataset.inspect));
       };
     });
-    const restore = this.root.querySelector("#q-restore");
-    if (restore) restore.onclick = () => {
-      this.dismissed.clear();
+    box.querySelectorAll(".q-listen").forEach(btn => {
+      btn.onclick = () => {
+        this.cursor = Number(btn.closest(".q-row").dataset.rowIdx);
+        this._updateCursor();
+        audition.toggle(list[this.cursor]);
+      };
+    });
+    const restore = all => {
+      const id = [...this.dismissed].at(-1);
+      if (all) this.dismissed.clear();
+      else this.dismissed.delete(id);
+      const i = this._visibleItems().findIndex(t => t.id === id);
+      if (i >= 0) this.cursor = i;
       if (this.mode === "facets") this.updateResults();
       else this.render();
       this._updateCursor(true);
     };
+    const undo = this.root.querySelector("#q-undo");
+    if (undo) undo.onclick = () => restore(false);
+    const all = this.root.querySelector("#q-restore");
+    if (all) all.onclick = () => restore(true);
     box.querySelectorAll("[data-roam-id]").forEach((el) => {
-      el.addEventListener("click", () => this.onRoam(Number(el.dataset.roamId)));
+      el.addEventListener("click", () => {
+        this.cursor = Number(el.closest(".q-row").dataset.rowIdx);
+        this._updateCursor();
+        this.onRoam(Number(el.dataset.roamId));
+      });
     });
   }
 }

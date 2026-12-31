@@ -901,12 +901,6 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
     radial-gradient(ellipse 56% 390px at 95% 0, #7884ef1f, transparent),
     radial-gradient(ellipse 48% 320px at 7% 0, #fc89591c, transparent);
 }
-.query-page:has(.find-body) .query-toolbar {
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(18px);
-  isolation: isolate;
-  transform: translateZ(0);
-}
 .q-shortcuts { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
 .q-shortcuts kbd { font: 500 11px var(--font-mono); color: var(--ink-2); }
 #q-restore { margin-left: auto; font-size: 12px; color: var(--accent); }

@@ -501,10 +501,10 @@ def api_facets_suggest(q: str = "", limit: int = Query(18, ge=1, le=40)):
 
 
 @app.get("/api/facets/catalog")
-def api_facet_catalog(playlist_id: int | None = None):
+def api_facet_catalog(playlist_id: int | None = None, include_matches: bool = False):
     eng = _get_engine()
     allowed = _get_store().playlist_ids(playlist_id)
-    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed, presentation=eng)}
+    return eng.facets.browser(allowed, eng, include_matches)
 
 
 class ResultScope(BaseModel):
@@ -526,10 +526,10 @@ class ResultScope(BaseModel):
 
 
 @app.post("/api/facets/catalog")
-def api_facet_subset(scope: ResultScope):
+def api_facet_subset(scope: ResultScope, include_matches: bool = False):
     eng = _get_engine()
     allowed = scope.resolve(eng, _get_store())
-    return {"revision": eng.revision, "items": eng.facets.catalogue(allowed, presentation=eng)}
+    return eng.facets.browser(allowed, eng, include_matches)
 
 
 @app.get("/api/facets/values")

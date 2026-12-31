@@ -409,5 +409,14 @@
   "listening.010": "旋律退到了后面",
   "listening.011": "相邻的声音",
   "listening.012": "两首都有「{0}」。从 A 切到 B，{1}。",
-  "listening.013": "切换试听两首歌。"
+  "listening.013": "切换试听两首歌。",
+  "find.remaining": "{0} 项 · 数字为选后首数",
+  "find.undo": "撤销略过",
+  "find.undoTitle": "恢复刚才略过的《{0}》",
+  "find.edit": "调整「{0}」",
+  "find.close": "收起条件编辑",
+  "find.selected": "已选条件",
+  "find.single": "单选",
+  "find.preview": "试听 12 秒",
+  "find.restore": "全部恢复（{0}）"
 }

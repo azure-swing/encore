@@ -409,5 +409,14 @@
   "listening.010": "melody stepping further back",
   "listening.011": "neighboring sounds",
   "listening.012": "Both share \"{0}\". Switching A to B brings {1}.",
-  "listening.013": "Switch between both tracks to preview."
+  "listening.013": "Switch between both tracks to preview.",
+  "find.remaining": "{0} options · counts show matches if added",
+  "find.undo": "Undo skip",
+  "find.undoTitle": "Restore skipped \"{0}\"",
+  "find.edit": "Adjust \"{0}\"",
+  "find.close": "Close filter editor",
+  "find.selected": "Selected filters",
+  "find.single": "Single select",
+  "find.preview": "Preview 12s",
+  "find.restore": "Restore all ({0})"
 }

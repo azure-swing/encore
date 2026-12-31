@@ -409,5 +409,14 @@
   "listening.010": "メロディが後ろへ引きます",
   "listening.011": "隣り合うサウンド",
   "listening.012": "2曲とも「{0}」を共有。A から B へ移ると、{1}。",
-  "listening.013": "2曲を切り替えて聴き比べてみてください。"
+  "listening.013": "2曲を切り替えて聴き比べてみてください。",
+  "find.remaining": "{0} 件 · 数字は選択後の曲数",
+  "find.undo": "スキップを取り消す",
+  "find.undoTitle": "スキップした「{0}」を復元",
+  "find.edit": "「{0}」を調整",
+  "find.close": "条件編集を閉じる",
+  "find.selected": "選択中の条件",
+  "find.single": "単一選択",
+  "find.preview": "12秒試聴",
+  "find.restore": "すべて復元（{0}）"
 }
