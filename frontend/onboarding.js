@@ -9,7 +9,7 @@ export async function showImport(root, { onOpenManage, onOpenSettings, getMeta }
     <section class="first-listen">
       <div class="first-copy">
         <div class="first-label">ENCORE &nbsp;/&nbsp; SIDE A</div>
-        <h1>${htmlMsg("onboarding.003")}<span>。</span></h1>
+        <h1>${htmlMsg("onboarding.003")}<span>${htmlMsg("onboarding.punct")}</span></h1>
         <p>${htmlMsg("onboarding.004")}</p>
         <form class="first-import">
           <div class="folder-label"><label for="first-dir">${htmlMsg("onboarding.005")}</label>
@@ -112,10 +112,9 @@ export function needsTracks(view, count) {
 
 export function showCollectionPrompt(root, name, playlist, canExpand, proceed, manage) {
   const [mark, title, hint] = scenes[name];
-  const scope = playlist ? `「${esc(playlist.name)}」` : "";
-  const message = !playlist ? hint : name === "bridge"
-    ? trText("onboarding.019", scope)
-    : trText("onboarding.020", scope);
+  const message = !playlist ? esc(hint) : name === "bridge"
+    ? htmlMsg("onboarding.019", esc(playlist.name))
+    : htmlMsg("onboarding.020", esc(playlist.name));
   root.dataset.scene = name;
   root.innerHTML = `<div class="collection-prompt">
     <h1><i lang="en" aria-hidden="true">${mark}</i>${title}</h1>

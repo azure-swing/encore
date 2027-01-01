@@ -11,7 +11,7 @@ export function listeningSummary(p) {
   const axis = (p.mood_axes || []).filter(a => Math.abs(a.pos - .5) >= .22)
     .sort((a, b) => Math.abs(b.pos - .5) - Math.abs(a.pos - .5))[0];
   const mood = axis ? trText("inspector.mood", axis.pos > .5 ? axis.right : axis.left) : "";
-  return [style, mood].filter(Boolean).join(getLanguage() === "en" ? " " : "");
+  return [style, mood].filter(Boolean).join(["zh-CN", "zh-TW", "ja"].includes(getLanguage()) ? "" : " ");
 }
 
 export function pitchFigure(id) {

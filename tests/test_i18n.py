@@ -1,4 +1,4 @@
-"""Offline regression tests for Encore multi-language localization (zh-CN / en / ja)."""
+"""Offline regression tests for Encore multi-language localization (zh-CN / zh-TW / en / ja / ko / es / fr / de / ru)."""
 from __future__ import annotations
 
 import importlib.util
@@ -147,10 +147,11 @@ class LocalizationTests(unittest.TestCase):
 
         prev_db = getattr(viewer_server.app.state, "db_path", None)
         viewer_server.app.state.db_path = db_path
+        all_locales = ("zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "ru")
         try:
             with TestClient(viewer_server.app) as client:
                 # 1. Message catalogues
-                for loc in ("zh-CN", "en", "ja"):
+                for loc in all_locales:
                     res = client.get(f"/api/i18n/{loc}")
                     self.assertEqual(res.status_code, 200)
                     self.assertEqual(res.headers.get("cache-control"), "no-store")
@@ -161,7 +162,7 @@ class LocalizationTests(unittest.TestCase):
                 settings = control.Preferences(directory=str(root), embed_mode="mean_pool")
                 with patch.object(control, "load_settings", return_value=settings), \
                      patch.object(control, "get_api_key_value") as get_key:
-                    for loc in ("zh-CN", "en", "ja"):
+                    for loc in all_locales:
                         response = client.post("/api/control/start", headers={"X-Encore-Language": loc},
                                                json={"kind": "embed", "embed_mode": "center"})
                         self.assertEqual(response.status_code, 409)
@@ -170,47 +171,65 @@ class LocalizationTests(unittest.TestCase):
                     get_key.assert_not_called()
 
                 # 2. Meta & lens localization + cluster canonical_name stability across switches
-                meta_zh = client.get("/api/meta", headers={"X-Encore-Language": "zh-CN"}).json()
-                meta_en = client.get("/api/meta", headers={"X-Encore-Language": "en"}).json()
-                meta_ja = client.get("/api/meta", headers={"X-Encore-Language": "ja"}).json()
+                metas = {
+                    loc: client.get("/api/meta", headers={"X-Encore-Language": loc}).json()
+                    for loc in all_locales
+                }
+                meta_zh = metas["zh-CN"]
                 meta_zh_again = client.get("/api/meta", headers={"X-Encore-Language": "zh-CN"}).json()
 
                 self.assertEqual(meta_zh["lenses"][0]["label"], "综合共鸣")
-                self.assertNotEqual(meta_en["lenses"][0]["label"], meta_zh["lenses"][0]["label"])
-                self.assertNotEqual(meta_ja["lenses"][0]["label"], meta_zh["lenses"][0]["label"])
+                for loc in all_locales:
+                    if loc != "zh-CN":
+                        self.assertNotEqual(metas[loc]["lenses"][0]["label"], meta_zh["lenses"][0]["label"])
+                    self.assertEqual(
+                        [c["canonical_name"] for c in meta_zh["clusters"]],
+                        [c["canonical_name"] for c in metas[loc]["clusters"]],
+                    )
                 self.assertEqual(meta_zh_again["lenses"], meta_zh["lenses"])
 
-                self.assertEqual(
-                    [c["canonical_name"] for c in meta_zh["clusters"]],
-                    [c["canonical_name"] for c in meta_en["clusters"]],
-                )
-                self.assertEqual(
-                    [c["canonical_name"] for c in meta_zh["clusters"]],
-                    [c["canonical_name"] for c in meta_ja["clusters"]],
-                )
+                # 3. Facets catalog & cross-language tag search (Piano <-> 钢琴 <-> 피아노 <-> Рояль <-> Konzertflügel)
+                cats = {
+                    loc: client.get("/api/facets/catalog", headers={"X-Encore-Language": loc}).json()["items"]
+                    for loc in all_locales
+                }
+                base_ids = {i["id"] for i in cats["zh-CN"]}
+                for loc in all_locales:
+                    self.assertEqual({i["id"] for i in cats[loc]}, base_ids)
 
-                # 3. Facets catalog & cross-language tag search (Piano <-> 钢琴)
-                cat_zh = client.get("/api/facets/catalog", headers={"X-Encore-Language": "zh-CN"}).json()["items"]
-                cat_en = client.get("/api/facets/catalog", headers={"X-Encore-Language": "en"}).json()["items"]
-                cat_ja = client.get("/api/facets/catalog", headers={"X-Encore-Language": "ja"}).json()["items"]
-                self.assertEqual({i["id"] for i in cat_zh}, {i["id"] for i in cat_en})
-                self.assertEqual({i["id"] for i in cat_zh}, {i["id"] for i in cat_ja})
+                # Cross-language search across multiple scripts
+                for query, hdr_loc in (
+                    ("Piano", "zh-CN"),
+                    ("钢琴", "en"),
+                    ("피아노", "en"),
+                    ("Рояль", "zh-CN"),
+                    ("Konzertflügel", "es"),
+                    ("平台鋼琴", "fr"),
+                ):
+                    sug = client.get(f"/api/facets/suggest?q={query}", headers={"X-Encore-Language": hdr_loc}).json()
+                    self.assertTrue(
+                        any(item["id"] == "inst_grand_piano" for item in sug["items"]),
+                        f"Cross-language query {query!r} in {hdr_loc} missed inst_grand_piano",
+                    )
 
-                # Cross-language search: query English "Piano" in zh-CN UI and Chinese "钢琴" in en UI
-                sug_zh = client.get("/api/facets/suggest?q=Piano", headers={"X-Encore-Language": "zh-CN"}).json()
-                sug_en = client.get("/api/facets/suggest?q=钢琴", headers={"X-Encore-Language": "en"}).json()
-                self.assertTrue(any(item["id"] == "inst_grand_piano" for item in sug_zh["items"]))
-                self.assertTrue(any(item["id"] == "inst_grand_piano" for item in sug_en["items"]))
+                # Conventional music term preserved: City Pop stays "City Pop" across all locales
+                for loc in all_locales:
+                    city = next(i for i in cats[loc] if i["id"] == "city_pop")
+                    self.assertEqual(city["label"], "City Pop", f"city_pop mismatch in {loc}")
 
-                # Conventional music term preserved: City Pop stays "City Pop" in en and ja
-                city_en = next(i for i in cat_en if i["id"] == "city_pop")
-                city_ja = next(i for i in cat_ja if i["id"] == "city_pop")
-                self.assertEqual(city_en["label"], "City Pop")
-                self.assertEqual(city_ja["label"], "City Pop")
-
-                # 4. Core viewer endpoints & localized CSV export in all 3 locales
-                expected_csv_header = {"zh-CN": "标题", "en": "Title", "ja": "タイトル"}
-                for loc in ("zh-CN", "en", "ja"):
+                # 4. Core viewer endpoints & localized CSV export in all locales
+                expected_csv_header = {
+                    "zh-CN": "标题",
+                    "zh-TW": "標題",
+                    "en": "Title",
+                    "ja": "タイトル",
+                    "ko": "제목",
+                    "es": "Título",
+                    "fr": "Titre",
+                    "de": "Titel",
+                    "ru": "Название",
+                }
+                for loc in all_locales:
                     hdrs = {"X-Encore-Language": loc}
                     for url in ("/api/galaxy", "/api/home", "/api/crate", "/api/showcase", "/api/track/1", "/api/roam/1", "/api/bridge?src=1&dst=2"):
                         resp = client.get(url, headers=hdrs)
@@ -221,18 +240,19 @@ class LocalizationTests(unittest.TestCase):
                     self.assertIn(expected_csv_header[loc], first_line)
 
                 # 5. Offline user guides
-                for loc in ("zh-CN", "en", "ja"):
+                for loc in all_locales:
                     g = client.get(f"/guide?lang={loc}")
                     self.assertEqual(g.status_code, 200)
                     self.assertIn(f'<html lang="{loc}">', g.text)
 
                 # 6. Localized 400 error & invalid-locale fallback to zh-CN
                 err_zh = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "zh-CN"}).json()["detail"]
-                err_en = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "en"}).json()["detail"]
-                err_ja = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "ja"}).json()["detail"]
-                err_bad = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "fr-FR"}).json()["detail"]
-                self.assertNotEqual(err_zh, err_en)
-                self.assertNotEqual(err_zh, err_ja)
+                for loc in all_locales:
+                    if loc == "zh-CN":
+                        continue
+                    err_loc = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": loc}).json()["detail"]
+                    self.assertNotEqual(err_zh, err_loc, f"Error detail identical to zh-CN in {loc}")
+                err_bad = client.get("/api/facets/values?kind=tag&key=__missing__", headers={"X-Encore-Language": "xx-XX"}).json()["detail"]
                 self.assertEqual(err_bad, err_zh)
         finally:
             if prev_db is None:

@@ -60,7 +60,7 @@
 | `backend/viewer/home.py` / `crate.py` / `showcase.py` | 发现首页（声音特写/随手翻翻/曲库一瞥）、黑胶翻箱策展（Crate）与声音年鉴（Showcase）只读编排引擎 |
 | `backend/viewer/similarity.py` / `projections.py` / `cache.py` | 特征缺失时的逐对回退、分块近邻计算、星图投影与原子缓存 |
 | `backend/viewer/folder_dialog.py` | 用户主动选择目录时在独立进程中打开本机文件夹选择器 |
-| `backend/viewer/guide.py` | 离线渲染多语言使用手册（`docs/README.md` / `docs/guide.{en,ja}.md`）为 `/guide` 页面 |
+| `backend/viewer/guide.py` | 离线渲染多语言使用手册（`docs/README.md` / `docs/guide.<locale>.md`）为 `/guide` 页面 |
 | `backend/viewer/i18n.py` | 后端请求级本地化词典加载（`X-Encore-Language`）、`msg()` 格式化与跨语言检索别名索引 |
 | `backend/viewer/spectrum.py` | 整曲相对音高走势缩略图生成与 `/api/spectrum/{track_id}` 只读校验 |
 | `backend/viewer/control.py` | `/api/control/*` 管理接口：读写 `%LOCALAPPDATA%\Encore\preferences.json`、Windows DPAPI 密钥存储、曲库统计、子进程启停 `main.py` / `embeddings.py` 及日志解析 |
@@ -74,7 +74,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `frontend/index.html` / `styles.css` / `app.js` / `i18n.js` | 单页应用骨架、模块化样式清单、路由视图协调与零构建本地化运行时 |
-| `frontend/locales/{zh-CN,en,ja}/*.json` | 前后端共用的分域语言包（`shell` / `browse` / `explore` / `editorial` / `almanac` / `service` / `taxonomy`） |
+| `frontend/locales/{zh-CN,zh-TW,en,ja,ko,es,fr,de,ru}/*.json` | 前后端共用的分域语言包（`shell` / `browse` / `explore` / `editorial` / `almanac` / `service` / `taxonomy`） |
 | `frontend/spotlight.js` / `favorites.js` / `track-notes.js` / `motion.js` | 全库搜索与范围选歌、收藏同步、备注草稿与评分、入场动画及加载提示 |
 | `frontend/smart-lists.js` / `session.js` / `compare.js` / `history.js` | 智能歌单条件保存与重算、按曲库恢复浏览和播放、双曲对比、主播放器计数及重新发现 |
 | `frontend/styles/*.css` | 模块化样式表（`tokens` / `shell` / `components` / `motion` / `views-browse` / `views-explore` / `views-editorial` / `almanac` / `universe` / `onboarding` / `guide`） |

@@ -39,9 +39,10 @@ export function applyTheme(theme, { persist = true, emit = true } = {}) {
   }
   const btn = document.getElementById("theme-toggle-btn");
   if (btn) {
-    btn.setAttribute("aria-pressed", String(next === "dark"));
     btn.querySelectorAll("[data-theme-opt]").forEach((el) => {
-      el.classList.toggle("active", el.dataset.themeOpt === next);
+      const active = el.dataset.themeOpt === next;
+      el.classList.toggle("active", active);
+      el.setAttribute("aria-pressed", String(active));
     });
   }
   if (emit) {

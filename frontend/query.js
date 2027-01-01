@@ -1,4 +1,4 @@
-import { trText, htmlMsg } from "./i18n.js";
+import { trText, htmlMsg, getLanguage } from "./i18n.js";
 import { loading, reveal } from "./motion.js";
 import { onFavoritesChange } from "./favorites.js";
 import { bindSongRows, playOverlay, rowActions } from "./track-actions.js";
@@ -202,7 +202,7 @@ export class QueryView {
     this.cursor = Math.max(0, Math.min(this.cursor, list.length - 1));
     const filtered = this.text.trim() || this.sound.size || this.dismissed.size;
     this.root.querySelector("[data-save-rules]").hidden = !filtered || !!this.source || !!this.sound.vector || !!this.dismissed.size;
-    this.root.querySelector("#find-count").textContent = trText("query.004", filtered ? trText("query.003") : "", list.length.toLocaleString("zh-CN"));
+    this.root.querySelector("#find-count").textContent = trText("query.004", filtered ? trText("query.003") : "", list.length.toLocaleString(getLanguage()));
     const byVector = this.sound.vector && this.sort === "default";
     const ranked = this.sound.ranked;
     const order = byVector ? trText("query.005") : !ranked.length ? trText("query.006") :

@@ -56,7 +56,7 @@ export class SettingsView {
           <a class="btn ghost sm" href="${guideUrl()}" target="_blank" rel="noopener">${htmlMsg("settings.045")}</a>
         </header>
 
-        <label class="settings-card language-picker"><span class="toggle-label">${htmlMsg("settings.046")}</span><select id="language-select"><option value="auto">${htmlMsg("settings.047")}</option><option lang="zh-CN" value="zh-CN">简体中文</option><option lang="en" value="en">English</option><option lang="ja" value="ja">日本語</option></select></label>
+        <label class="settings-card language-picker"><span class="toggle-label">${htmlMsg("settings.046")}</span><select id="language-select"><option value="auto">${htmlMsg("settings.047")}</option><option lang="zh-CN" value="zh-CN">简体中文</option><option lang="zh-TW" value="zh-TW">繁體中文</option><option lang="en" value="en">English</option><option lang="ja" value="ja">日本語</option><option lang="ko" value="ko">한국어</option><option lang="es" value="es">Español</option><option lang="fr" value="fr">Français</option><option lang="de" value="de">Deutsch</option><option lang="ru" value="ru">Русский</option></select></label>
         <section class="settings-card playback-card">
           <h2 class="settings-title">${htmlMsg("settings.048")} <small>${htmlMsg("settings.049")}</small></h2>
 

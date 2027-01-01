@@ -2,7 +2,7 @@
 // Loads local catalogues from /api/i18n/{locale} and updates live bindings on language change.
 
 export const DEFAULT_LANGUAGE = "zh-CN";
-export const LANGUAGES = ["zh-CN", "en", "ja"];
+export const LANGUAGES = ["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "ru"];
 const STORAGE_KEY = "encore_lang_v1";
 
 const listeners = [];
@@ -28,8 +28,16 @@ function detectBrowserLanguage() {
   for (const raw of candidates) {
     const tag = String(raw || "").toLowerCase();
     if (!tag) continue;
-    if (tag.startsWith("zh")) return "zh-CN";
+    if (tag.startsWith("zh")) {
+      if (/(?:^|[-_])(tw|hk|mo|hant)(?:$|[-_])/.test(tag)) return "zh-TW";
+      return "zh-CN";
+    }
     if (tag.startsWith("ja")) return "ja";
+    if (tag.startsWith("ko")) return "ko";
+    if (tag.startsWith("es")) return "es";
+    if (tag.startsWith("fr")) return "fr";
+    if (tag.startsWith("de")) return "de";
+    if (tag.startsWith("ru")) return "ru";
     if (tag.startsWith("en")) return "en";
   }
   return candidates.some(Boolean) ? "en" : DEFAULT_LANGUAGE;

@@ -1,4 +1,4 @@
-import { trText, htmlMsg } from "./i18n.js";
+import { trText, htmlMsg, getLanguage } from "./i18n.js";
 import { api, esc, toast } from "./utils.js";
 import { player } from "./player.js";
 import { favoriteIds, onFavoritesChange } from "./favorites.js";
@@ -7,7 +7,7 @@ import { reveal } from "./motion.js";
 const endpoint = "/api/user/history";
 const day = 86400000;
 const measured = t => t.has_tags || t.has_embedding;
-const known = s => s && !/未知|其他|未标|不适用|不明|その他|unknown|other|n\/a/i.test(s);
+const known = s => s && !/未知|其他|未标|未標|不适用|不適用|不明|その他|알 수 없음|기타|해당 없음|unknown|other|desconocido|otro|inconnu|autre|unbekannt|sonstiges|неизвестно|другое|n\/a/i.test(s);
 
 // Suggestions stay within the visible scope. An unrecorded song may well have
 // been heard elsewhere, so avoid claims about listening before tracking began.
@@ -178,7 +178,7 @@ export class ListeningHistory {
     const rows = this.items.filter(r => this.app.trackById.has(r.track_id));
     const queue = rows.map(r => this.app.trackById.get(r.track_id));
     let limit = 40;
-    const date = new Intl.DateTimeFormat("zh-CN", { dateStyle:"short", timeStyle:"short" });
+    const date = new Intl.DateTimeFormat(getLanguage(), { dateStyle:"short", timeStyle:"short" });
     dialog.innerHTML = `<header><h2>${htmlMsg("index.047")}</h2><button class="icon-btn" aria-label="${htmlMsg("history.023")}">×</button></header>
       <p>${htmlMsg("history.024", rows.length, this.enabled ? "" : trText("history.022"))}</p>
       <div class="recent-items"></div><button class="inline-link" data-more>${htmlMsg("history.025")}</button>`;

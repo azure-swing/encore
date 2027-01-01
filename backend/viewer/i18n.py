@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 DEFAULT = "zh-CN"
-LANGUAGES = (DEFAULT, "en", "ja")
+LANGUAGES = (DEFAULT, "zh-TW", "en", "ja", "ko", "es", "fr", "de", "ru")
 language = ContextVar("encore_language", default=DEFAULT)
 _ROOT = Path(__file__).resolve().parents[2] / "frontend" / "locales"
 _SLOT = re.compile(r"\{(\d+)\}")

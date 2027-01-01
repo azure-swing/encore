@@ -24,7 +24,7 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 ALLOWED_JS_FILES = {
     "library.js": (r'\["[A-Z]",\s*"[\u4e00-\u9fff]"\]',),  # Chinese pinyin jump index
     "palette.js": (r'legacy:\s*"[\u4e00-\u9fff]+"',),       # Legacy smart-list quad compatibility
-    "settings.js": (r'value="zh-CN">简体中文</option>', r'value="ja">日本語</option>'),
+    "settings.js": (r'value="zh-CN">简体中文</option>', r'value="zh-TW">繁體中文</option>', r'value="ja">日本語</option>'),
     "history.js": (r"const known = s => s && !/(?:[^/\\]|\\.)+/i\.test\(s\);",),
 }
 ALLOWED_PY_FILES = {

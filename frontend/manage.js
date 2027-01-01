@@ -1,4 +1,4 @@
-import { trText, htmlMsg, getLanguage } from "./i18n.js";
+import { trText, htmlMsg, getLanguage, onLanguage } from "./i18n.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
 import { api, downloadExport, esc, toast } from "./utils.js";
 
@@ -35,6 +35,7 @@ export class ManageView {
     this.optUpgrade = false;
     this.showAudit = "dup"; // "dup" | "short"
     this.auditExpanded = false;
+    onLanguage(() => queueMicrotask(() => this._syncSidebarJob()));
   }
 
   async ensureLoaded({ focusImport = false } = {}) {
@@ -89,11 +90,39 @@ export class ManageView {
 
   async _applyStatus(status) {
     this.status = status;
+    this._syncSidebarJob();
     if (status.revision && status.revision !== this.getMeta().revision) {
       await this.onReloadLibrary();
     }
     const stats = this.getMeta().stats;
     this.loadedCount = stats.track_count ?? stats.tagged_count;
+  }
+
+  _syncSidebarJob() {
+    const btn = document.getElementById("sidebar-manage");
+    const dot = document.getElementById("sidebar-job-dot");
+    const badge = document.getElementById("sidebar-job-badge");
+    if (!btn || !dot || !badge) return;
+    const job = this.status?.job;
+    const running = ["running", "stopping"].includes(job?.state);
+    btn.classList.toggle("is-job-running", running);
+    dot.hidden = !running;
+    if (!running) {
+      badge.hidden = true;
+      badge.textContent = "";
+      const baseTitle = trText("index.016");
+      btn.title = baseTitle;
+      btn.setAttribute("aria-label", baseTitle);
+      return;
+    }
+    const countText = job.total ? `${job.completed || 0}/${job.total}` : "";
+    badge.hidden = !countText;
+    badge.textContent = countText;
+    const task = { scan: trText("manage.013"), run: trText("manage.014"), embed: trText("manage.015") }[job.kind] || "";
+    const state = job.state === "stopping" ? trText("manage.008") : trText("manage.007");
+    const summary = [trText("index.016"), [task, countText || state].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
+    btn.title = summary;
+    btn.setAttribute("aria-label", summary);
   }
 
   _startPolling() {

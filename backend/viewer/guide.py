@@ -7,15 +7,15 @@ from markdown import Markdown
 from markdown.extensions.toc import slugify_unicode
 
 from config import WORKSPACE_DIR
-from viewer.i18n import language, msg
+from viewer.i18n import DEFAULT, LANGUAGES, language, msg
 
 
 def render_guide() -> HTMLResponse:
     locale = language.get()
-    manual = {"en": "guide.en.md", "ja": "guide.ja.md"}.get(locale, "README.md")
+    manual = "README.md" if locale == DEFAULT or locale not in LANGUAGES else f"guide.{locale}.md"
     path = WORKSPACE_DIR / "docs" / manual
     if not path.is_file():
-        locale = "zh-CN"
+        locale = DEFAULT
         path = path.with_name("README.md")
     try:
         source = path.read_text(encoding="utf-8")

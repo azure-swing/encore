@@ -1,6 +1,6 @@
 ---
 name: encore-localization
-description: Maintain and extend Encore's multi-language localization (zh-CN, en, ja, and new locales). Use whenever adding/modifying UI or viewer API copy, translating missing keys, or adding a new language.
+description: Maintain and extend Encore's multi-language localization (zh-CN, zh-TW, en, ja, ko, es, fr, de, ru, and new locales). Use whenever adding/modifying UI or viewer API copy, translating missing keys, or adding a new language.
 ---
 
 # Encore Localization Workflow

@@ -114,9 +114,9 @@
   --fs-xl: 32px;
 
   /* 4-Voice Editorial + Geometric + Technical Font System */
-  --font-sans: "Encore Jakarta", "Segoe UI Variable Text", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-  --font-display: "Encore Jakarta", "Segoe UI Variable Display", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-  --font-editorial: "Encore Instrument", "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: "Encore Jakarta", "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "PingFang TC", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK KR", "Source Han Sans SC", sans-serif;
+  --font-display: "Encore Jakarta", "Segoe UI Variable Display", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "PingFang TC", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK KR", "Source Han Sans SC", sans-serif;
+  --font-editorial: "Encore Instrument", "Noto Serif CJK SC", "Noto Serif CJK TC", "Noto Serif CJK KR", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
   --font-mono: "Encore Mono", "Cascadia Mono", "SF Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
 
   /* Workspace Geometry */
