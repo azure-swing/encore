@@ -642,7 +642,6 @@ def build_crate_payload(
             "records": [],
         }
 
-    feat_space = eng._projection_feature_matrix()
     pl_lookup = {int(pl["id"]): pl for pl in playlists}
 
     scoped_pl = pl_lookup.get(int(playlist_id)) if playlist_id is not None else None
@@ -660,7 +659,17 @@ def build_crate_payload(
     if shelf == "curated":
         shelf_id = "curated"
         summary_indices = base_pool
-        curated = _pick_curated_records(eng, base_pool, feat_space, notes_map=notes_map, seed=seed)
+        curated = (
+            _pick_curated_records(
+                eng,
+                base_pool,
+                eng._projection_feature_matrix(),
+                notes_map=notes_map,
+                seed=seed,
+            )
+            if base_pool
+            else []
+        )
         total_in_shelf = len(curated)
         records = curated[offset : offset + limit]
         title = msg("api.crate.047", scoped_pl['name']) if scoped_pl else msg("crate-card.002")
@@ -676,13 +685,15 @@ def build_crate_payload(
         if seed and len(members) > 1:
             rng = random.Random(seed_int(effective_seed, salt=f"cluster:{cid}"))
             rng.shuffle(members)
-        elif members and feat_space.shape[1] > 0:
-            sub = feat_space[members]
-            cvec = sub.mean(axis=0)
-            cn = float(np.linalg.norm(cvec))
-            if cn > 1e-8:
-                order = np.argsort(-(sub @ (cvec / cn)))
-                members = [members[int(k)] for k in order]
+        elif len(members) > 1:
+            feat_space = eng._projection_feature_matrix()
+            if feat_space.shape[1] > 0:
+                sub = feat_space[members]
+                cvec = sub.mean(axis=0)
+                cn = float(np.linalg.norm(cvec))
+                if cn > 1e-8:
+                    order = np.argsort(-(sub @ (cvec / cn)))
+                    members = [members[int(k)] for k in order]
         summary_indices = members
         total_in_shelf = len(members)
         page = members[offset : offset + limit]
