@@ -30,7 +30,15 @@ DEFAULT_COMPILED_QUESTIONS_PATH = BACKEND_DIR / "compiled_questions.json"
 
 def detect_default_proxy() -> str:
     """Return explicit env proxy, or local 127.0.0.1:7890 if reachable, else direct ('')."""
-    for var in ("ENCORE_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+    for var in (
+        "ENCORE_PROXY",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ):
         val = os.environ.get(var, "").strip()
         if val:
             return val
