@@ -9,6 +9,7 @@ from typing import Callable, Iterable, Iterator, TypeVar
 
 import numpy as np
 
+from catalog import eligible_sql
 from config import MIN_DURATION_SEC, cache_for_database
 from db import CHORUS_COLUMNS, ensure_track_columns, get_connection
 from task_control import stop_requested
@@ -36,21 +37,21 @@ def analysis_tracks(db_path: Path, *, chorus: bool, force: bool, limit: int) -> 
     with closing(get_connection(db_path)) as conn, conn:
         fields = CHORUS_COLUMNS if chorus else (("bpm", "REAL"),)
         columns = ensure_track_columns(conn, fields)
-        live = "is_duplicate = 0"
-        if "is_missing" in columns:
-            live += " AND COALESCE(is_missing, 0) = 0"
         if chorus:
+            live = "is_duplicate = 0"
+            if "is_missing" in columns:
+                live += " AND COALESCE(is_missing, 0) = 0"
             conn.execute(
                 f"""UPDATE tracks SET chorus_start_sec = NULL, chorus_confidence = 0.0, chorus_method = 'skipped_short'
                     WHERE {live} AND duration_sec < ?""",
                 (MIN_DURATION_SEC,),
             )
-        where = f"{live} AND (duration_sec IS NULL OR duration_sec >= ?)"
+        where = eligible_sql(columns)
         if not force:
             where += " AND (chorus_method IS NULL OR chorus_method = '')" if chorus else " AND bpm IS NULL"
         return conn.execute(
             f"SELECT id, file_path, title, duration_sec FROM tracks WHERE {where} ORDER BY id LIMIT ?",
-            (MIN_DURATION_SEC, limit if limit > 0 else -1),
+            (limit if limit > 0 else -1,),
         ).fetchall()
 
 

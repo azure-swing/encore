@@ -16,6 +16,7 @@ from audio_decrypt import (
     is_known_proprietary_ext,
     read_proprietary_metadata,
 )
+from catalog import eligible_sql
 from config import EXCLUDED_DIR_NAMES, MIN_DURATION_SEC, WORKSPACE_DIR, PipelineConfig, resolve_ffmpeg_exe
 from metadata import artist_and_title
 from local_analysis import prepare_spectra
@@ -326,6 +327,8 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                     ),
                 )
 
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
+
             # Recompute missing & duplicate flags across all tracks in DB
             rows = [dict(r) for r in conn.execute("SELECT id, file_path, file_name, rel_dir, ext, file_sha256, title, artist, duration_sec, dedup_key, status, is_missing, is_duplicate, duplicate_of_id, duplicate_reason FROM tracks ORDER BY id ASC")]
             missing_updates: list[tuple[int, str, int]] = []
@@ -377,7 +380,14 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                 if r["duration_sec"] is not None and r["duration_sec"] < MIN_DURATION_SEC:
                     updates.append((0, None, None, "skipped_short", now, tid))
                     continue
-                new_status = "pending" if cur_status in ("skipped_duplicate", "skipped_short") else cur_status
+                if cur_status in ("skipped_duplicate", "skipped_short"):
+                    new_status = "pending"
+                elif cur_status == "skipped_no_decryptor" and (
+                    is_common_audio_ext(r["ext"]) or has_decryptor(r["ext"])
+                ):
+                    new_status = "pending"
+                else:
+                    new_status = cur_status
 
                 sha = r["file_sha256"]
                 if sha in seen_sha:
@@ -447,15 +457,41 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                 """,
                 (u for u in updates if previous_flags[u[-1]] != u[:4]),
             )
+            recovered_ids = [
+                (now, u[-1])
+                for u in updates
+                if previous_flags[u[-1]][3] == "skipped_no_decryptor" and u[3] == "pending"
+            ]
+            if recovered_ids:
+                clear_chorus = (
+                    ", chorus_method = CASE WHEN chorus_method = 'skipped_no_decryptor' THEN NULL ELSE chorus_method END"
+                    if "chorus_method" in cols
+                    else ""
+                )
+                conn.executemany(
+                    f"UPDATE tracks SET error_message = NULL{clear_chorus}, updated_at = ? WHERE id = ?",
+                    recovered_ids,
+                )
 
+        eligible = eligible_sql(cols)
         dup_count = sum(1 for u in updates if u[0] == 1)
         unique_count = len(updates) - dup_count
         pending_count = conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE is_duplicate = 0 AND COALESCE(is_missing, 0) = 0 AND status IN ('pending', 'error')"
+            f"SELECT COUNT(*) FROM tracks WHERE {eligible} AND status IN ('pending', 'error')"
         ).fetchone()[0]
         done_count = conn.execute(
-            "SELECT COUNT(*) FROM tracks WHERE is_duplicate = 0 AND COALESCE(is_missing, 0) = 0 AND status = 'done'"
+            f"SELECT COUNT(*) FROM tracks WHERE {eligible} AND status = 'done'"
         ).fetchone()[0]
+        eligible_audio = (
+            [
+                (int(r["id"]), Path(r["file_path"]))
+                for r in conn.execute(
+                    f"SELECT id, file_path FROM tracks WHERE {eligible} ORDER BY id"
+                )
+            ]
+            if config.analyze_audio
+            else []
+        )
     finally:
         conn.close()
 
@@ -474,9 +510,7 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
             print("[WARN] 未找到 FFmpeg，已完成基础入库。安装后再次扫描可补齐副歌和音高线。", flush=True)
         else:
             workers = max(1, min(3, (os.cpu_count() or 2) // 2))
-            eligible = {u[-1] for u in updates if not u[0] and u[3] != "skipped_short"}
-            audio = [(r["id"], Path(r["file_path"])) for r in active_rows if r["id"] in eligible]
-            analysis.update(prepare_spectra(config.db_path, audio, workers))
+            analysis.update(prepare_spectra(config.db_path, eligible_audio, workers))
             if not stop_requested():
                 def progress(done: int, total: int, message: str) -> None:
                     if done % 10 == 0 or done == total or "ERR" in message:

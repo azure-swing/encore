@@ -39,7 +39,7 @@ def tables_in(conn: sqlite3.Connection | None) -> set[str]:
 def eligible_sql(columns: set[str], prefix: str = "") -> str:
     live = f"AND COALESCE({prefix}is_missing, 0) = 0" if "is_missing" in columns else ""
     return (
-        f"{prefix}is_duplicate = 0 {live} AND {prefix}status NOT IN ('skipped_short', 'skipped_duplicate') "
+        f"{prefix}is_duplicate = 0 {live} AND {prefix}status NOT IN ('skipped_short', 'skipped_duplicate', 'skipped_no_decryptor') "
         f"AND ({prefix}duration_sec IS NULL OR {prefix}duration_sec >= {MIN_DURATION_SEC})"
     )
 
