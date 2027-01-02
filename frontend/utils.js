@@ -26,17 +26,35 @@ export async function api(url, opts = {}) {
   headers["X-Encore-Language"] ??= getLanguage();
   if (opts.body && !(opts.body instanceof FormData)) headers["Content-Type"] ??= "application/json";
   if (libraryId) headers["X-Encore-Library"] = libraryId;
-  const { timeout = 30000, ...request } = opts;
+  const { timeout = 30000, signal: externalSignal, ...request } = opts;
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  let signal = controller.signal;
+  let detachExternal = null;
+  if (externalSignal) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
+      signal = AbortSignal.any([externalSignal, controller.signal]);
+    } else if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      const onAbort = () => controller.abort(externalSignal.reason);
+      externalSignal.addEventListener("abort", onAbort, { once: true });
+      detachExternal = () => externalSignal.removeEventListener("abort", onAbort);
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeout);
   let res;
   try {
-    res = await fetch(url, { ...request, headers, signal: request.signal || controller.signal });
+    res = await fetch(url, { ...request, headers, signal });
   } catch (error) {
-    if (request.signal?.aborted) throw error;
-    throw new Error(controller.signal.aborted ? trText("utils.001") : trText("utils.002"));
+    if (externalSignal?.aborted) throw error;
+    throw new Error(timedOut || controller.signal.aborted ? trText("utils.001") : trText("utils.002"));
   } finally {
     window.clearTimeout(timer);
+    detachExternal?.();
   }
   if (!res.ok) {
     const payload = await res.json().catch(() => null);
@@ -274,6 +292,6 @@ export async function downloadExport(endpoint, trackIds, name, fallbackExt) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(trText("utils.008", trackIds.length));
 }
