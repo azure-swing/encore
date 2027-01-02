@@ -21,7 +21,7 @@ from scipy.ndimage import uniform_filter1d
 from audio_decrypt import DecryptorNotFoundError, prepare_audio_input
 from config import DEFAULT_DB_PATH, MIN_DURATION_SEC, resolve_ffmpeg_exe
 from local_analysis import analysis_tracks, completed_jobs, mel_filterbank
-from catalog import snapshot
+from catalog import eligible_sql, snapshot
 from db import DatabaseLockedError, acquire_db_lock, get_connection, utc_now_iso
 
 SR = 11025
@@ -275,6 +275,22 @@ def _flush_updates(db_path: Path, updates: list[tuple]) -> None:
         conn.close()
 
 
+def get_chorus_status(db_path: Path = DEFAULT_DB_PATH) -> list[tuple[str | None, int]] | None:
+    """Return ``(chorus_method, count)`` pairs for eligible tracks, or ``None`` if unavailable."""
+    with snapshot(db_path) as conn:
+        if conn is None:
+            return None
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
+        if "chorus_method" not in cols:
+            return None
+        return [
+            (r["chorus_method"], int(r["c"]))
+            for r in conn.execute(
+                f"SELECT chorus_method, COUNT(*) c FROM tracks WHERE {eligible_sql(cols)} GROUP BY chorus_method ORDER BY c DESC"
+            )
+        ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Local chorus detector for Encore")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -289,14 +305,12 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.cmd == "status":
-        with snapshot(args.db) as conn:
-            if conn is None or "chorus_method" not in {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}:
-                print("尚无副歌数据，请先扫描音乐目录")
-                return
-            for r in conn.execute(
-                "SELECT chorus_method, COUNT(*) c FROM tracks WHERE is_duplicate=0 GROUP BY chorus_method ORDER BY c DESC"
-            ):
-                print(r["chorus_method"], r["c"])
+        rows = get_chorus_status(args.db)
+        if rows is None:
+            print("尚无副歌数据，请先扫描音乐目录")
+            return
+        for method, count in rows:
+            print(method, count)
         return
 
     t0 = time.perf_counter()
