@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterator
 import numpy as np
 from scipy.ndimage import uniform_filter1d
 
-from config import DEFAULT_DB_PATH, MIN_DURATION_SEC, DEFAULT_PROXY_URL, resolve_ffmpeg_exe
+from config import DEFAULT_DB_PATH, MIN_DURATION_SEC, resolve_ffmpeg_exe
 from local_analysis import analysis_tracks, completed_jobs, mel_filterbank
 from task_control import stop_requested
 
@@ -47,6 +47,7 @@ MD_MIN_CONFIDENCE = 0.25
 VALID_BACKENDS = ("auto", "md_beat_this", "deeprhythm", "dsp")
 
 _MODEL_LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[Any, ...], Any] = {}
 _WARNED_BACKENDS: set[str] = set()
 
@@ -130,20 +131,13 @@ def resolve_backend_chain(backend: str = "auto", device: str | None = None) -> l
 
 @contextlib.contextmanager
 def _with_default_proxy() -> Iterator[None]:
-    """Temporarily expose DEFAULT_PROXY_URL for first-time weight download if unset."""
-    if not DEFAULT_PROXY_URL:
-        yield
-        return
-    saved: dict[str, str | None] = {}
-    for key in ("HTTPS_PROXY", "HTTP_PROXY"):
-        if not os.environ.get(key):
-            saved[key] = None
-            os.environ[key] = DEFAULT_PROXY_URL
-    try:
-        yield
-    finally:
-        for key in saved:
-            os.environ.pop(key, None)
+    """No-op context manager; proxy settings come from explicit user environment.
+
+    Process-global ``os.environ`` must not be mutated here because concurrent
+    workers snapshot ``os.environ`` for subprocesses and may explicitly disable
+    proxying (e.g. ``--proxy ""``).
+    """
+    yield
 
 
 def _warn_once(backend_name: str, exc: Exception) -> None:
@@ -199,7 +193,6 @@ def _windowed_autocorr(env: np.ndarray, fps: float, max_lag: int) -> np.ndarray 
         e = float(np.mean(seg ** 2))
         if e < 1e-8:
             continue
-        energies.append(e)
         s = seg - seg.mean()
         nfft = 1 << (2 * len(s) - 1).bit_length()
         raw = np.fft.irfft(np.abs(np.fft.rfft(s, nfft)) ** 2, nfft)[: max_lag + 1]
@@ -208,6 +201,7 @@ def _windowed_autocorr(env: np.ndarray, fps: float, max_lag: int) -> np.ndarray 
         denom = np.arange(len(s), len(s) - max_lag - 1, -1, dtype=np.float64)
         ac = (raw / denom) / (raw[0] / len(s))
         acs.append(ac)
+        energies.append(e)
     if not acs:
         return None
     med_e = float(np.median(energies))
@@ -429,7 +423,8 @@ def _estimate_md_beat_this(
         if len(sig) > max_len:
             # Start from 0s (intro -> verse -> chorus 1) so block-autoregressive chunks stay phrase-aligned.
             sig = sig[:max_len]
-    beats, downbeats = model(sig, sr)
+    with _INFER_LOCK:
+        beats, downbeats = model(sig, sr)
     bpm, conf = beats_to_bpm(beats)
     return {
         "bpm": bpm,
@@ -466,11 +461,12 @@ def _estimate_deeprhythm(pcm: np.ndarray, sr: int, device: str) -> dict[str, Any
     clips = split_audio(pcm, sr)
     if clips is None or len(clips) == 0:
         return {"bpm": None, "confidence": 0.0, "backend": "deeprhythm", "beats": 0, "downbeats": 0}
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="Using padding='same' with even kernel lengths")
-        with torch.no_grad():
-            inp = compute_hcqm(clips.to(pred.device), *pred.specs).permute(0, 3, 1, 2).to(pred.device)
-            probs = torch.softmax(pred.model(inp), dim=1).mean(dim=0).cpu().numpy()
+    with _INFER_LOCK:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Using padding='same' with even kernel lengths")
+            with torch.no_grad():
+                inp = compute_hcqm(clips.to(pred.device), *pred.specs).permute(0, 3, 1, 2).to(pred.device)
+                probs = torch.softmax(pred.model(inp), dim=1).mean(dim=0).cpu().numpy()
 
     idx = int(np.argmax(probs))
     conf = float(probs[idx])
@@ -676,14 +672,17 @@ def scan_library_bpm(
                 return True
 
             for _ in range(prefetch * 2):
-                if not _submit_next():
+                if stop_requested() or not _submit_next():
                     break
 
             while future_queue:
                 if stop_requested():
+                    for _, f in future_queue:
+                        f.cancel()
                     break
                 r, fut = future_queue.pop(0)
-                _submit_next()
+                if not stop_requested():
+                    _submit_next()
                 fpath = Path(r["file_path"])
                 title = r["title"] or fpath.stem
                 try:
@@ -734,7 +733,7 @@ def scan_library_bpm(
 
 
 def main() -> int:
-    from catalog import snapshot
+    from catalog import eligible_sql, snapshot
     from db import DatabaseLockedError, acquire_db_lock
 
     parser = argparse.ArgumentParser(description="Local BPM detector & batch scanner for Encore")
@@ -769,17 +768,19 @@ def main() -> int:
             return 0
         with snapshot(args.db) as conn:
             t_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
-            miss_sql = "AND COALESCE(is_missing, 0) = 0" if "is_missing" in t_cols else ""
+            bpm_expr = "COUNT(bpm)" if "bpm" in t_cols else "0"
             row = conn.execute(
                 f"""
                 SELECT COUNT(*) AS total,
-                       COUNT(bpm) AS with_bpm
+                       {bpm_expr} AS with_bpm
                 FROM tracks
-                WHERE is_duplicate = 0 {miss_sql} AND (duration_sec IS NULL OR duration_sec >= ?)
-                """,
-                (MIN_DURATION_SEC,),
+                WHERE {eligible_sql(t_cols)}
+                """
             ).fetchone()
-            print(f"Eligible tracks (>=60s): {row['total']} | with BPM: {row['with_bpm']} | missing: {row['total'] - row['with_bpm']}")
+            print(
+                f"Eligible tracks (>={MIN_DURATION_SEC}s): {row['total']} | "
+                f"with BPM: {row['with_bpm']} | missing: {row['total'] - row['with_bpm']}"
+            )
         return 0
 
     if args.cmd in ("analyze", "test"):
