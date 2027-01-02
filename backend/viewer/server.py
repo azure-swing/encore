@@ -37,7 +37,14 @@ if (backend_dir := str(Path(__file__).resolve().parent.parent)) not in sys.path:
 from audio_decrypt import DecryptorNotFoundError, has_decryptor, is_common_audio_ext
 from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, WORKSPACE_DIR, cache_for_database
 from viewer import spectrum
-from viewer.control import get_api_key_value, load_settings, router as control_router, stop_task, task_active
+from viewer.control import (
+    get_api_key_value,
+    is_testclient_request,
+    load_settings,
+    router as control_router,
+    stop_task,
+    task_active,
+)
 from viewer.engine import IMAGE_MEAN_MODEL, MusicEngine
 from viewer.guide import render_guide
 from viewer.i18n import DEFAULT, LANGUAGES, language, messages, msg
@@ -126,17 +133,72 @@ app = FastAPI(title="Encore", lifespan=lifespan)
 app.include_router(control_router)
 app.add_api_route("/guide", render_guide, methods=["GET"], include_in_schema=False)
 
-_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+_ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 
 
-def _extract_hostname(host_header: str) -> str:
+def _default_port(scheme: str) -> int | None:
+    if scheme == "http":
+        return 80
+    if scheme == "https":
+        return 443
+    return None
+
+
+def _parse_host_port(host_header: str, scheme: str) -> tuple[str, int] | None:
     raw = (host_header or "").strip()
-    if not raw:
-        return ""
-    if raw.startswith("["):
-        end = raw.find("]")
-        return raw[1:end].lower() if end > 1 else raw.lower()
-    return raw.split(":", 1)[0].strip().lower()
+    default_port = _default_port((scheme or "").strip().lower())
+    if not raw or default_port is None:
+        return None
+    if any(ch in raw for ch in (" ", "\t", "\r", "\n", "/", "?", "#", "@", "\\")) or raw.endswith(":"):
+        return None
+    try:
+        parsed = urlsplit(f"http://{raw}")
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    effective_port = default_port if port is None else port
+    if not (1 <= effective_port <= 65535):
+        return None
+    return parsed.hostname.lower(), effective_port
+
+
+def _parse_origin(origin_header: str) -> tuple[str, str, int] | None:
+    raw = (origin_header or "").strip()
+    if not raw or any(ch in raw for ch in (" ", "\t", "\r", "\n", "\\", "?", "#")):
+        return None
+    try:
+        parsed = urlsplit(raw)
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    default_port = _default_port(scheme)
+    if (
+        default_port is None
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or parsed.netloc.endswith(":")
+    ):
+        return None
+    effective_port = default_port if port is None else port
+    if not (1 <= effective_port <= 65535):
+        return None
+    return scheme, parsed.hostname.lower(), effective_port
 
 
 @app.get("/api/i18n/{locale}")
@@ -163,26 +225,43 @@ async def _request_context(request: Request, call_next):
 
 async def _security_and_cache_headers(request: Request, call_next):
     allowed = set(_LOCAL_HOSTS)
-    extra_host = getattr(request.app.state, "allowed_host", "")
-    if extra_host and extra_host not in ("0.0.0.0", "::"):
+    if is_testclient_request(request):
+        allowed.add("testserver")
+    extra_host = (getattr(request.app.state, "allowed_host", "") or "").strip()
+    wildcard_bind = extra_host in ("0.0.0.0", "::")
+    if extra_host and not wildcard_bind:
         allowed.add(extra_host.strip("[]").lower())
 
-    req_host = _extract_hostname(request.headers.get("host", ""))
-    if req_host and req_host not in allowed and extra_host not in ("0.0.0.0", "::"):
+    req_scheme = (request.url.scheme or "").strip().lower()
+    host_headers = request.headers.getlist("host")
+    parsed_host: tuple[str, int] | None = None
+    if len(host_headers) > 1:
         return JSONResponse({"detail": "Forbidden host header"}, status_code=403)
+    if len(host_headers) == 1:
+        raw_host = host_headers[0].strip()
+        if raw_host:
+            parsed_host = _parse_host_port(raw_host, req_scheme)
+            if parsed_host is None or (not wildcard_bind and parsed_host[0] not in allowed):
+                return JSONResponse({"detail": "Forbidden host header"}, status_code=403)
 
     library = request.headers.get("x-encore-library")
     if library and library != getattr(request.app.state, "library_id", None):
         return JSONResponse({"detail": msg("api.server.003")}, status_code=409)
 
-    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
-        sec_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-        if sec_site == "cross-site":
-            return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
-        origin = (request.headers.get("origin") or "").strip()
-        if origin:
-            origin_host = (urlsplit(origin).hostname or "").strip().lower()
-            if origin_host not in allowed and extra_host not in ("0.0.0.0", "::"):
+    if request.method in _MUTATING_METHODS:
+        sec_sites = request.headers.getlist("sec-fetch-site")
+        if sec_sites:
+            if len(sec_sites) > 1 or sec_sites[0].strip().lower() not in _ALLOWED_FETCH_SITES:
+                return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+
+        origins = request.headers.getlist("origin")
+        if origins:
+            parsed_origin = _parse_origin(origins[0]) if len(origins) == 1 else None
+            if (
+                parsed_origin is None
+                or parsed_host is None
+                or parsed_origin != (req_scheme, parsed_host[0], parsed_host[1])
+            ):
                 return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
 
         if getattr(request.app.state, "user_error", "") and request.url.path.startswith(("/api/user/", "/api/playlists/")):
