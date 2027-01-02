@@ -38,6 +38,7 @@ from taxonomy_adapter import load_and_adapt_taxonomy
 
 IMAGE_MEAN_MODEL = "gemini-embedding-2"
 IMAGE_MEAN_PATH = Path(__file__).resolve().parent / "data" / "gemini-embedding-2-image-mean-24.npy"
+_UNRESOLVED = object()
 
 # Fields hidden from frontend display by default
 HIDDEN_CHOICE_IDS = {"vocal_gender", "vocal_count", "vocal_type"}
@@ -341,6 +342,10 @@ class MusicEngine:
         self._locale = DEFAULT
         self._views = {}
         self._views_lock = Lock()
+        self._proj_feat_lock = Lock()
+        self._proj_feat_state: list[np.ndarray | None] = [None]
+        self._modality_lock = Lock()
+        self._emb_centered_state: list[Any] = [_UNRESOLVED]
         self._load(empty)
 
     def localized(self) -> MusicEngine:
@@ -837,7 +842,15 @@ class MusicEngine:
             return self.emb_mat
         if not self.emb_count:
             return self._tag_projection
-        return _row_normalize(np.hstack([self.emb_mat * 0.75, self._tag_projection * 0.65]))
+        cached = self._proj_feat_state[0]
+        if cached is not None:
+            return cached
+        with self._proj_feat_lock:
+            cached = self._proj_feat_state[0]
+            if cached is None:
+                cached = _row_normalize(np.hstack([self.emb_mat * 0.75, self._tag_projection * 0.65]))
+                self._proj_feat_state[0] = cached
+            return cached
 
     def _build_or_load_galaxy(self) -> None:
         self._proj_cache: dict[str, dict[str, Any]] = {}
@@ -2922,9 +2935,19 @@ class MusicEngine:
             "tracks": tracks_brief,
         }
 
+    @property
+    def emb_centered(self) -> np.ndarray | None:
+        val = self._emb_centered_state[0]
+        return None if val is _UNRESOLVED else val
+
+    @emb_centered.setter
+    def emb_centered(self, value: np.ndarray | None) -> None:
+        with self._modality_lock:
+            self._emb_centered_state[0] = _UNRESOLVED if value is None else value
+
     def _load_modality_centroids(self) -> None:
         """Use a fixed reference for images and the current library for audio."""
-        self.emb_centered: np.ndarray | None = None
+        self.emb_centered = None
         self.image_mean: np.ndarray | None = None
         if self.emb_count < 2 or self.embed_dim != 3072 or self.embedding_model != IMAGE_MEAN_MODEL:
             return
@@ -2943,20 +2966,26 @@ class MusicEngine:
     def _resolve_modality_centroid(self, mode: str) -> np.ndarray | None:
         if mode != "image" or self.image_mean is None or self.emb_count < 2:
             return None
-        if self.emb_centered is None:
-            sub = self.emb_mat[self.has_emb_mask]
-            sub -= self._audio_mean
-            norms = np.linalg.norm(sub, axis=1, keepdims=True)
-            if np.any(norms < 1e-8):
-                return None
-            sub /= norms
-            if self.emb_count == self.n:
-                self.emb_centered = sub
-            else:
-                centered = np.zeros_like(self.emb_mat)
-                centered[self.has_emb_mask] = sub
-                self.emb_centered = centered
-        return self.image_mean
+        val = self._emb_centered_state[0]
+        if val is _UNRESOLVED:
+            with self._modality_lock:
+                val = self._emb_centered_state[0]
+                if val is _UNRESOLVED:
+                    sub = self.emb_mat[self.has_emb_mask]
+                    sub -= self._audio_mean
+                    norms = np.linalg.norm(sub, axis=1, keepdims=True)
+                    if np.any(norms < 1e-8):
+                        val = None
+                    else:
+                        sub /= norms
+                        if self.emb_count == self.n:
+                            val = sub
+                        else:
+                            centered = np.zeros_like(self.emb_mat)
+                            centered[self.has_emb_mask] = sub
+                            val = centered
+                    self._emb_centered_state[0] = val
+        return self.image_mean if val is not None else None
 
     def has_modality_centroid(self, mode: str = "text", query: np.ndarray | None = None) -> bool:
         mu = self._resolve_modality_centroid(mode)
@@ -2983,11 +3012,12 @@ class MusicEngine:
 
         matrix = self.emb_mat
         mu_q = self._resolve_modality_centroid(mode)
-        if mu_q is not None and self.emb_centered is not None:
+        centered = self.emb_centered
+        if mu_q is not None and centered is not None:
             qc = q - mu_q
             qc_norm = float(np.linalg.norm(qc))
             if qc_norm > 1e-8:
-                matrix, q = self.emb_centered, qc / qc_norm
+                matrix, q = centered, qc / qc_norm
 
         sims = matrix @ q
         np.clip(sims, -1, 1, out=sims)
