@@ -110,6 +110,8 @@
   "showcase-score.002": "Median tempo {0} BPM",
   "showcase-score.003": "\"{1}\" in {0} tracks",
   "showcase-score.004": "Total tracks: {0}.",
+  "showcase-score.listSep": ". ",
+  "showcase-score.sentence": "{0}.",
   "showcase-score.005": "Notice how close the vocal feels, and whether the tails fade into a room.",
   "showcase-score.006": "Follow each keystroke from the initial strike to the last trace of decay.",
   "showcase-score.007": "Listen behind the melody to how sustained pads rise and breathe.",

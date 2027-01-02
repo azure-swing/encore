@@ -52,7 +52,11 @@ function cardData(records, miniPoints) {
     records, miniPoints, totalDurationSec, avgBpm, avgAxes, rareSignatures,
     title: trText("selection.001"), subtitle: trText("selection.002", records.length),
     personaTitle: trText("selection.004", records.length, avgBpm ? trText("selection.003", avgBpm) : ""),
-    personaLine: rareSignatures.length ? trText("selection.005", rareSignatures.slice(0, 2).map(t => t.name).join("」「")) : trText("selection.006"),
+    personaLine: rareSignatures.length >= 2
+      ? trText("selection.startPair", rareSignatures[0].name, rareSignatures[1].name)
+      : rareSignatures.length === 1
+        ? trText("selection.005", rareSignatures[0].name)
+        : trText("selection.006"),
   };
 }
 

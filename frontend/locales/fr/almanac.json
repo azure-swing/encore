@@ -110,6 +110,8 @@
   "showcase-score.002": "Tempo médian {0} BPM",
   "showcase-score.003": "« {1} » dans {0} titres",
   "showcase-score.004": "Total : {0} titres.",
+  "showcase-score.listSep": ". ",
+  "showcase-score.sentence": "{0}.",
   "showcase-score.005": "Observez la proximité de la voix et si ses fins de phrase résonnent dans la pièce.",
   "showcase-score.006": "Suivez chaque note du clavier, de l'attaque initiale jusqu'au dernier souffle de résonance.",
   "showcase-score.007": "Écoutez derrière la mélodie comment les nappes tenues s'élèvent et respirent.",

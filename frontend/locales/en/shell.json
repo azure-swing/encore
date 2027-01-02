@@ -309,6 +309,7 @@
   "selection.003": " · Avg {0} BPM",
   "selection.004": "Tracks: {0}{1}",
   "selection.005": "Starting with \"{0}\".",
+  "selection.startPair": "Starting with \"{0}\" and \"{1}\".",
   "selection.006": "Handpicked from your own library.",
   "selection.007": "Remove from Selection",
   "selection.008": "Add to Selection",

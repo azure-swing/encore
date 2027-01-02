@@ -30,7 +30,9 @@ export function collectionSummary(data) {
     bpm && trText("showcase-score.002", bpm),
     timbre && trText("showcase-score.003", formatCount(timbre.count), timbre.name),
   ].filter(Boolean);
-  return facts.length ? facts.join("，") + "。" : trText("showcase-score.004", formatCount(data.overview.track_count));
+  return facts.length
+    ? trText("showcase-score.sentence", facts.join(trText("showcase-score.listSep")))
+    : trText("showcase-score.004", formatCount(data.overview.track_count));
 }
 
 let TIMBRE_HINT;
@@ -257,7 +259,7 @@ function buildEncore(card) {
     art = "weave";
   } else if (card.kind === "gem_spotlight" && card.track) {
     // Rare tags also include genres and production techniques.
-    const tag = card.kicker?.match(/「(.+?)」/)?.[1];
+    const tag = card.tag_name || card.kicker?.match(/[\u300c"\u00ab\u201e]\s*(.+?)\s*[\u300d"\u00bb\u201c]/)?.[1];
     parts = [{ track: card.track, title: tag || trText("showcase-score.091"), text: card.subtitle, label: "01" },
       ...(card.companions || []).map((c, i) => ({ track: c.track, title: trText("showcase-score.092"), label: pad(i + 2),
         text: c.reason || trText("showcase-score.093", card.track.title) }))];

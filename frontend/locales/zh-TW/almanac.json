@@ -110,6 +110,8 @@
   "showcase-score.002": "中位速度 {0} BPM",
   "showcase-score.003": "{0} 首歌帶有「{1}」",
   "showcase-score.004": "共 {0} 首歌。",
+  "showcase-score.listSep": "，",
+  "showcase-score.sentence": "{0}。",
   "showcase-score.005": "聽聽人聲離你有多近，尾音有沒有在房間裡散開。",
   "showcase-score.006": "從琴鍵落下的那一瞬，聽到最後一點餘音。",
   "showcase-score.007": "把注意力放到旋律背後，聽鋪開的長音如何起伏。",

@@ -178,7 +178,7 @@
   "portrait.005": "{0}–{1} BPM: {2}",
   "portrait.006": "Great match.",
   "portrait.007": "Different vibe.",
-  "portrait.008": "{0} Based on acoustic features, this track best fits: ",
+  "portrait.008": "{0} Based on acoustic features, this track best fits \"{1}\".",
   "portrait.009": "Preview 12s",
   "portrait.010": "Guess the Scene · Where does this track fit best?",
   "portrait.011": "Next track",

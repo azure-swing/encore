@@ -309,6 +309,7 @@
   "selection.003": " · Media {0} BPM",
   "selection.004": "Canciones: {0}{1}",
   "selection.005": "Empezando por «{0}».",
+  "selection.startPair": "Empezando por «{0}» y «{1}».",
   "selection.006": "Escogidas a mano de tu propia biblioteca.",
   "selection.007": "Quitar de la selección",
   "selection.008": "Añadir a la selección",

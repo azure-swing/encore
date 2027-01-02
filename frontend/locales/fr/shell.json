@@ -309,6 +309,7 @@
   "selection.003": " · Moy. {0} BPM",
   "selection.004": "{0}{1}",
   "selection.005": "En commençant par « {0} ».",
+  "selection.startPair": "En commençant par « {0} » et « {1} ».",
   "selection.006": "Choisis à la main dans votre bibliothèque.",
   "selection.007": "Retirer de la Sélection",
   "selection.008": "Ajouter à la Sélection",

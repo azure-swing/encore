@@ -110,6 +110,8 @@
   "showcase-score.002": "中央値テンポ {0} BPM",
   "showcase-score.003": "{0} 曲に「{1}」",
   "showcase-score.004": "全 {0} 曲。",
+  "showcase-score.listSep": "、",
+  "showcase-score.sentence": "{0}。",
   "showcase-score.005": "ボーカルがどれほど近く聴こえるか、語尾が空間に溶けているか耳を澄ませてみましょう。",
   "showcase-score.006": "鍵盤が鳴った瞬間から、最後の余韻が消えるまで聴き届けてみてください。",
   "showcase-score.007": "メロディの奥に意識を向けて、広がるロングトーンの揺らぎを聴いてみましょう。",
