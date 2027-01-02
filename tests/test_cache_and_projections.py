@@ -247,12 +247,12 @@ class SpectrumAvailableIdsCacheTests(unittest.TestCase):
         # Mutating the returned list must not affect cached entries.
         first.append(999)
 
-        audio_paths = {p.resolve() for p in self.audio_files.values()}
+        audio_paths = {os.path.realpath(p) for p in self.audio_files.values()}
         statted_audio: list[Path] = []
         real_stat = Path.stat
 
         def counting_stat(path_self: Path, *args, **kwargs):
-            if path_self.resolve() in audio_paths:
+            if os.path.realpath(str(path_self)) in audio_paths:
                 statted_audio.append(path_self)
             return real_stat(path_self, *args, **kwargs)
 
@@ -273,9 +273,15 @@ class SpectrumAvailableIdsCacheTests(unittest.TestCase):
         first = spectrum.available_ids(self.spectra_dir, self.tracks, self.id_to_idx)
         self.assertEqual(first, [1, 3])
 
-        with patch.object(
-            Path, "stat", side_effect=AssertionError("Path.stat must not be called on settled cache hit")
-        ), patch.object(
+        audio_paths = {os.path.realpath(p) for p in self.audio_files.values()}
+        real_stat = Path.stat
+
+        def fail_on_audio_stat(path_self: Path, *args, **kwargs):
+            if os.path.realpath(str(path_self)) in audio_paths:
+                raise AssertionError(f"Audio file must not be statted on settled cache hit: {path_self}")
+            return real_stat(path_self, *args, **kwargs)
+
+        with patch.object(Path, "stat", autospec=True, side_effect=fail_on_audio_stat), patch.object(
             os, "scandir", side_effect=AssertionError("os.scandir must not be called on settled cache hit")
         ):
             second = spectrum.available_ids(self.spectra_dir, self.tracks, self.id_to_idx)

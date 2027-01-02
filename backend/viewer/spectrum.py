@@ -129,7 +129,7 @@ _CACHE_GENERATION = 0
 def invalidate_available_ids_cache(cache_dir: Path | None = None) -> None:
     """Clear cached available_ids() results for one directory or all directories."""
     global _CACHE_GENERATION
-    resolved = cache_dir.resolve() if cache_dir is not None else None
+    resolved = Path(os.path.realpath(cache_dir)) if cache_dir is not None else None
     with _CACHE_LOCK:
         _CACHE_GENERATION += 1
         if resolved is None:
@@ -209,7 +209,7 @@ def prepare_thumbnail(track_id: int, path: Path, cache_dir: Path) -> Path:
 
 def available_ids(cache_dir: Path, tracks: list[dict], id_to_idx: dict[int, int]) -> list[int]:
     """Validate existing graphics only. Avoid probing every audio file at startup."""
-    resolved_dir = cache_dir.resolve()
+    resolved_dir = Path(os.path.realpath(cache_dir))
     try:
         dir_stat = os.stat(resolved_dir)
     except OSError:
