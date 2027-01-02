@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -18,7 +20,6 @@ from audio_decrypt import DecryptorNotFoundError
 from audio_prep import prepare_temp_mp3
 from catalog import eligible_sql, snapshot, tables_in, tracks_in_directory
 from config import (
-    DEFAULT_COMPILED_QUESTIONS_PATH,
     DEFAULT_DB_PATH,
     DEFAULT_MAX_CONCURRENCY,
     DEFAULT_MUSIC_DIR,
@@ -29,6 +30,7 @@ from config import (
     DEFAULT_TPM_LIMIT,
     MIN_DURATION_SEC,
     PipelineConfig,
+    cache_for_database,
     resolve_api_key,
     resolve_ffmpeg_exe,
 )
@@ -461,6 +463,36 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def resolve_compiled_questions_path(db_path: Path, taxonomy_path: Path | None = None) -> Path:
+    """Derive a per-database (and per-taxonomy) path for compiled Decisions questions."""
+    cache_dir = cache_for_database(db_path.expanduser().resolve())
+    if taxonomy_path is None:
+        return cache_dir / "compiled_questions.json"
+    tax_resolved = taxonomy_path.expanduser().resolve()
+    if tax_resolved == DEFAULT_TAXONOMY_PATH.resolve():
+        return cache_dir / "compiled_questions.json"
+    digest = hashlib.sha256(os.path.normcase(str(tax_resolved)).encode("utf-8")).hexdigest()[:12]
+    return cache_dir / f"compiled_questions.{digest}.json"
+
+
+def build_config(args: argparse.Namespace) -> PipelineConfig:
+    """Build PipelineConfig from parsed CLI arguments with isolated compiled-questions storage."""
+    db_path = args.db.expanduser().resolve()
+    taxonomy_path = args.taxonomy.expanduser().resolve()
+    return PipelineConfig(
+        music_dir=args.music_dir.expanduser().resolve() if args.music_dir else None,
+        analyze_audio=not getattr(args, "metadata_only", False),
+        taxonomy_path=taxonomy_path,
+        db_path=db_path,
+        compiled_questions_path=resolve_compiled_questions_path(db_path, taxonomy_path),
+        proxy_url=args.proxy,
+        rpm_limit=args.rpm,
+        tpm_limit=args.tpm,
+        rpd_limit=args.rpd,
+        max_concurrency=args.concurrency,
+    )
+
+
 def main() -> int:
     watch_controller()
     parser = build_parser()
@@ -469,18 +501,7 @@ def main() -> int:
         parser.error("并发、RPM 和 TPM 必须为正数，RPD 和首数不得小于零")
     if args.command in ("scan", "run", "tag-one", "test-one") and args.music_dir is None:
         parser.error("请通过 --music-dir 指定本机音乐目录，或设置 ENCORE_MUSIC_DIR 环境变量")
-    config = PipelineConfig(
-        music_dir=args.music_dir.expanduser().resolve() if args.music_dir else None,
-        analyze_audio=not getattr(args, "metadata_only", False),
-        taxonomy_path=args.taxonomy,
-        db_path=args.db.expanduser().resolve(),
-        compiled_questions_path=DEFAULT_COMPILED_QUESTIONS_PATH,
-        proxy_url=args.proxy,
-        rpm_limit=args.rpm,
-        tpm_limit=args.tpm,
-        rpd_limit=args.rpd,
-        max_concurrency=args.concurrency,
-    )
+    config = build_config(args)
 
     def _dispatch() -> int:
         if args.command == "scan":

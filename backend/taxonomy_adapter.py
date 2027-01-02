@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -153,7 +155,29 @@ def validate_answers(answers: dict | None, questions: dict) -> None:
 
 
 def compile_questions_file(taxonomy_path: Path, output_path: Path) -> tuple[Path, dict[str, QuestionMeta]]:
-    """Compile taxonomy JSON into a reusable Decisions API body JSON file."""
+    """Compile taxonomy JSON into a reusable Decisions API body JSON file atomically."""
     body, metas = load_and_adapt_taxonomy(taxonomy_path)
-    output_path.write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=output_path.parent,
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(payload)
+        os.replace(tmp_path, output_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     return output_path, metas
