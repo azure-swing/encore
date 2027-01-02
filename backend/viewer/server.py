@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+import anyio
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -127,7 +128,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        stop_task()
+        stop_task(wait_timeout=3.0)
         user_store.close()
 
 
@@ -225,6 +226,15 @@ async def _request_context(request: Request, call_next):
         language.reset(token)
 
 
+def _apply_security_headers(resp: Response) -> Response:
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    content_type = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if content_type == "text/html" and "content-security-policy" not in resp.headers:
+        resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return resp
+
+
 async def _security_and_cache_headers(request: Request, call_next):
     allowed = set(_LOCAL_HOSTS)
     if is_testclient_request(request):
@@ -238,23 +248,23 @@ async def _security_and_cache_headers(request: Request, call_next):
     host_headers = request.headers.getlist("host")
     parsed_host: tuple[str, int] | None = None
     if len(host_headers) > 1:
-        return JSONResponse({"detail": "Forbidden host header"}, status_code=403)
+        return _apply_security_headers(JSONResponse({"detail": "Forbidden host header"}, status_code=403))
     if len(host_headers) == 1:
         raw_host = host_headers[0].strip()
         if raw_host:
             parsed_host = _parse_host_port(raw_host, req_scheme)
             if parsed_host is None or (not wildcard_bind and parsed_host[0] not in allowed):
-                return JSONResponse({"detail": "Forbidden host header"}, status_code=403)
+                return _apply_security_headers(JSONResponse({"detail": "Forbidden host header"}, status_code=403))
 
     library = request.headers.get("x-encore-library")
     if library and library != getattr(request.app.state, "library_id", None):
-        return JSONResponse({"detail": msg("api.server.003")}, status_code=409)
+        return _apply_security_headers(JSONResponse({"detail": msg("api.server.003")}, status_code=409))
 
     if request.method in _MUTATING_METHODS:
         sec_sites = request.headers.getlist("sec-fetch-site")
         if sec_sites:
             if len(sec_sites) > 1 or sec_sites[0].strip().lower() not in _ALLOWED_FETCH_SITES:
-                return JSONResponse({"detail": "Cross-site request blocked"}, status_code=403)
+                return _apply_security_headers(JSONResponse({"detail": "Cross-site request blocked"}, status_code=403))
 
         origins = request.headers.getlist("origin")
         if origins:
@@ -264,16 +274,16 @@ async def _security_and_cache_headers(request: Request, call_next):
                 or parsed_host is None
                 or parsed_origin != (req_scheme, parsed_host[0], parsed_host[1])
             ):
-                return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
+                return _apply_security_headers(JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403))
 
         if getattr(request.app.state, "user_error", "") and request.url.path.startswith(("/api/user/", "/api/playlists/")):
-            return JSONResponse({"detail": msg(request.app.state.user_error)}, status_code=503)
+            return _apply_security_headers(JSONResponse({"detail": msg(request.app.state.user_error)}, status_code=503))
 
     resp = await call_next(request)
     p = request.url.path
     if p == "/" or p.startswith("/static/"):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
-    return resp
+    return _apply_security_headers(resp)
 
 
 def _attach_note(track_dict: dict[str, Any], notes_map: dict[int, dict[str, Any]]) -> dict[str, Any]:
@@ -737,37 +747,42 @@ async def api_query_embed(req: EmbedQueryRequest, request: Request):
     if not eng.n:
         raise HTTPException(400, msg("api.server.014"))
     store = _get_store()
-    allowed = req.resolve(eng, store)
+    allowed = await anyio.to_thread.run_sync(req.resolve, eng, store)
 
-    def local_result(reason: str) -> dict:
+    async def local_result(reason: str) -> dict:
         if not text:
             raise HTTPException(400, msg("api.server.015", reason))
-        items = eng.search_local(text, eng.n if req.compact else req.limit, allowed)
-        if req.compact:
-            items = [{"id": item["id"], "hit_reasons": item.get("hit_reasons", [])} for item in items]
-        else:
+        notice = reason + (msg("api.server.016") if image_bytes else "")
+
+        def _run_local() -> list[dict[str, Any]]:
+            items = eng.search_local(text, eng.n if req.compact else req.limit, allowed)
+            if req.compact:
+                return [{"id": item["id"], "hit_reasons": item.get("hit_reasons", [])} for item in items]
             notes = store.get_all_notes()
             for item in items:
                 _attach_note(item, notes)
+            return items
+
+        items = await anyio.to_thread.run_sync(_run_local)
         return {
             "mode": "local", "model": None, "centered": False, "prompt_tokens": 0,
-            "notice": reason + (msg("api.server.016") if image_bytes else ""),
+            "notice": notice,
             "total": len(items), "items": items,
         }
 
     if req.local_only:
-        return local_result(msg("api.server.017"))
+        return await local_result(msg("api.server.017"))
     if not eng.emb_count or (allowed is not None and not any(
         t["has_embedding"] and t["id"] in allowed for t in eng.tracks
     )):
-        return local_result(msg("api.server.018"))
+        return await local_result(msg("api.server.018"))
     if eng.embedding_model != DEFAULT_EMBED_MODEL:
-        return local_result(msg("api.server.019"))
-    api_key = get_api_key_value()
+        return await local_result(msg("api.server.019"))
+    api_key = await anyio.to_thread.run_sync(get_api_key_value)
     if not api_key:
-        return local_result(msg("api.server.020"))
+        return await local_result(msg("api.server.020"))
 
-    cfg = load_settings()
+    cfg = await anyio.to_thread.run_sync(load_settings)
     emb_cfg = EmbeddingConfig(
         db_path=eng.db_path,
         model=DEFAULT_EMBED_MODEL,
@@ -785,14 +800,15 @@ async def api_query_embed(req: EmbedQueryRequest, request: Request):
             config=emb_cfg,
         )
     except Exception:
-        return local_result(msg("api.server.021"))
+        return await local_result(msg("api.server.021"))
 
     mode = "multimodal" if (text and image_bytes) else ("image" if image_bytes else "text")
     ranking_mode = mode
     if mode == "image" and (not req.calibrate_image or DEFAULT_EMBED_MODEL != IMAGE_MEAN_MODEL):
         ranking_mode = "raw"
-    centered = eng.has_modality_centroid(ranking_mode, qvec)
-    try:
+
+    def _rank_embedding() -> tuple[bool, list[dict[str, Any]]]:
+        centered = eng.has_modality_centroid(ranking_mode, qvec)
         if req.compact:
             # Only ids and scores leave the engine. Refining a search never resends
             # the image/text and still includes matches beyond the initial page.
@@ -802,12 +818,15 @@ async def api_query_embed(req: EmbedQueryRequest, request: Request):
             items.sort(key=lambda item: -item["similarity"])
         else:
             items = eng.search_by_embedding(qvec, limit=req.limit, allowed_ids=allowed, mode=ranking_mode)
+            notes = store.get_all_notes()
+            for item in items:
+                _attach_note(item, notes)
+        return centered, items
+
+    try:
+        centered, items = await anyio.to_thread.run_sync(_rank_embedding)
     except ValueError:
-        return local_result(msg("api.server.022"))
-    if not req.compact:
-        notes = store.get_all_notes()
-        for item in items:
-            _attach_note(item, notes)
+        return await local_result(msg("api.server.022"))
     return {
         "mode": mode,
         "model": DEFAULT_EMBED_MODEL,
@@ -853,6 +872,8 @@ def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str,
         try:
             remote = fetch_playlist(raw, source=src, proxy_url=proxy_opt)
             break
+        except json.JSONDecodeError as exc:
+            last_exc = exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except Exception as exc:
@@ -977,7 +998,8 @@ def reveal_track(request: Request, track_id: int, revision: str):
             command = ["/usr/bin/open", "-R", str(path)]
         else:
             command = ["xdg-open", str(path.parent)]
-        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=proc.wait, daemon=True).start()
     except OSError:
         raise HTTPException(400, msg("track.unavailable")) from None
     return {"ok": True}
@@ -1218,10 +1240,13 @@ def api_cover(track_id: int):
         artist=t["artist"],
         color_hex=t["cluster_color"],
     )
+    headers = {"Cache-Control": "private, no-cache"}
+    if mime.split(";", 1)[0].strip().lower() == "image/svg+xml":
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
     return Response(
         content=data,
         media_type=mime,
-        headers={"Cache-Control": "private, no-cache"},
+        headers=headers,
     )
 
 
@@ -1318,7 +1343,10 @@ def api_audio(track_id: int, request: Request, compat: bool = False):
         )
 
     # Direct file stream with HTTP Range support
-    total = fpath.stat().st_size
+    try:
+        total = fpath.stat().st_size
+    except OSError:
+        raise HTTPException(404, msg("api.server.034")) from None
     mime = guess_audio_mime(fpath)
     rng = _checked_range(range_header, total)
 
@@ -1372,6 +1400,11 @@ def _probe_host(host: str) -> str:
     return host
 
 
+def _url_host(host: str) -> str:
+    probe = _probe_host(host).strip("[]")
+    return f"[{probe}]" if ":" in probe else probe
+
+
 def _library_id(db_path: Path) -> str:
     # Distinguish installations and catalogues without returning a private filesystem path.
     paths = (WORKSPACE_DIR, db_path.resolve())
@@ -1385,8 +1418,7 @@ def api_instance():
 
 
 def _is_encore_running(host: str, port: int, db_path: Path, timeout: float = 0.5) -> bool:
-    probe = _probe_host(host)
-    url_host = f"[{probe}]" if ":" in probe else probe
+    url_host = _url_host(host)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(f"http://{url_host}:{port}/api/instance", timeout=timeout) as resp:
@@ -1435,7 +1467,7 @@ def main() -> None:
     args.db = args.db.expanduser().resolve()
     port, already_running = _resolve_port(args.host, args.port, auto_port=args.auto_port, db_path=args.db)
     if already_running and port is not None:
-        url = f"http://{_probe_host(args.host)}:{port}/"
+        url = f"http://{_url_host(args.host)}:{port}/"
         print(f"[Encore] Already running at {url}")
         if args.open:
             webbrowser.open(url)
@@ -1450,7 +1482,7 @@ def main() -> None:
 
     app.state.db_path = args.db
     app.state.allowed_host = args.host
-    url = f"http://{_probe_host(args.host)}:{port}/"
+    url = f"http://{_url_host(args.host)}:{port}/"
     if port != args.port:
         print(f"[Encore] Port {args.port} is unavailable; using {url} instead.")
     app.state.open_url = url if args.open else ""
