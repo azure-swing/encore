@@ -103,7 +103,7 @@ class UserStore:
     def __init__(self, db_path: Path | None) -> None:
         self.db_path = db_path
         self._empty: sqlite3.Connection | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._notes_cache: dict[int, dict[str, Any]] | None = None
         if db_path is None:
             # Degraded mode supplies empty query results and refuses any mutation.
@@ -117,14 +117,19 @@ class UserStore:
             conn.executescript(USER_SCHEMA_SQL)
 
     def close(self) -> None:
-        if self._empty is not None:
-            self._empty.close()
+        with self._lock:
+            if self._empty is not None:
+                self._empty.close()
+                self._empty = None
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        if self._empty is not None:
-            yield self._empty
-            return
+        if self.db_path is None:
+            with self._lock:
+                if self._empty is None:
+                    raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+                yield self._empty
+                return
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
