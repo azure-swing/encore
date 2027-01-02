@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 import tempfile
 import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -100,6 +104,82 @@ def _decode(path: Path) -> np.ndarray:
                 writer.join()
 
 
+# Bounded thread-safe in-memory cache for available_ids().
+# Guard against filesystem timestamp granularity (racy-mtime window) by
+# re-checking only the PNG filenames via os.scandir until dir_mtime_ns settles.
+_RACY_MTIME_NS = 1_000_000_000
+_MAX_CACHE_DIRS = 16
+
+
+@dataclass
+class _AvailableIdsEntry:
+    dir_mtime_ns: int
+    dir_ctime_ns: int
+    tracks_fp: tuple
+    png_names_fp: bytes
+    settled: bool
+    ready_ids: tuple[int, ...]
+
+
+_CACHE_LOCK = threading.Lock()
+_AVAILABLE_IDS_CACHE: OrderedDict[Path, _AvailableIdsEntry] = OrderedDict()
+_CACHE_GENERATION = 0
+
+
+def invalidate_available_ids_cache(cache_dir: Path | None = None) -> None:
+    """Clear cached available_ids() results for one directory or all directories."""
+    global _CACHE_GENERATION
+    resolved = cache_dir.resolve() if cache_dir is not None else None
+    with _CACHE_LOCK:
+        _CACHE_GENERATION += 1
+        if resolved is None:
+            _AVAILABLE_IDS_CACHE.clear()
+        else:
+            _AVAILABLE_IDS_CACHE.pop(resolved, None)
+
+
+def _tracks_fingerprint(tracks: list[dict], id_to_idx: dict[int, int]) -> tuple:
+    n = len(tracks)
+    items = []
+    for tid, idx in id_to_idx.items():
+        if not isinstance(idx, int) or idx < 0 or idx >= n:
+            continue
+        track = tracks[idx]
+        items.append((
+            tid,
+            str(track.get("file_path", "")),
+            track.get("duration_sec"),
+            track.get("file_size"),
+            track.get("file_mtime"),
+        ))
+    return tuple(items)
+
+
+def _scan_png_entries(cache_dir: Path) -> tuple[list[tuple[int, str]], bytes]:
+    """List candidate `<track_id>-*.png` files in cache_dir without statting audio files."""
+    candidates: list[tuple[int, str]] = []
+    names: list[str] = []
+    with os.scandir(cache_dir) as it:
+        for entry in it:
+            name = entry.name
+            if not name.endswith(".png") or "-" not in name:
+                continue
+            prefix = name.partition("-")[0]
+            if not prefix.isdecimal() or len(prefix) > 19:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+            except OSError:
+                continue
+            candidates.append((int(prefix), name))
+            names.append(name)
+    names.sort()
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update("\0".join(names).encode("utf-8", "surrogatepass"))
+    return candidates, digest.digest()
+
+
 def thumbnail_path(track_id: int, path: Path, cache_dir: Path) -> Path:
     stat = path.stat()
     stamp = f"v1\0{path}\0{stat.st_size}\0{stat.st_mtime_ns}".encode("utf-8", "surrogatepass")
@@ -123,23 +203,92 @@ def prepare_thumbnail(track_id: int, path: Path, cache_dir: Path) -> Path:
         temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)
+    invalidate_available_ids_cache(cache_dir)
     return target
 
 
 def available_ids(cache_dir: Path, tracks: list[dict], id_to_idx: dict[int, int]) -> list[int]:
     """Validate existing graphics only. Avoid probing every audio file at startup."""
+    resolved_dir = cache_dir.resolve()
+    try:
+        dir_stat = os.stat(resolved_dir)
+    except OSError:
+        invalidate_available_ids_cache(resolved_dir)
+        return []
+
+    dir_mtime_ns = dir_stat.st_mtime_ns
+    dir_ctime_ns = dir_stat.st_ctime_ns
+    tracks_fp = _tracks_fingerprint(tracks, id_to_idx)
+    now_ns = time.time_ns()
+
+    with _CACHE_LOCK:
+        entry = _AVAILABLE_IDS_CACHE.get(resolved_dir)
+        gen_before = _CACHE_GENERATION
+        if (
+            entry is not None
+            and entry.dir_mtime_ns == dir_mtime_ns
+            and entry.dir_ctime_ns == dir_ctime_ns
+            and entry.tracks_fp == tracks_fp
+        ):
+            if entry.settled:
+                _AVAILABLE_IDS_CACHE.move_to_end(resolved_dir)
+                return list(entry.ready_ids)
+            candidate_entry = entry
+        else:
+            candidate_entry = None
+
+    try:
+        png_entries, png_names_fp = _scan_png_entries(resolved_dir)
+    except OSError:
+        invalidate_available_ids_cache(resolved_dir)
+        return []
+
+    if candidate_entry is not None and candidate_entry.png_names_fp == png_names_fp:
+        if (now_ns - dir_mtime_ns) >= _RACY_MTIME_NS:
+            with _CACHE_LOCK:
+                current = _AVAILABLE_IDS_CACHE.get(resolved_dir)
+                if current is candidate_entry:
+                    current.settled = True
+                    _AVAILABLE_IDS_CACHE.move_to_end(resolved_dir)
+        return list(candidate_entry.ready_ids)
+
     ready = []
-    for image in cache_dir.glob("*-*.png"):
-        prefix = image.name.partition("-")[0]
-        if not prefix.isdecimal() or len(prefix) > 19:
-            continue
-        track_id = int(prefix)
+    n_tracks = len(tracks)
+    for track_id, name in png_entries:
         idx = id_to_idx.get(track_id)
-        if idx is None:
+        if not isinstance(idx, int) or idx < 0 or idx >= n_tracks:
             continue
         try:
-            if image == thumbnail_path(track_id, Path(tracks[idx]["file_path"]), cache_dir):
+            if name == thumbnail_path(track_id, Path(tracks[idx]["file_path"]), cache_dir).name:
                 ready.append(track_id)
-        except OSError:
+        except (OSError, KeyError):
             continue
-    return sorted(ready)
+    ready_tuple = tuple(sorted(ready))
+
+    try:
+        post_stat = os.stat(resolved_dir)
+        dir_stable = (
+            post_stat.st_mtime_ns == dir_mtime_ns
+            and post_stat.st_ctime_ns == dir_ctime_ns
+        )
+    except OSError:
+        dir_stable = False
+
+    if dir_stable:
+        settled = (time.time_ns() - dir_mtime_ns) >= _RACY_MTIME_NS
+        new_entry = _AvailableIdsEntry(
+            dir_mtime_ns=dir_mtime_ns,
+            dir_ctime_ns=dir_ctime_ns,
+            tracks_fp=tracks_fp,
+            png_names_fp=png_names_fp,
+            settled=settled,
+            ready_ids=ready_tuple,
+        )
+        with _CACHE_LOCK:
+            if _CACHE_GENERATION == gen_before:
+                _AVAILABLE_IDS_CACHE[resolved_dir] = new_entry
+                _AVAILABLE_IDS_CACHE.move_to_end(resolved_dir)
+                while len(_AVAILABLE_IDS_CACHE) > _MAX_CACHE_DIRS:
+                    _AVAILABLE_IDS_CACHE.popitem(last=False)
+
+    return list(ready_tuple)

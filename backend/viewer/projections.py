@@ -12,6 +12,10 @@ from viewer.cache import save_cache
 
 METHODS = ("tsne", "pca", "isomap", "mds", "spectral", "lle", "ica")
 DEFER_TSNE_AT = 8_000
+QUADRATIC_METHOD_LIMIT = 4_000
+TSNE_METHOD_LIMIT = 12_000
+QUADRATIC_METHODS = frozenset({"mds", "isomap", "lle", "spectral"})
+MAX_CACHE_FILES_PER_PREFIX = 3
 log = logging.getLogger(__name__)
 
 
@@ -37,7 +41,7 @@ def local_layout(tracks: list[dict]) -> dict:
             "coords_3d": coords.round(4).tolist(), "labels": [0] * n}
 
 
-def _read_cache(path: Path, n: int, method: str) -> dict | None:
+def _read_cache(path: Path, n: int, method: str, *, require_labels: bool = True) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data["method"] != method:
@@ -46,15 +50,51 @@ def _read_cache(path: Path, n: int, method: str) -> dict | None:
             xy = np.asarray(data[f"coords_{dim}d"])
             if xy.shape != (n, dim) or not np.isfinite(xy).all():
                 return None
-        labels = data["labels"]
-        if len(labels) != n or any(type(x) is not int for x in labels):
-            return None
-        unique = set(labels)
-        if len(unique) > 14 or unique != set(range(len(unique))):
-            return None
+        if require_labels or "labels" in data:
+            labels = data["labels"]
+            if len(labels) != n or any(type(x) is not int for x in labels):
+                return None
+            unique = set(labels)
+            if len(unique) > 14 or unique != set(range(len(unique))):
+                return None
         return data
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
+
+
+def _prune_cache(
+    cache_dir: Path,
+    pattern: str,
+    *,
+    keep: int = MAX_CACHE_FILES_PER_PREFIX,
+    preserve: Path | None = None,
+) -> None:
+    """Keep only the most recent projection cache files matching pattern."""
+    keep = max(1, keep)
+    try:
+        preserve_name = preserve.name if preserve is not None else None
+        entries: list[tuple[int, int, str, Path]] = []
+        for candidate in cache_dir.glob(pattern):
+            try:
+                st = candidate.stat()
+            except OSError:
+                continue
+            entries.append((
+                1 if candidate.name == preserve_name else 0,
+                st.st_mtime_ns,
+                candidate.name,
+                candidate,
+            ))
+        if len(entries) <= keep:
+            return
+        entries.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        for _, _, _, stale in entries[keep:]:
+            try:
+                stale.unlink(missing_ok=True)
+            except OSError:
+                log.debug("Failed to prune stale projection cache %s", stale, exc_info=True)
+    except OSError:
+        log.debug("Projection cache pruning skipped for %s/%s", cache_dir, pattern, exc_info=True)
 
 
 def _project(method: str, dim: int, features: np.ndarray) -> np.ndarray:
@@ -89,20 +129,38 @@ def _project(method: str, dim: int, features: np.ndarray) -> np.ndarray:
     return values
 
 
-def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path, *, startup: bool = False) -> dict:
+def layout(
+    method: str,
+    matrix: np.ndarray,
+    tracks: list[dict],
+    cache_dir: Path,
+    *,
+    startup: bool = False,
+    compute_clusters: bool = True,
+) -> dict:
     n = len(tracks)
     if method not in METHODS:
         raise ValueError(f"Unsupported projection method: {method}")
     if n < 2 or matrix.size == 0 or not np.any(np.ptp(matrix, axis=0) > 1e-7):
-        return local_layout(tracks)
+        res = local_layout(tracks)
+        if not compute_clusters:
+            res.pop("labels", None)
+        return res
     # Avoid quadratic memory pressure from pairwise distance algorithms on large libraries.
-    if n <= 6 or (n > 4000 and method in {"mds", "isomap", "lle"}) or (n > 12_000 and method == "tsne"):
+    if (
+        n <= 6
+        or (n > QUADRATIC_METHOD_LIMIT and method in QUADRATIC_METHODS)
+        or (n > TSNE_METHOD_LIMIT and method == "tsne")
+    ):
         method = "pca"
+    arr = np.ascontiguousarray(matrix)
     digest = hashlib.blake2b(digest_size=12)
-    digest.update(np.ascontiguousarray(matrix))
+    digest.update(f"{arr.shape!r}\0{arr.dtype}\0{int(bool(compute_clusters))}\0".encode("utf-8"))
+    digest.update(arr)
     digest.update(np.asarray([t["id"] for t in tracks], dtype="<i8"))
-    path = cache_dir / f"projection_v2_{method}_{digest.hexdigest()}.json"
-    cached = _read_cache(path, n, method)
+    cache_prefix = f"projection_v2_{method}_"
+    path = cache_dir / f"{cache_prefix}{digest.hexdigest()}.json"
+    cached = _read_cache(path, n, method, require_labels=compute_clusters)
     if cached is not None:
         return cached
     # Preserve the same input scaling and family assignment as a later t-SNE
@@ -110,12 +168,12 @@ def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path,
     deferred = startup and method == "tsne" and n >= DEFER_TSNE_AT
     if deferred:
         method = "pca"
-        path = cache_dir / f"projection_v2_initial_{digest.hexdigest()}.json"
-        cached = _read_cache(path, n, method)
+        cache_prefix = "projection_v2_initial_"
+        path = cache_dir / f"{cache_prefix}{digest.hexdigest()}.json"
+        cached = _read_cache(path, n, method, require_labels=compute_clusters)
         if cached is not None:
             return cached
     try:
-        from sklearn.cluster import KMeans
         from sklearn.decomposition import PCA
 
         features = matrix
@@ -123,18 +181,26 @@ def layout(method: str, matrix: np.ndarray, tracks: list[dict], cache_dir: Path,
             centered = matrix - matrix.mean(axis=0)
             features = centered / np.maximum(np.linalg.norm(centered, axis=1, keepdims=True), 1e-8)
         pca = PCA(n_components=min(50, n - 1, features.shape[1]), random_state=42).fit_transform(features)
-        k = min(14, n, max(2, min(4, n // 2) if n < 12 else max(4, n // 90)))
-        labels = KMeans(n_clusters=k, random_state=42, n_init=10).fit_predict(pca)
-        labels = np.unique(labels, return_inverse=True)[1].tolist()
-        result = {
-            "method": method, "labels": labels,
+        result: dict = {
+            "method": method,
             "coords_2d": _normalize(_project(method, 2, pca)),
             "coords_3d": _normalize(_project(method, 3, pca)),
         }
+        if compute_clusters:
+            from sklearn.cluster import KMeans
+
+            k = min(14, n, max(2, min(4, n // 2) if n < 12 else max(4, n // 90)))
+            labels = KMeans(n_clusters=k, random_state=42, n_init=10).fit_predict(pca)
+            result["labels"] = np.unique(labels, return_inverse=True)[1].tolist()
     except (ImportError, ArithmeticError, MemoryError, ValueError, RuntimeError, TypeError, np.linalg.LinAlgError):
         log.warning("Projection %s unavailable, using simpler layout", method, exc_info=True)
         if method == "pca":
-            return local_layout(tracks)
-        return layout("pca", matrix, tracks, cache_dir)
+            res = local_layout(tracks)
+            if not compute_clusters:
+                res.pop("labels", None)
+            return res
+        return layout("pca", matrix, tracks, cache_dir, compute_clusters=compute_clusters)
     save_cache(path, json.dumps(result, allow_nan=False).encode())
+    if path.is_file():
+        _prune_cache(cache_dir, f"{cache_prefix}*.json", keep=MAX_CACHE_FILES_PER_PREFIX, preserve=path)
     return result
