@@ -420,44 +420,73 @@ def _pick_curated_records(
         col = eng.score_id_to_col.get(qid)
         if col is None:
             continue
-        vals = eng.score_mat[pool_arr, col]
-        if float(vals.max()) <= 0.0:
+        valid = eng.score_present[pool_arr, col]
+        if not valid.any():
             continue
-        order = np.argsort(vals) if direction == "low" else np.argsort(-vals)
-        cands = [
-            int(pool_arr[int(k)])
-            for k in order[: min(10, len(order))]
-            if _can_pick(int(pool_arr[int(k)])) and (direction != "low" or float(vals[int(k)]) > 0.0)
-        ]
+        vals = eng.score_mat[pool_arr, col]
+        order = np.argsort(np.where(valid, vals if direction == "low" else -vals, np.inf))
+        cands: list[int] = []
+        for k_np in order:
+            k = int(k_np)
+            if not valid[k]:
+                break
+            idx = int(pool_arr[k])
+            if _can_pick(idx):
+                cands.append(idx)
+                if len(cands) >= 10:
+                    break
         if not cands:
             continue
         chosen = cands[0] if not seed else rng.choice(cands[: min(3, len(cands))])
         score_val = float(eng.score_mat[chosen, col])
         _add(chosen, role, kicker, desc, {"metric": f"{score_val:.1f} / 5"})
 
-    # 3. Rare IDF acoustic gem
+    # 3. Rare IDF acoustic gem (vectorized across pool x eligible rare tags)
     if eng.noul_mat.shape[1] > 0 and len(items) < 10:
-        best_gem: tuple[float, int, dict[str, Any]] | None = None
-        for i in pool:
-            if not _can_pick(i):
-                continue
-            rtags = _track_rare_tags(eng, i, limit=1)
-            if not rtags:
-                continue
-            rt = rtags[0]
-            if rt["df"] <= max(3, int(eng.n * 0.16)):
-                sc = rt["prob"] * rt["idf"] * (0.9 + 0.2 * rng.random() if seed else 1.0)
-                if best_gem is None or sc > best_gem[0]:
-                    best_gem = (sc, i, rt)
-        if best_gem is not None:
-            _, gem_idx, rt = best_gem
-            _add(
-                gem_idx,
-                "rare_gem",
-                msg("api.crate.034"),
-                msg("api.crate.035", rt['df'], rt['name']),
-                {"metric": rt["name"]},
+        elig_mask = np.fromiter((_can_pick(i) for i in pool), dtype=bool, count=len(pool))
+        elig_arr = pool_arr[elig_mask]
+        max_df = max(3, int(eng.n * 0.16))
+        elig_qs = [
+            q for q in eng.noul_qs
+            if not (q["is_generic"] or q.get("category") == "mood_tag" or eng.is_common_tag(q))
+            and 0 < int(q["df"]) <= max_df
+        ]
+        if elig_arr.size > 0 and elig_qs:
+            elig_cols = np.asarray([q["col"] for q in elig_qs], dtype=np.intp)
+            idf_vec = eng.noul_idf[elig_cols].astype(np.float32)
+            cat_boost = np.asarray(
+                [
+                    1.25 if q["category"] in ("instruments_timbres", "vocals", "production_structure") else 1.0
+                    for q in elig_qs
+                ],
+                dtype=np.float32,
             )
+            penalty = np.asarray([float(q["explain_penalty"]) for q in elig_qs], dtype=np.float32)
+            tag_weight = (0.45 + 0.55 * np.minimum(2.6, idf_vec / 2.0)) * penalty * cat_boost
+
+            sub_p = eng.noul_mat[elig_arr][:, elig_cols]
+            sub_present = eng.noul_present[elig_arr][:, elig_cols]
+            valid_mask = sub_present & (sub_p >= np.float32(0.54))
+            has_any = valid_mask.any(axis=1)
+            if has_any.any():
+                hit_rows = np.flatnonzero(has_any)
+                hit_p = np.where(valid_mask[hit_rows], sub_p[hit_rows], np.float32(0.0))
+                best_col_local = np.argmax(hit_p * tag_weight, axis=1)
+                best_p = hit_p[np.arange(hit_rows.size), best_col_local]
+                gem_scores = best_p * idf_vec[best_col_local]
+                if seed:
+                    np_rng = np.random.default_rng(rng.getrandbits(64))
+                    gem_scores = gem_scores * np_rng.uniform(0.9, 1.1, size=hit_rows.size).astype(np.float32)
+                winner = int(np.argmax(gem_scores))
+                gem_idx = int(elig_arr[hit_rows[winner]])
+                q = elig_qs[int(best_col_local[winner])]
+                _add(
+                    gem_idx,
+                    "rare_gem",
+                    msg("api.crate.034"),
+                    msg("api.crate.035", int(q["df"]), q["name"]),
+                    {"metric": q["name"]},
+                )
 
     # 4. Cross-boundary contrast highlight (same mood/vector, different genre)
     if len(pool) >= 4 and len(items) < 11:
