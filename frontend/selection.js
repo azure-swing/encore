@@ -199,6 +199,7 @@ export class Selection {
       </div>
       ${list.length ? `<div class="crate-drawer-foot">
         <button class="btn primary sm" data-play="0">${htmlMsg("selection.019")}</button>
+        <button class="btn ghost sm" data-save-playlist>${htmlMsg("selection.savePlaylist")}</button>
         ${list.length >= 2 ? `<button class="btn ghost sm" data-compare>${htmlMsg("selection.018")}</button>` : ""}
         <button class="btn ghost sm" data-card>${htmlMsg("selection.020")}</button>
         <button class="btn ghost sm" data-export="m3u">M3U</button>
@@ -217,6 +218,9 @@ export class Selection {
     if (btn.hasAttribute("data-play")) {
       this.dialog.close();
       this.player.play(list[Number(btn.dataset.play)], { queue: list, forcePreview: false, origin: { view: "selection" } });
+    } else if (btn.hasAttribute("data-save-playlist")) {
+      this.dialog.close();
+      this.onSavePlaylist?.(list.slice());
     } else if (btn.hasAttribute("data-compare")) {
       this.dialog.close();
       this.compare.open(list[0], list[1], list);

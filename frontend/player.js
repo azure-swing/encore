@@ -106,6 +106,7 @@ class PlayerController {
       // ignore
     }
     this._syncUI();
+    if (key === "autoNext" || key === "playMode") this._emit();
   }
 
   cyclePlayMode() {
@@ -245,12 +246,12 @@ class PlayerController {
     });
 
     this.audio.addEventListener("ended", () => {
-      if (this.playMode === "repeat_one" && this.current && !(this.autoNext && this.priorityCount)) {
+      if (!this.autoNext) return;
+      if (this.playMode === "repeat_one" && this.current && !this.priorityCount) {
         this.audio.currentTime = 0;
         this._startAudio();
         return;
       }
-      if (!this.autoNext) return;
       if (this.queue.length > 1) {
         this.next();
       } else if (this.playMode === "shuffle" && this.current) {
@@ -598,6 +599,13 @@ class PlayerController {
 
   playCollection(queue) {
     this.play(queue[0], { queue, forcePreview: this.previewChorus, silent: true });
+  }
+
+  playSequence(queue, { startAtStart = false, forcePreview = false, origin = null } = {}) {
+    if (!Array.isArray(queue) || queue.length === 0) return;
+    if (!this.autoNext) this.setPreference("autoNext", true);
+    if (this.playMode !== "order") this.setPreference("playMode", "order");
+    this.play(queue[0], { queue, forcePreview, startAtStart, origin });
   }
 
   play(track, { queue = null, forcePreview = null, startAtStart = false, silent = false,

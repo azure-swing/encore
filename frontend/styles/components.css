@@ -140,7 +140,6 @@
 .icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .icon-btn.active-heart { color: var(--rose); background: color-mix(in srgb, var(--rose) 11%, transparent); }
-.icon-btn.active-star { color: var(--ochre); background: color-mix(in srgb, var(--ochre) 12%, transparent); }
 .icon-btn.active-mode { color: var(--on-tonal); background: var(--tonal-pill); }
 
 .ghost-sm-btn, .pill-toggle {

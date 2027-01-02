@@ -88,10 +88,10 @@ def _now_iso() -> str:
 
 
 def annotated_ids(notes: dict[int, dict[str, Any]], available: Collection[int]) -> list[int]:
-    """The crate's 收藏与手记 also includes stars and non-blank notes."""
+    """The crate's 收藏与手记 includes favorites and non-blank notes."""
     return [
         tid for tid, n in notes.items()
-        if tid in available and (n.get("favorite") or n.get("important") or (n.get("note") or "").strip())
+        if tid in available and (n.get("favorite") or (n.get("note") or "").strip())
     ]
 
 
@@ -363,6 +363,41 @@ class UserStore:
                 (count, count, _now_iso(), playlist_id),
             )
             return True
+
+    def add_local_tracks(self, playlist_id: int, track_ids: list[int]) -> int | None:
+        """Batch-add tracks to a local playlist, preserving order and skipping duplicates."""
+        ordered = list(dict.fromkeys(int(tid) for tid in track_ids))
+        with self._lock, self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute(
+                "SELECT 1 FROM user_playlists WHERE id = ? AND source = 'local'", (playlist_id,)
+            ).fetchone():
+                return None
+            if not ordered:
+                return 0
+            pos = conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM user_playlist_tracks WHERE playlist_id = ?",
+                (playlist_id,),
+            ).fetchone()[0]
+            added = 0
+            for tid in ordered:
+                result = conn.execute(
+                    """INSERT OR IGNORE INTO user_playlist_tracks (playlist_id, position, track_id, source_id, match_method)
+                       VALUES (?, ?, ?, '', 'local')""",
+                    (playlist_id, pos, tid),
+                )
+                if result.rowcount:
+                    pos += 1
+                    added += 1
+            if added:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM user_playlist_tracks WHERE playlist_id = ?", (playlist_id,)
+                ).fetchone()[0]
+                conn.execute(
+                    "UPDATE user_playlists SET total_count = ?, matched_count = ?, updated_at = ? WHERE id = ?",
+                    (count, count, _now_iso(), playlist_id),
+                )
+            return added
 
     def playlist_ids(self, playlist_id: int | None) -> set[int] | None:
         if playlist_id is None:

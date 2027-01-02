@@ -87,9 +87,26 @@ class App {
     const onJumpToQuery = cond => this.jumpToQueryObject({ conditions: cond ? [cond] : [] });
     const onInspect = (id) => this.rightInspector.loadTrack(id, { autoOpen: true });
     const onOpenManage = () => this.switchView("manage");
-    const onOpenSettings = () => this.switchView("settings");
+    const onOpenSettings = (opts) => this.switchView("settings", opts);
     const onOpenShowcase = () => this.switchView("showcase");
-    const onClearPlaylist = () => this._setActivePlaylist(null);
+    const onClearPlaylist = () => {
+      const roamCenterId = this.currentView === "roam" ? this.roamView.data?.center?.id : null;
+      const bridgeSrc = this.currentView === "bridge" ? this.bridgeView.src : null;
+      const bridgeDst = this.currentView === "bridge" ? this.bridgeView.dst : null;
+      this._setActivePlaylist(null);
+      if (this.currentView === "roam") {
+        if (roamCenterId) this.loadRoam(roamCenterId);
+        else this.switchView("roam", { revisiting: true });
+      } else if (this.currentView === "bridge") {
+        if (bridgeSrc && bridgeDst && bridgeSrc.id !== bridgeDst.id) {
+          this.bridgeView.src = bridgeSrc;
+          this.bridgeView.dst = bridgeDst;
+          this.bridgeView.compute();
+        } else {
+          this.bridgeView.ensureReady(bridgeSrc);
+        }
+      }
+    };
     const onScope = (id) => this._setActivePlaylist(this.sidebarPlaylists.find(pl => pl.id === id) || null);
 
     this.rightInspector = new RightInspector(document.getElementById("right-inspector"), {
@@ -134,6 +151,7 @@ class App {
       onPick: () => this.openSpotlight(track => this.jumpToRoam(track.id), trText("app.004")),
       selection: this.selection,
       meta: this.meta,
+      onClearPlaylist,
       onJumpToQuery,
       onJumpToBridge: onBridge,
       onJumpToMap: (id) => this.jumpToMap(id),
@@ -144,6 +162,7 @@ class App {
     });
     this.bridgeView = new BridgeView(document.getElementById("view-bridge"), {
       selection: this.selection,
+      onClearPlaylist,
       onMap: steps => this.showRoute(steps),
       openSpotlight: (cb, placeholder) => this.openSpotlight(cb, placeholder),
       onRoam,
@@ -189,6 +208,7 @@ class App {
         return sampleCovers(this._shuffledGalaxyPoints, 17, (p) => this.trackById.get(p.id));
       },
       selection: this.selection,
+      onClearPlaylist,
       onInspect, onRoam, onArtist, onAlbum,
     });
     this.artistView = new ArtistView(document.getElementById("view-artist"), {
@@ -257,6 +277,7 @@ class App {
     this.queuePanel = new QueuePanel(this);
     this.focusPlayer = new FocusPlayer(this);
     this.trackActions = new TrackActions(this);
+    this.selection.onSavePlaylist = (tracks) => this.trackActions.playlists(tracks);
     player.getQueueOrigin = () => ({
       view: this.currentView, playlist: this.activePlaylist?.id,
       artist: this.currentView === "artist" ? this.artistView.route?.name : undefined,
@@ -714,7 +735,7 @@ class App {
     this.cancelHover = cancel;
   }
 
-  switchView(name, { targeted = false, focusImport = false, revisiting = false } = {}) {
+  switchView(name, { targeted = false, focusImport = false, focusProxy = false, revisiting = false } = {}) {
     if (!revisiting) this.navigation?.visit(name, targeted);
     cancelTransfer();
     this.smart.request++;
@@ -794,7 +815,7 @@ class App {
     } else if (name === "manage") {
       this.manageView.ensureLoaded({ focusImport });
     } else if (name === "settings") {
-      this.settingsView.ensureLoaded();
+      this.settingsView.ensureLoaded({ focusProxy });
     } else if (name === "home") {
       if (!hasCoverAmbient()) setAmbientColor(ACCENT_HEX);
       if (!this.homeData || this.discoveryView.data !== this.homeData) this.renderHome();

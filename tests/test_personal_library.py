@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from backend.viewer.user_store import UserStore
+from backend.viewer.user_store import UserStore, annotated_ids
 
 
 class PersonalLibraryTests(unittest.TestCase):
@@ -48,6 +48,17 @@ class PersonalLibraryTests(unittest.TestCase):
         self.assertTrue(self.store.set_local_track(pid, 5, add=True))
         pl = self.store.get_playlist(pid)
         self.assertEqual((pl["track_ids"], pl["matched_count"], pl["total_count"]), ([2, 5], 2, 2))
+        self.assertIsNone(self.store.add_local_tracks(imported["id"], [1, 2]))
+        self.assertEqual(self.store.add_local_tracks(pid, [5, 8, 8, 3, 2]), 2)
+        pl = self.store.get_playlist(pid)
+        self.assertEqual((pl["track_ids"], pl["matched_count"], pl["total_count"]), ([2, 5, 8, 3], 4, 4))
+        self.assertEqual(self.store.add_local_tracks(pid, [2, 8]), 0)
+
+    def test_annotated_ids_only_uses_favorites_and_notes(self):
+        self.store.update_track_note(1, favorite=True)
+        self.store.update_track_note(2, important=True)
+        self.store.update_track_note(3, note="深夜听")
+        self.assertEqual(set(annotated_ids(self.store.get_all_notes(), {1, 2, 3})), {1, 3})
 
     def test_counts_are_atomic_and_scoped_to_available_tracks(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

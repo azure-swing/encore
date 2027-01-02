@@ -1110,7 +1110,7 @@ export class CrateView {
             catalog_no: "TWIN",
             note: trText("crate.050", rec.title),
           },
-          user: prof.user || { favorite: false, important: false, note: "" },
+          user: prof.user || { favorite: false, note: "" },
         });
       } catch {
         this.onRoam?.(pair.id);

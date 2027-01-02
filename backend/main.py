@@ -48,6 +48,7 @@ from db import (
     rebuild_packs_from_archive,
     save_decision_result,
 )
+from gemini_api import mask_secret
 from gemini_cli import call_gemini_decide
 from rate_limiter import BatchStopped, SlidingWindowRateLimiter, run_workers
 from task_control import stop_requested, watch_controller
@@ -68,9 +69,10 @@ def _load_taxonomy_runtime(config: PipelineConfig) -> tuple[str, dict[str, Any]]
     return tag_version, compiled.get("questions") or {}
 
 
-def _check_tagging_tools() -> None:
-    resolve_api_key()
+def _check_tagging_tools() -> str:
+    secret = resolve_api_key()
     resolve_ffmpeg_exe()
+    return secret
 
 
 def _version_key(version: str | None) -> tuple[int, ...]:
@@ -87,6 +89,7 @@ async def _process_one_track(
     progress_prefix: str = "",
     tag_version: str | None = None,
     expected_questions: dict[str, Any] | None = None,
+    secret: str = "",
 ) -> tuple[bool, int]:
     """Decrypt/transcode one track, request Decisions, and persist results."""
     track_id = int(track_row["id"])
@@ -175,11 +178,12 @@ async def _process_one_track(
         print(f"{progress_prefix}[SKIP] id={track_id} | {file_path.name} | {exc}", flush=True)
         return True, 0
     except Exception as exc:
+        err_text = mask_secret(str(exc), secret)
         if not replacing:
-            mark_track_status(config.db_path, track_id, "error", str(exc)[:1000])
+            mark_track_status(config.db_path, track_id, "error", err_text[:1000])
         elapsed = time.perf_counter() - t0
         print(
-            f"{progress_prefix}[ERR] id={track_id} | {file_path.name} | {elapsed:.1f}s | {exc}",
+            f"{progress_prefix}[ERR] id={track_id} | {file_path.name} | {elapsed:.1f}s | {err_text}",
             file=sys.stderr,
             flush=True,
         )
@@ -270,7 +274,7 @@ def cmd_scan(config: PipelineConfig) -> None:
 
 def cmd_tag_one(config: PipelineConfig, target_path: Path) -> int:
     target_path = target_path.expanduser().resolve(strict=True)
-    _check_tagging_tools()
+    secret = _check_tagging_tools()
     _ensure_setup(config)
     row = get_track_by_path(config.db_path, target_path)
     if row is None:
@@ -297,6 +301,7 @@ def cmd_tag_one(config: PipelineConfig, target_path: Path) -> int:
             progress_prefix="[TAG] ",
             tag_version=tag_ver,
             expected_questions=expected_qs,
+            secret=secret,
         )
     )
     if ok:
@@ -324,7 +329,7 @@ async def _run_batch(config: PipelineConfig, include_errors: bool, limit: int | 
         print("No pending tracks to process.")
         return 0
 
-    _check_tagging_tools()
+    secret = _check_tagging_tools()
     daily_used = count_processed_last_24h(config.db_path)
     # Seed prompt estimate from any already-completed tracks in DB
     conn = get_connection(config.db_path)
@@ -367,6 +372,7 @@ async def _run_batch(config: PipelineConfig, include_errors: bool, limit: int | 
             ok, tokens = await _process_one_track(
                 row, config, limiter, progress_prefix=f"[{idx}/{total}] ",
                 tag_version=tag_ver, expected_questions=expected_qs,
+                secret=secret,
             )
         except BatchStopped:
             return

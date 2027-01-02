@@ -26,14 +26,16 @@ GCP_ENV_VARS_TO_STRIP = (
 )
 
 
-def build_cli_env(config: PipelineConfig) -> dict[str, str]:
+def build_cli_env(config: PipelineConfig, api_key: str | None = None) -> dict[str, str]:
     """Build clean subprocess environment with optional proxy routing and no GCP/Vertex."""
     env = os.environ.copy()
     for var in GCP_ENV_VARS_TO_STRIP:
         env.pop(var, None)
+    for var in ("GOOGLE_API_KEY", "GEMINI_FREE_API_KEY"):
+        env.pop(var, None)
 
-    api_key = resolve_api_key()
-    env["GEMINI_API_KEY"] = api_key
+    resolved_key = api_key if api_key is not None else resolve_api_key()
+    env["GEMINI_API_KEY"] = resolved_key
     proxy = (config.proxy_url or "").strip()
     if proxy:
         env["HTTP_PROXY"] = proxy
@@ -71,7 +73,7 @@ async def call_gemini_decide(
             return await post_json(client, "decisions", payload, secret=secret, operation="打标",
                                    retries=max_retries, limiter=rate_limiter, estimate=estimated_tokens)
 
-    env = build_cli_env(config)
+    env = build_cli_env(config, secret)
 
     async def send() -> tuple[int, str]:
         proc = await asyncio.create_subprocess_exec(

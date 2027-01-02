@@ -196,6 +196,10 @@
 }
 #sidebar-favorites.active svg { fill: var(--accent); }
 .sidebar-nav > :is(.side-tab,.side-action) span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-pl-item[aria-pressed=true]:not(.active) {
+  background: color-mix(in srgb, var(--tonal-pill) 52%, transparent);
+  color: var(--on-tonal);
+}
 .sidebar-pl-item[aria-pressed=true]:not(.active) .sidebar-pl-cover { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 /* Playlists */

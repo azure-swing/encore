@@ -1,5 +1,5 @@
 import { trText, htmlMsg } from "./i18n.js";
-import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
+import { bindNote, noteEditor } from "./track-notes.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
 import { bindFavorite } from "./favorites.js";
 import { api, applyCoverAmbient, downloadExport, esc, toast } from "./utils.js";
@@ -91,11 +91,12 @@ function connectOrbitAudio(el) {
 }
 
 export class RoamView {
-  constructor(rootEl, { onPick, selection, meta, onJumpToQuery, onJumpToBridge, onJumpToMap, onMapTrail, onArtist, onAlbum, onRandomRoam, onStep }) {
+  constructor(rootEl, { onPick, selection, meta, onClearPlaylist, onJumpToQuery, onJumpToBridge, onJumpToMap, onMapTrail, onArtist, onAlbum, onRandomRoam, onStep }) {
     this.root = rootEl;
     this.meta = meta;
     this.onPick = onPick;
     this.selection = selection;
+    this.onClearPlaylist = onClearPlaylist;
     this.onJumpToQuery = onJumpToQuery;
     this.onJumpToBridge = onJumpToBridge;
     this.onJumpToMap = onJumpToMap;
@@ -361,7 +362,10 @@ export class RoamView {
             </div>
             <div class="roam-toggles">
               ${this.activePlaylist
-                  ? `<span class="map-pl-pill" style="padding:3px 9px;font-size:11.5px;">${htmlMsg("map.069", esc(this.activePlaylist.name))}</span>`
+                  ? `<span class="map-pl-pill" title="${htmlMsg("map.069", esc(this.activePlaylist.name))}">
+                      <span>${htmlMsg("map.069", esc(this.activePlaylist.name))}</span>
+                      <button id="roam-pl-clear" type="button" aria-label="${htmlMsg("map.068")}" title="${htmlMsg("map.068")}">×</button>
+                    </span>`
                   : ""}
               <button class="pill-toggle ${this.excludeSameArtist ? "active" : ""}" id="roam-toggle-artist" title="${htmlMsg("roam.012")}">
                 ${htmlMsg("bridge.023")}
@@ -401,9 +405,6 @@ export class RoamView {
             <div style="display:flex;gap:4px;">
               <button class="icon-btn" id="insp-fav" title="${htmlMsg("index.028")}">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
-              </button>
-              <button class="icon-btn ${center.user?.important ? "active-star" : ""}" id="insp-imp" title="${htmlMsg("roam.014")}">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="${center.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
               </button>
             </div>
           </div>
@@ -627,6 +628,7 @@ export class RoamView {
     });
 
     this.root.querySelector("#roam-pick")?.addEventListener("click", () => this.onPick());
+    this.root.querySelector("#roam-pl-clear")?.addEventListener("click", () => this.onClearPlaylist?.());
     this.root.querySelector("#roam-random-btn")?.addEventListener("click", () => this.onRandomRoam?.());
     this.root.querySelector("#roam-to-bridge")?.addEventListener("click", () => this.onJumpToBridge(center));
     this.root.querySelector("#journey-map")?.addEventListener("click", () => this.onMapTrail(this.trail));
@@ -638,9 +640,7 @@ export class RoamView {
     this.root.querySelector("#journey-play-all")?.addEventListener("click", () => {
       if (this.trail.length === 0) return;
       const queue = this.trail.map((t) => ({ ...t, audio_url: `/api/audio/${t.id}` }));
-      player.autoNext = true;
-      document.getElementById("toggle-auto-next")?.classList.add("active");
-      player.play(queue[0], { queue, forcePreview: false, startAtStart: true });
+      player.playSequence(queue, { forcePreview: false, startAtStart: true });
       toast(trText("roam.040"));
     });
     this.root.querySelector("#journey-export-m3u")?.addEventListener("click", () => {
@@ -648,7 +648,6 @@ export class RoamView {
     });
 
     bindFavorite(this.root.querySelector("#insp-fav"), center.id);
-    bindImportant(this.root.querySelector("#insp-imp"), center);
 
     this.root.querySelectorAll(".insp-tab").forEach((tab) => {
       tab.addEventListener("click", () => {

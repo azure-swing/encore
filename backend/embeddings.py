@@ -627,7 +627,7 @@ async def _run_locked(config, limit, retry_errors, stop_file, on_progress):
         status = get_embedding_status(config.db_path, model=config.model)
         return {"processed": 0, "succeeded": 0, "failed": 0, "stopped": False, "status": status}
 
-    _resolve_key(config)
+    secret = _resolve_key(config)
     resolve_ffmpeg_exe()
     if on_progress:
         on_progress({"starting": True, "total": len(pending), "model": _normalize_model_name(config.model),
@@ -668,7 +668,7 @@ async def _run_locked(config, limit, retry_errors, stop_file, on_progress):
                 rate_limiter.stop_reason = str(exc)
                 event.update(rpd_stop=True, error=str(exc))
             except Exception as exc:
-                error = mask_secret(str(exc), _resolve_key(config))
+                error = mask_secret(str(exc), secret)
                 mark_embedding_error(config.db_path, track_id, config.model, error)
                 failed += 1
                 event.update(error=error)

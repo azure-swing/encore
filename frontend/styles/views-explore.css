@@ -1003,6 +1003,8 @@ body:has(:is(#view-bridge,#view-map).active) .app-main { border-color: var(--rul
 .q-library-scope strong { color: var(--ink); }
 .q-library-scope .inline-link { color: var(--accent); font-size: 12px; }
 .q-scope { margin: 0 0 18px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.q-scope-bar { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
+.q-scope-bar .inline-link { color: var(--accent); font-size: 12px; }
 .q-empty { color: var(--ink-2); text-align: center; font-size: 14px; padding: 36px 10px; }
 .q-empty button { margin: 5px; }
 #embed-clear-btn[hidden] { display: none; }

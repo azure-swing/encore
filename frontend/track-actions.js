@@ -182,23 +182,35 @@ export class TrackActions {
     await this.app.refreshPlaylists();
   }
 
-  playlists(track = null) {
+  async addMany(tracks, playlist) {
+    const ids = tracks.map(t => t.id);
+    const { added } = await api(`/api/playlists/${playlist.id}/tracks?revision=${this.app.meta.revision}`, {
+      method: "POST", body: JSON.stringify({ track_ids: ids }),
+    });
+    toast(added ? trText("track.addedCount", added, playlist.name) : trText("track.duplicate"));
+    await this.app.refreshPlaylists();
+  }
+
+  playlists(target = null) {
     const app = this.app;
+    const tracks = Array.isArray(target) ? target.filter(Boolean) : target ? [target] : [];
+    const single = tracks.length === 1 ? tracks[0] : null;
+    const batch = tracks.length > 1;
     const lists = app.sidebarPlaylists.filter(p => p.source === "local");
     const dialog = document.createElement("dialog");
     dialog.className = "local-playlists";
     dialog.setAttribute("aria-labelledby", "local-heading");
-    dialog.innerHTML = `<header><h2 id="local-heading">${htmlMsg(track ? "track.playlist" : "track.new")}</h2>
+    dialog.innerHTML = `<header><h2 id="local-heading">${htmlMsg(tracks.length ? "track.playlist" : "track.new")}</h2>
       <button class="icon-btn" data-close aria-label="${htmlMsg("history.023")}">×</button></header>
-      ${track ? `<p>${esc(track.title)} · ${esc(track.artist)}</p>
+      ${tracks.length ? `<p>${single ? `${esc(single.title)} · ${esc(single.artist)}` : htmlMsg("selection.saveHint", tracks.length)}</p>
         <div class="local-list">${lists.map(p => {
-          const inList = p.track_ids.includes(track.id);
-          return `<button data-list="${p.id}" ${inList ? "disabled" : ""}><span>${esc(p.name)}</span>
-            <small>${inList ? htmlMsg("track.duplicate") : htmlMsg("library.026", p.matched_count)}</small></button>`;
+          const allIn = tracks.every(t => p.track_ids.includes(t.id));
+          return `<button data-list="${p.id}" ${allIn ? "disabled" : ""}><span>${esc(p.name)}</span>
+            <small>${allIn ? htmlMsg("track.duplicate") : htmlMsg("library.026", p.matched_count)}</small></button>`;
         }).join("")}</div>` : `<p>${htmlMsg("track.createHint")}</p>`}
-      <form><input type="text" maxlength="64" required aria-label="${htmlMsg("track.name")}" placeholder="${htmlMsg("track.name")}" ${!track || !lists.length ? "autofocus" : ""}>
+      <form><input type="text" maxlength="64" required aria-label="${htmlMsg("track.name")}" placeholder="${htmlMsg("track.name")}" ${!tracks.length || !lists.length ? "autofocus" : ""}>
         <button class="btn primary" type="submit">${htmlMsg("track.new")}</button></form>
-      ${track ? "" : `<button type="button" class="inline-link" data-import>${htmlMsg("index.015")}</button>`}
+      ${tracks.length ? "" : `<button type="button" class="inline-link" data-import>${htmlMsg("index.015")}</button>`}
       <p role="alert" hidden></p>`;
     const field = dialog.querySelector("input");
     const save = async action => {
@@ -223,18 +235,22 @@ export class TrackActions {
         dialog.close();
         app.switchView("manage", { focusImport: true });
       }
-      if (btn.dataset.list) save(() => this.change(track, lists.find(p => p.id === Number(btn.dataset.list)), true));
+      if (btn.dataset.list) {
+        const pl = lists.find(p => p.id === Number(btn.dataset.list));
+        save(() => batch ? this.addMany(tracks, pl) : this.change(single, pl, true));
+      }
     };
     dialog.querySelector("form").onsubmit = e => {
       e.preventDefault();
       const name = field.value.trim();
       if (!name) return field.focus();
       save(async () => {
+        const payload = batch ? { name, track_ids: tracks.map(t => t.id) } : { name, track_id: single?.id };
         await api(`/api/playlists/local?revision=${app.meta.revision}`, {
-          method: "POST", body: JSON.stringify({ name, track_id: track?.id }),
+          method: "POST", body: JSON.stringify(payload),
         });
         await app.refreshPlaylists();
-        toast(trText(track ? "track.queued" : "track.created", name));
+        toast(batch ? trText("track.savedCount", name, tracks.length) : trText(single ? "track.queued" : "track.created", name));
       });
     };
     dialog.onclose = () => dialog.remove();

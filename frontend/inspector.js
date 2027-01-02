@@ -1,6 +1,6 @@
 import { trText, htmlMsg } from "./i18n.js";
 import { loading, reveal, takeCover, landCover } from "./motion.js";
-import { bindImportant, bindNote, noteEditor } from "./track-notes.js";
+import { bindNote, noteEditor } from "./track-notes.js";
 import { bindFavorite } from "./favorites.js";
 import { api, applyCoverAmbient, esc, fmtTime } from "./utils.js";
 import { bindProfileWidth, listeningSummary, pitchFigure, paintPitch } from "./profile-ui.js";
@@ -166,9 +166,6 @@ export class RightInspector {
           <button class="icon-btn" id="ri-fav-btn" title="${htmlMsg("index.028")}">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-4.5-9.2-9C1.3 8.5 3.4 5 7 5c2.1 0 3.7 1.1 5 2.7C13.3 6.1 14.9 5 17 5c3.6 0 5.7 3.5 4.2 7-2.2 4.5-9.2 9-9.2 9Z"/></svg>
           </button>
-          <button class="icon-btn ${p.user?.important ? "active-star" : ""}" id="ri-imp-btn" title="${htmlMsg("track-notes.002")}">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="${p.user?.important ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.8"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>
-          </button>
         </div>
         ${p.has_tags || p.has_embedding ? `<div class="ri-summary">
           <span class="lib-fam-dot" style="background:${esc(p.cluster_color)}"></span>${esc(p.cluster_name)}
@@ -238,7 +235,6 @@ export class RightInspector {
     this.body.querySelector("#ri-bridge")?.addEventListener("click", () => this.onBridge(p));
     this.body.querySelector("#ri-roam-btn")?.addEventListener("click", () => this.onRoam(p.id));
     bindFavorite(this.body.querySelector("#ri-fav-btn"), p.id);
-    bindImportant(this.body.querySelector("#ri-imp-btn"), p);
     bindNote(this.body, p.id);
   }
 

@@ -107,7 +107,7 @@
   "api.control.006": "请检查音乐目录的路径",
   "api.control.007": "请填写存在的本机音乐目录绝对路径",
   "api.control.008": "代理地址格式不正确，留空表示直连",
-  "api.control.009": "无法保存密钥，请检查密钥格式和 pywin32 环境",
+  "api.control.009": "无法保存密钥，请检查密钥格式和本机写入权限",
   "api.control.010": "音乐目录已在其他窗口更改，请刷新后确认目录",
   "api.control.011": "请先在设置里配置存在的音乐目录",
   "api.control.012": "向量化需要可用的 API 密钥和 FFmpeg",
@@ -165,5 +165,6 @@
   "family.track": "本地曲目",
   "family.group": "听感分组 {0}",
   "family.soundscape": "声景",
-  "api.control.changedMode": "其他窗口更改了音频分段方式。请刷新页面，确认发送范围后再开始。"
+  "api.control.changedMode": "其他窗口更改了音频分段方式。请刷新页面，确认发送范围后再开始。",
+  "api.control.localOnly": "仅允许从本机访问此操作"
 }

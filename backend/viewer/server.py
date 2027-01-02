@@ -821,6 +821,11 @@ def api_import_playlist(req: PlaylistImportRequest):
 class NewLocalPlaylist(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     track_id: int | None = None
+    track_ids: list[int] | None = Field(default=None, max_length=5000)
+
+
+class LocalPlaylistTracks(BaseModel):
+    track_ids: list[int] = Field(min_length=1, max_length=5000)
 
 
 def _check_current_track(track_id: int, revision: str):
@@ -836,14 +841,28 @@ def _check_current_track(track_id: int, revision: str):
 def create_local_playlist(item: NewLocalPlaylist, revision: str):
     if not item.name.strip():
         raise HTTPException(400, msg("smart-lists.019"))
-    tracks = []
+    ids = list(item.track_ids) if item.track_ids is not None else []
     if item.track_id is not None:
-        _check_current_track(item.track_id, revision)
-        tracks.append({"track_id": item.track_id, "match_method": "local"})
+        ids.append(item.track_id)
+    tracks = []
+    for tid in dict.fromkeys(ids):
+        _check_current_track(tid, revision)
+        tracks.append({"track_id": tid, "match_method": "local"})
     return _get_store().upsert_playlist(
         source="local", source_id=uuid.uuid4().hex, name=item.name.strip(),
         total_count=len(tracks), matched=tracks, unmatched=[],
     )
+
+
+@app.post("/api/playlists/{playlist_id}/tracks")
+def add_local_playlist_tracks(playlist_id: int, item: LocalPlaylistTracks, revision: str):
+    ordered = list(dict.fromkeys(item.track_ids))
+    for tid in ordered:
+        _check_current_track(tid, revision)
+    added = _get_store().add_local_tracks(playlist_id, ordered)
+    if added is None:
+        raise HTTPException(404, msg("api.server.025"))
+    return {"added": added, "total": len(ordered)}
 
 
 @app.post("/api/playlists/{playlist_id}/tracks/{track_id}")

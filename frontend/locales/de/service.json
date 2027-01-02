@@ -107,7 +107,7 @@
   "api.control.006": "Bitte prüfe den Pfad zum Musikordner.",
   "api.control.007": "Bitte gib einen existierenden absoluten Pfad zu einem lokalen Musikordner an.",
   "api.control.008": "Ungültiges Proxy-URL-Format. Für Direktverbindung leer lassen.",
-  "api.control.009": "API-Schlüssel konnte nicht gespeichert werden. Prüfe Schlüsselformat und pywin32-Umgebung.",
+  "api.control.009": "API-Schlüssel konnte nicht gespeichert werden. Prüfe Schlüsselformat und lokale Schreibrechte.",
   "api.control.010": "Der Musikordner wurde in einem anderen Fenster geändert. Lade neu, um zu bestätigen.",
   "api.control.011": "Richte zuerst einen existierenden Musikordner in den Einstellungen ein.",
   "api.control.012": "Audio-Embeddings erfordern einen gültigen API-Schlüssel und FFmpeg.",
@@ -165,5 +165,6 @@
   "family.track": "Lokaler Titel",
   "family.group": "Klanggruppe {0}",
   "family.soundscape": "Klanglandschaft",
-  "api.control.changedMode": "Der Audio-Abtastmodus wurde in einem anderen Fenster geändert. Lade die Seite neu und prüfe den Sendeumfang vor dem Start."
+  "api.control.changedMode": "Der Audio-Abtastmodus wurde in einem anderen Fenster geändert. Lade die Seite neu und prüfe den Sendeumfang vor dem Start.",
+  "api.control.localOnly": "Diese Aktion ist nur vom lokalen Rechner aus erlaubt."
 }

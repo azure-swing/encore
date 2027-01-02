@@ -107,7 +107,7 @@
   "api.control.006": "Please check the music folder path.",
   "api.control.007": "Please enter an existing absolute path to a local music folder.",
   "api.control.008": "Invalid proxy URL format. Leave blank for direct connection.",
-  "api.control.009": "Unable to save API key. Check the key format and pywin32 environment.",
+  "api.control.009": "Unable to save API key. Check the key format and local write permissions.",
   "api.control.010": "The music folder was changed in another window. Refresh to confirm.",
   "api.control.011": "Configure an existing music folder in Settings first.",
   "api.control.012": "Audio Embeddings require a valid API key and FFmpeg.",
@@ -165,5 +165,6 @@
   "family.track": "Local Track",
   "family.group": "Sound Group {0}",
   "family.soundscape": "Soundscape",
-  "api.control.changedMode": "Another window changed the audio segmentation mode. Refresh the page and confirm what will be sent before starting."
+  "api.control.changedMode": "Another window changed the audio segmentation mode. Refresh the page and confirm what will be sent before starting.",
+  "api.control.localOnly": "This action is only allowed from the local machine."
 }

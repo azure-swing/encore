@@ -107,7 +107,7 @@
   "api.control.006": "請檢查音樂目錄的路徑",
   "api.control.007": "請填寫存在的本機音樂目錄絕對路徑",
   "api.control.008": "代理位址格式不正確，留空表示直連",
-  "api.control.009": "無法儲存金鑰，請檢查金鑰格式和 pywin32 環境",
+  "api.control.009": "無法儲存金鑰，請檢查金鑰格式和本機寫入權限",
   "api.control.010": "音樂目錄已在其他視窗變更，請重新整理後確認目錄",
   "api.control.011": "請先在設定裡設定存在的音樂目錄",
   "api.control.012": "向量化需要可用的 API 金鑰和 FFmpeg",
@@ -165,5 +165,6 @@
   "family.track": "本機曲目",
   "family.group": "聽感分組 {0}",
   "family.soundscape": "聲景",
-  "api.control.changedMode": "其他視窗變更了音訊分段方式。請重新整理頁面，確認傳送範圍後再開始。"
+  "api.control.changedMode": "其他視窗變更了音訊分段方式。請重新整理頁面，確認傳送範圍後再開始。",
+  "api.control.localOnly": "僅允許從本機存取此操作"
 }

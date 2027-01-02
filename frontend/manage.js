@@ -1,6 +1,6 @@
 import { trText, htmlMsg, getLanguage, onLanguage } from "./i18n.js";
 import { loading, reducedMotion, reveal } from "./motion.js";
-import { api, downloadExport, esc, toast } from "./utils.js";
+import { api, esc, toast } from "./utils.js";
 
 export class ManageView {
   constructor(rootEl, { getMeta, onReloadLibrary, onOpenLibrary, onOpenSettings, onPlaylistsChanged, onOpenPlaylistLibrary, onOpenPlaylistMap }) {
@@ -16,7 +16,6 @@ export class ManageView {
     this.onOpenPlaylistMap = onOpenPlaylistMap;
     this.status = null;
     this.refreshId = 0;
-    this.userStats = null;
     this.loadedCount = null;
     this.optionsOpen = false;
     this.logOpen = false;
@@ -27,7 +26,6 @@ export class ManageView {
     this.playlistError = "";
     this.playlistWarning = "";
     this.playlistApiMissing = false;
-    this.proxySaving = false;
     this.expandedUnmatched = new Set();
     this.pollTimer = null;
     this.taskLimit = "0";
@@ -53,11 +51,10 @@ export class ManageView {
   async refresh() {
     const request = ++this.refreshId;
     try {
-      const [st, meta] = await Promise.all([api("/api/control/status"), api("/api/meta")]);
+      const st = await api("/api/control/status");
       if (request !== this.refreshId) return false;
       await this._applyStatus(st);
       if (request !== this.refreshId) return false;
-      this.userStats = meta.user_stats || {};
     } catch (err) {
       if (request !== this.refreshId) return false;
       this.status = null;
@@ -204,7 +201,6 @@ export class ManageView {
 
   render() {
     const inv = this.status?.inventory || {};
-    const ust = this.userStats || {};
     const stage = (kind, title, key, label, id, model = "") => `
       <div class="mgr-stage" data-kind="${kind}">
         <span>${htmlMsg(title)}${model ? `<small>${model}</small>` : ""}</span>
@@ -293,37 +289,16 @@ export class ManageView {
           </div>
         </section>
 
-        <!-- Network Proxy quick control -->
-        <section class="settings-card" style="margin-top:20px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
-            <div>
-              <h2 class="settings-title" style="margin-bottom:2px;">${htmlMsg("manage.095")}</h2>
-              <div class="dim" style="font-size:12px;">
-                ${htmlMsg("manage.096", st?.detected_proxy ? `${htmlMsg("manage.038")} <code>${esc(st.detected_proxy)}</code>）` : "")}
-              </div>
-            </div>
-            ${st?.detected_proxy && (st?.settings?.proxy || "") !== st.detected_proxy ? `<button class="btn sm ghost" type="button" id="mgr-proxy-use-detected">${htmlMsg("manage.039", esc(st.detected_proxy))}</button>` : ""}
-          </div>
-          <div class="pl-import-row">
-            <input
-              type="text"
-              id="mgr-proxy-input"
-              class="pl-input"
-              placeholder="${htmlMsg("manage.072")}"
-              value="${esc(st?.settings?.proxy || "")}"
-              ${!st || this.proxySaving ? "disabled" : ""}
-            />
-            <button class="btn sm" type="button" id="mgr-proxy-clear" ${!st || this.proxySaving || !(st?.settings?.proxy) ? "disabled" : ""}>${htmlMsg("manage.097")}</button>
-            <button class="btn primary sm" type="button" id="mgr-proxy-save" ${!st || this.proxySaving ? "disabled" : ""}>${this.proxySaving ? trText("manage.040") : trText("manage.041")}</button>
-          </div>
-        </section>
-
         <!-- External Playlist Import (Multi-platform public playlists) -->
         <section class="settings-card" style="margin-top:20px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
             <div>
               <h2 class="settings-title" style="margin-bottom:2px;">${htmlMsg("index.015")}</h2>
               <div class="dim" style="font-size:12px;">${htmlMsg("manage.098")}</div>
+            </div>
+            <div class="mgr-proxy-link">
+              <span class="dim">${htmlMsg("manage.proxyStatus", st?.settings?.proxy ? `<code>${esc(st.settings.proxy)}</code>` : esc(trText("settings.015")))}</span>
+              <button class="inline-link" type="button" id="mgr-open-proxy">${htmlMsg("manage.proxySettings")}</button>
             </div>
           </div>
 
@@ -406,23 +381,6 @@ export class ManageView {
                     </div>`;
                     })
                     .join("")}
-          </div>
-        </section>
-
-        <!-- Personal Data Management -->
-        <section class="settings-card" style="margin-top:20px;">
-          <h2 class="settings-title">${htmlMsg("manage.099")}</h2>
-          <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:var(--text-muted);margin-bottom:14px;">
-            <span>${htmlMsg("index.028")} <strong style="color:var(--text)" class="tnum">${ust.favorites ?? 0}</strong></span>
-            <span>${htmlMsg("manage.100")} <strong style="color:var(--text)" class="tnum">${ust.important ?? 0}</strong></span>
-            <span>${htmlMsg("manage.101")} <strong style="color:var(--text)" class="tnum">${ust.notes ?? 0}</strong></span>
-            <span>${htmlMsg("manage.102")} <strong style="color:var(--text)" class="tnum">${ust.feedback_good ?? 0} / ${ust.feedback_bad ?? 0}</strong></span>
-            <span>${htmlMsg("manage.103")} <strong style="color:var(--text)" class="tnum">${ust.roam_steps ?? 0}</strong></span>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button class="btn sm ghost" id="mgr-export-favs">${htmlMsg("manage.104")}</button>
-            <button class="btn sm ghost" id="mgr-clear-roam">${htmlMsg("manage.105")}</button>
-            <button class="btn sm ghost" id="mgr-clear-fb">${htmlMsg("manage.106")}</button>
           </div>
         </section>
 
@@ -573,35 +531,7 @@ export class ManageView {
       }
     });
 
-    const saveProxy = async (proxyVal) => {
-      const st = this.status;
-      if (!st || this.proxySaving) return;
-      this.proxySaving = true;
-      this.render();
-      try {
-        const res = await api("/api/control/settings", {
-          method: "POST",
-          body: JSON.stringify({ ...st.settings, proxy: String(proxyVal || "").trim() }),
-        });
-        this.status.settings = res.settings;
-        toast(res.settings.proxy ? trText("manage.120", res.settings.proxy) : trText("manage.121"));
-      } catch (err) {
-        toast(trText("manage.122") + err.message);
-      } finally {
-        this.proxySaving = false;
-        this.render();
-      }
-    };
-    const proxyInput = this.root.querySelector("#mgr-proxy-input");
-    this.root.querySelector("#mgr-proxy-save")?.addEventListener("click", () => saveProxy(proxyInput?.value || ""));
-    this.root.querySelector("#mgr-proxy-clear")?.addEventListener("click", () => saveProxy(""));
-    this.root.querySelector("#mgr-proxy-use-detected")?.addEventListener("click", () => saveProxy(this.status?.detected_proxy || ""));
-    proxyInput?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing) {
-        e.preventDefault();
-        saveProxy(proxyInput.value);
-      }
-    });
+    this.root.querySelector("#mgr-open-proxy")?.addEventListener("click", () => this.onOpenSettings({ focusProxy: true }));
 
     const plSource = this.root.querySelector("#mgr-pl-source");
     const plInput = this.root.querySelector("#mgr-pl-input");
@@ -690,34 +620,6 @@ export class ManageView {
           toast(trText("manage.127") + err.message);
         }
       });
-    });
-
-    this.root.querySelector("#mgr-export-favs")?.addEventListener("click", async () => {
-      try {
-        const favs = await api("/api/user/favorites");
-        const ids = favs.items.filter((x) => x.user?.favorite).map((x) => x.id);
-        downloadExport("/api/export/m3u", ids, "encore_favorites", "m3u8");
-      } catch (err) {
-        toast(err.message || trText("manage.128"));
-      }
-    });
-    this.root.querySelector("#mgr-clear-roam")?.addEventListener("click", async () => {
-      try {
-        await api("/api/user/clear-roam-history", { method: "POST" });
-        toast(trText("manage.129"));
-        await this.refresh();
-      } catch (err) {
-        toast(err.message || trText("manage.130"));
-      }
-    });
-    this.root.querySelector("#mgr-clear-fb")?.addEventListener("click", async () => {
-      try {
-        await api("/api/user/clear-feedback", { method: "POST" });
-        toast(trText("manage.131"));
-        await this.refresh();
-      } catch (err) {
-        toast(err.message || trText("manage.130"));
-      }
     });
 
     this.root.querySelector("#mgr-toggle-audit")?.addEventListener("click", () => {

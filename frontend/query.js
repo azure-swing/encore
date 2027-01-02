@@ -41,8 +41,9 @@ function fileToResizedDataUrl(file, maxEdge = 1280) {
 }
 
 export class QueryView {
-  constructor(rootEl, { onRoam, onInspect, onArtist, onAlbum, onReturnLibrary, onSaveRules, selection, getCovers, getTracks, getMeta }) {
+  constructor(rootEl, { onRoam, onInspect, onArtist, onAlbum, onReturnLibrary, onSaveRules, onClearPlaylist, selection, getCovers, getTracks, getMeta }) {
     this.onSaveRules = onSaveRules;
+    this.onClearPlaylist = onClearPlaylist;
     this.root = rootEl;
     this.onRoam = onRoam;
     this.getCovers = getCovers;
@@ -570,7 +571,10 @@ export class QueryView {
           <button class="inline-link" id="q-back-library">${htmlMsg("query.058")}</button>
           <span>${htmlMsg("query.059", this.activePlaylist ? trText("query.054", esc(this.activePlaylist.name)) : trText("query.055"))} <strong class="tnum">${htmlMsg("library.026", this.source.ids.length)}</strong> ${htmlMsg("query.060")}</span>
           <button class="inline-link" id="q-release">${this.activePlaylist ? trText("query.056") : trText("query.057")}</button>
-        </div>` : this.activePlaylist ? `<p class="q-scope">${htmlMsg("query.061", esc(this.activePlaylist.name), this.scope().length)}</p>` : ""}
+        </div>` : this.activePlaylist ? `<div class="q-scope q-scope-bar">
+          <span>${htmlMsg("query.061", esc(this.activePlaylist.name), this.scope().length)}</span>
+          <button class="inline-link" id="q-clear-playlist" type="button">${htmlMsg("discovery.011")}</button>
+        </div>` : ""}
         <div class="query-layout${landing && (this.embedImageUrl || this.embedLoading || this.embedRes || this.embedError) ? " has-query" : ""}">
           ${this.mode === "embed" ? this._renderEmbedMain(list) : this._renderFacetsMain(list)}
         </div>
@@ -587,6 +591,7 @@ export class QueryView {
 
   _bindEvents(list) {
     this.root.querySelector("#q-back-library")?.addEventListener("click", () => this.onReturnLibrary());
+    this.root.querySelector("#q-clear-playlist")?.addEventListener("click", () => this.onClearPlaylist?.());
     this.root.querySelector("#q-release")?.addEventListener("click", () => {
       this.source = null;
       this.clearMatch();

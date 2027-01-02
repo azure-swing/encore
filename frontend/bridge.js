@@ -8,11 +8,12 @@ import { drawBridge, fitArtwork } from "./press-art.js";
 import { adaptPigment, getCanvasTheme } from "./theme.js";
 
 export class BridgeView {
-  constructor(rootEl, { openSpotlight, onRoam, onMap, selection }) {
+  constructor(rootEl, { openSpotlight, onRoam, onMap, onClearPlaylist, selection }) {
     this.root = rootEl;
     this.openSpotlight = openSpotlight;
     this.onRoam = onRoam;
     this.onMap = onMap;
+    this.onClearPlaylist = onClearPlaylist;
     this.src = null;
     this.dst = null;
     this.alt = 0;
@@ -162,7 +163,10 @@ export class BridgeView {
           <button id="bridge-play-btn" ${r ? "" : "disabled"}>${htmlMsg("bridge.022")}</button>
         </div>
       </header>
-      ${this.activePlaylist ? `<p class="q-scope">${htmlMsg("bridge.012", esc(this.activePlaylist.name))}</p>` : ""}
+      ${this.activePlaylist ? `<div class="q-scope q-scope-bar">
+        <span>${htmlMsg("bridge.012", esc(this.activePlaylist.name))}</span>
+        <button class="inline-link" id="bridge-pl-clear" type="button">${htmlMsg("discovery.011")}</button>
+      </div>` : ""}
       <div class="bridge-picker">
         ${this._endpoint("src", trText("bridge.013"), this.src)}
         <button id="bridge-swap" title="${htmlMsg("bridge.019")}" aria-label="${htmlMsg("bridge.019")}">⇄</button>
@@ -256,6 +260,10 @@ export class BridgeView {
   _activate(btn) {
     if (!btn || btn.disabled || btn.hasAttribute("data-pick")) return;
     const r = this.result;
+    if (btn.id === "bridge-pl-clear") {
+      this.onClearPlaylist?.();
+      return;
+    }
     if (btn.id === "pick-src" || btn.id === "pick-dst") {
       const key = btn.id === "pick-src" ? "src" : "dst";
       this.openSpotlight(track => {
@@ -286,7 +294,7 @@ export class BridgeView {
         this.compute();
       } else if (btn.id === "bridge-play-btn") {
         if (player.queue === r.steps) player.toggle();
-        else player.play(r.steps[0], { queue: r.steps, forcePreview: false });
+        else player.playSequence(r.steps, { forcePreview: false });
       } else if (btn.id === "bridge-map") this.onMap(r.steps);
       else if (btn.id === "bridge-export-png") this._exportShareCard();
       else if (btn.id === "bridge-export-m3u") downloadExport("/api/export/m3u", r.steps.map(t => t.id), "encore_bridge", "m3u8");

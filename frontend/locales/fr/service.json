@@ -107,7 +107,7 @@
   "api.control.006": "Vérifiez le chemin du dossier musical.",
   "api.control.007": "Veuillez saisir un chemin absolu existant vers un dossier musical local.",
   "api.control.008": "Format d'URL de proxy invalide. Laissez vide pour une connexion directe.",
-  "api.control.009": "Impossible d'enregistrer la clé API. Vérifiez son format et l'environnement pywin32.",
+  "api.control.009": "Impossible d’enregistrer la clé API. Vérifiez son format et les droits d’écriture locaux.",
   "api.control.010": "Le dossier musical a été modifié dans une autre fenêtre. Actualisez pour confirmer.",
   "api.control.011": "Configurez d'abord un dossier musical existant dans Paramètres.",
   "api.control.012": "Les vecteurs audio nécessitent une clé API valide et FFmpeg.",
@@ -165,5 +165,6 @@
   "family.track": "Titre local",
   "family.group": "Groupe sonore {0}",
   "family.soundscape": "Paysage sonore",
-  "api.control.changedMode": "Une autre fenêtre a modifié le mode de découpage audio. Actualisez la page et vérifiez ce qui sera envoyé avant de lancer."
+  "api.control.changedMode": "Une autre fenêtre a modifié le mode de découpage audio. Actualisez la page et vérifiez ce qui sera envoyé avant de lancer.",
+  "api.control.localOnly": "Cette action est autorisée uniquement depuis l’ordinateur local."
 }

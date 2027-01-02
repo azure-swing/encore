@@ -37,15 +37,18 @@ from config import (
     resolve_ffmpeg_exe,
     resolve_gemini_api_exe,
 )
-
-try:
-    import win32crypt
-except ImportError:
-    win32crypt = None
+from viewer.key_store import (
+    delete_stored_key,
+    preferred_storage,
+    read_stored_key,
+    save_stored_key,
+    validate_api_key,
+)
 
 HOME = Path(os.getenv("ENCORE_CONFIG_DIR") or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Encore")
 KEY_FILE = HOME / "key.dpapi"
 SETTINGS_FILE = HOME / "preferences.json"
+_LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "testclient"}
 
 router = APIRouter(prefix="/api/control")
 _lock = threading.RLock()
@@ -91,23 +94,41 @@ def load_settings() -> Preferences:
     return Preferences(proxy=detect_default_proxy())
 
 
-def _api_key() -> tuple[str, str]:
-    if KEY_FILE.is_file() and win32crypt:
-        try:
-            value = win32crypt.CryptUnprotectData(KEY_FILE.read_bytes(), None, None, None, 1)[1].decode("utf-8")
-            if value.strip():
-                return value.strip(), "local"
-        except Exception:
-            # A copied DPAPI file cannot be opened under another Windows account.
-            pass
+def _api_key_info() -> tuple[str, str, str]:
+    """Return (value, source, storage)."""
+    stored = read_stored_key(HOME)
+    if stored.value:
+        return stored.value, "local", stored.storage
     try:
-        return resolve_api_key(), "environment"
+        return resolve_api_key(), "environment", ""
     except RuntimeError:
-        return "", ""
+        return "", "", ""
+
+
+def _api_key() -> tuple[str, str]:
+    value, source, _ = _api_key_info()
+    return value, source
 
 
 def get_api_key_value() -> str:
-    return _api_key()[0]
+    return _api_key_info()[0]
+
+
+def _proxy_secret(proxy: str) -> str:
+    raw = (proxy or "").strip()
+    if not raw:
+        return ""
+    try:
+        return urlsplit(raw).password or ""
+    except ValueError:
+        return ""
+
+
+def _require_loopback(request: Request | None) -> None:
+    if request is None:
+        return
+    if not request.client or request.client.host not in _LOOPBACK_CLIENTS:
+        raise HTTPException(403, msg("api.control.localOnly"))
 
 
 def _ready(fn) -> bool:
@@ -185,14 +206,18 @@ def control_status(request: Request):
         inventory = _db_inventory(getattr(state, "db_path", DEFAULT_DB_PATH))
     except sqlite3.Error as exc:
         raise HTTPException(503, msg("api.control.002")) from exc
+    _, key_source, key_storage = _api_key_info()
     return {
         "settings": cfg.model_dump(),
         "directory_ready": bool(cfg.directory.strip()) and Path(cfg.directory).is_dir(),
         "detected_proxy": detect_default_proxy(),
         "embed_max_segment_sec": DEFAULT_MAX_SEGMENT_SEC,
-        "model": DEFAULT_MODEL, "embed_model": DEFAULT_EMBED_MODEL, "key_source": _api_key()[1],
+        "model": DEFAULT_MODEL, "embed_model": DEFAULT_EMBED_MODEL,
+        "key_source": key_source,
+        "key_storage": key_storage,
+        "preferred_key_storage": preferred_storage(),
         "can_pick_directory": _HAS_DIALOG,
-        "can_save_key": bool(win32crypt), "ffmpeg": _ready(resolve_ffmpeg_exe),
+        "can_save_key": True, "ffmpeg": _ready(resolve_ffmpeg_exe),
         "cli": _ready(resolve_gemini_api_exe), "job": job, "inventory": inventory,
         "revision": getattr(state, "revision", 0),
         "index_error": msg(getattr(state, "index_error", "")),
@@ -201,6 +226,7 @@ def control_status(request: Request):
 
 @router.post("/directory")
 def select_directory(request: Request):
+    _require_loopback(request)
     if not _HAS_DIALOG or request.headers.get("X-Encore-Dialog") != "directory":
         raise HTTPException(400, msg("api.control.003"))
     if not _dialog_lock.acquire(blocking=False):
@@ -221,7 +247,8 @@ def select_directory(request: Request):
 
 
 @router.post("/settings")
-def save_settings(data: Preferences):
+def save_settings(data: Preferences, request: Request):
+    _require_loopback(request)
     with _lock:
         _require_idle()
         raw_dir = data.directory.strip().strip('"')
@@ -252,20 +279,25 @@ def save_settings(data: Preferences):
 
 @router.post("/key")
 async def update_key(request: Request):
-    body = await request.json()
+    _require_loopback(request)
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        raise HTTPException(400, msg("api.control.009")) from None
     with _lock:
         _require_idle()
         if isinstance(body, dict) and body.get("delete") is True:
-            KEY_FILE.unlink(missing_ok=True)
-        else:
-            value = body.get("value") if isinstance(body, dict) else None
-            if not win32crypt or not isinstance(value, str) or not re.fullmatch(r"[!-~]{8,512}", value.strip()):
-                raise HTTPException(400, msg("api.control.009"))
-            HOME.mkdir(parents=True, exist_ok=True)
-            tmp = KEY_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
-            tmp.write_bytes(win32crypt.CryptProtectData(value.strip().encode("utf-8"), "Encore", None, None, None, 1))
-            tmp.replace(KEY_FILE)
-        return {"ok": True}
+            delete_stored_key(HOME)
+            return {"ok": True, "key_storage": ""}
+        value = body.get("value") if isinstance(body, dict) else None
+        cleaned = validate_api_key(value)
+        if not cleaned:
+            raise HTTPException(400, msg("api.control.009"))
+        try:
+            storage = save_stored_key(HOME, cleaned)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(500, msg("api.control.009")) from exc
+        return {"ok": True, "key_storage": storage}
 
 
 def parse_monitor_line(line: str, job: dict[str, object]) -> None:
@@ -287,7 +319,7 @@ def parse_monitor_line(line: str, job: dict[str, object]) -> None:
             job["failed"] = int(job.get("failed") or 0) + 1
 
 
-def _monitor(proc: subprocess.Popen[str], secret: str, refresh, early_load: bool) -> None:
+def _monitor(proc: subprocess.Popen[str], secrets: tuple[str, ...], refresh, early_load: bool) -> None:
     global _process
     assert proc.stdout is not None and proc.stdin is not None
     with proc.stdout:
@@ -295,8 +327,9 @@ def _monitor(proc: subprocess.Popen[str], secret: str, refresh, early_load: bool
             line = raw.strip()
             if not line:
                 continue
-            if secret:
-                line = line.replace(secret, "***")
+            for item in secrets:
+                if item:
+                    line = line.replace(item, "***")
             if early_load and line.startswith("[INDEXED]"):
                 refresh()
             with _lock:
@@ -317,6 +350,7 @@ def _monitor(proc: subprocess.Popen[str], secret: str, refresh, early_load: bool
 @router.post("/start")
 def start_task(task: TaskRequest, request: Request):
     global _process
+    _require_loopback(request)
     db_path = getattr(request.app.state, "db_path", DEFAULT_DB_PATH)
     with _lock:
         _require_idle()
@@ -330,17 +364,27 @@ def start_task(task: TaskRequest, request: Request):
 
         env = os.environ.copy()
         secret = ""
+        proxy_args: list[str]
+        if cfg.proxy:
+            # Pass proxy via env so embedded proxy credentials never appear in argv.
+            env["ENCORE_PROXY"] = cfg.proxy
+            proxy_args = []
+        else:
+            env.pop("ENCORE_PROXY", None)
+            proxy_args = ["--proxy", ""]
 
         if task.kind == "embed":
             secret = get_api_key_value()
             if not secret or not _ready(resolve_ffmpeg_exe):
                 raise HTTPException(400, msg("api.control.012"))
             env["GEMINI_API_KEY"] = secret
+            env.pop("GOOGLE_API_KEY", None)
+            env.pop("GEMINI_FREE_API_KEY", None)
             cmd = [
                 sys.executable, "-X", "utf8", "-u", str(BACKEND_DIR / "embeddings.py"),
                 "--db", str(db_path),
                 "--model", DEFAULT_EMBED_MODEL,
-                "--proxy", cfg.proxy,
+                *proxy_args,
                 "run", "--music-dir", cfg.directory, "--mode", cfg.embed_mode, "--dim", str(DEFAULT_EMBED_DIMENSIONS),
                 "--rpm", str(cfg.embed_rpm), "--tpm", str(cfg.embed_tpm), "--rpd", str(cfg.embed_rpd),
                 "--concurrency", str(cfg.embed_concurrency),
@@ -354,7 +398,7 @@ def start_task(task: TaskRequest, request: Request):
                 sys.executable, "-X", "utf8", "-u", str(BACKEND_DIR / "main.py"),
                 "--db", str(db_path),
                 "--music-dir", cfg.directory,
-                "--proxy", cfg.proxy,
+                *proxy_args,
             ]
             for name in ("rpm", "tpm", "rpd", "concurrency"):
                 cmd.extend([f"--{name}", str(getattr(cfg, name))])
@@ -366,6 +410,8 @@ def start_task(task: TaskRequest, request: Request):
                 if not secret or not _ready(resolve_ffmpeg_exe):
                     raise HTTPException(400, msg("api.control.013"))
                 env["GEMINI_API_KEY"] = secret
+                env.pop("GOOGLE_API_KEY", None)
+                env.pop("GEMINI_FREE_API_KEY", None)
                 if task.limit:
                     cmd.extend(["--limit", str(task.limit)])
                 if task.rescan:
@@ -376,6 +422,7 @@ def start_task(task: TaskRequest, request: Request):
                     cmd.append("--no-retry-errors")
 
         env["ENCORE_CONTROLLER_PIPE"] = "1"
+        secrets = tuple(item for item in (secret, _proxy_secret(cfg.proxy)) if item)
 
         _process = subprocess.Popen(
             cmd,
@@ -393,14 +440,19 @@ def start_task(task: TaskRequest, request: Request):
         _job.update(state="running", kind=task.kind, completed=0, failed=0, total=0)
         refresh = getattr(request.app.state, "refresh_catalogue", lambda: None)
         early_load = task.kind == "scan" and not task.metadata_only
-        threading.Thread(target=_monitor, args=(_process, secret, refresh, early_load), daemon=True).start()
+        threading.Thread(target=_monitor, args=(_process, secrets, refresh, early_load), daemon=True).start()
         return {"ok": True}
 
 
-@router.post("/stop")
-def stop_task():
+def stop_task() -> None:
     with _lock:
         if _job["state"] == "running" and _process is not None and _process.stdin is not None:
             _process.stdin.close()
             _job["state"] = "stopping"
-        return {"ok": True}
+
+
+@router.post("/stop")
+def stop_task_route(request: Request):
+    _require_loopback(request)
+    stop_task()
+    return {"ok": True}

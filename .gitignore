@@ -16,6 +16,7 @@ compiled_questions.json
 database/sound_features.json
 *.csv
 *.dpapi
+key.local
 viewer/static_archive_*.zip
 bak/
 backend/viewer/.cache/

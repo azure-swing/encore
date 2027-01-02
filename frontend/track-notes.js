@@ -6,14 +6,12 @@ import { api, esc, toast } from "./utils.js";
 const edits = new Map();
 const limit = 300; // Same Unicode code point limit as UserStore.update_track_note.
 const changes = new EventTarget();
-const stars = new Map();
-const pendingStars = new Set();
 
 export function onTrackSaved(listener) {
   changes.addEventListener("save", e => listener(e.detail));
 }
 
-// Update only the field that was submitted. A heart, a star and a note can
+// Update only the field that was submitted. A heart and a note can
 // be saved concurrently and their responses need not arrive in that order.
 export async function updateTrack(id, fields) {
   const { user, annotated_count } = await api(`/api/user/track/${id}`, {
@@ -21,36 +19,6 @@ export async function updateTrack(id, fields) {
   });
   changes.dispatchEvent(new CustomEvent("save", { detail: { id, fields, count: annotated_count } }));
   return user;
-}
-
-function paintStar(button, active) {
-  button.classList.toggle("active-star", active);
-  button.setAttribute("aria-pressed", String(active));
-  button.querySelector("svg").setAttribute("fill", active ? "currentColor" : "none");
-  button.title = active ? trText("track-notes.001") : trText("track-notes.002");
-}
-
-export function bindImportant(button, track) {
-  if (!button) return;
-  const id = track.id;
-  const saved = stars.get(id);
-  if (saved && track.user?.updated_at > saved.updated_at) stars.delete(id);
-  button.dataset.starId = id;
-  paintStar(button, stars.get(id)?.important ?? Boolean(track.user?.important));
-  button.onclick = async () => {
-    if (pendingStars.has(id)) return;
-    pendingStars.add(id);
-    try {
-      const user = await updateTrack(id, { important: button.getAttribute("aria-pressed") !== "true" });
-      stars.set(id, { important: user.important, updated_at: user.updated_at });
-      document.querySelectorAll(`[data-star-id="${id}"]`).forEach(el => paintStar(el, user.important));
-      toast(user.important ? trText("track-notes.003") : trText("track-notes.004"));
-    } catch (err) {
-      toast(err.message || trText("track-notes.005"));
-    } finally {
-      pendingStars.delete(id);
-    }
-  };
 }
 
 export function noteEditor(id, track, placeholder) {

@@ -28,6 +28,15 @@
 
 .personal-settings :is(.toggle-label,.toggle-desc) { display:block; }
 .personal-settings .toggle-row { cursor:pointer; }
+.personal-data-block { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.personal-stats { display: flex; flex-wrap: wrap; gap: 10px 18px; font-size: 13px; color: var(--ink-2); }
+.personal-stats strong { color: var(--ink); font-weight: 600; }
+.personal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.proxy-quick-actions { display: inline-flex; align-items: center; gap: 12px; }
+.proxy-quick-actions .inline-link { color: var(--accent); }
+.proxy-quick-actions [hidden] { display: none; }
+.mgr-proxy-link { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; font-size: 12px; }
+.mgr-proxy-link .inline-link { color: var(--accent); }
 #ri-compare { margin-left:auto; white-space:nowrap; font-size:12px; }
 .ab-dialog {
   --ab-0:color-mix(in srgb,#196ee9 76%,var(--ink));
@@ -103,7 +112,6 @@
   .player-bar :is(.player-progress-fill,.player-chorus-marker) { transition:none; }
 }
 
-#clear-history { margin-top:14px; font-size:13px; }
 #clear-history:disabled { opacity:.45; cursor:default; }
 #sidebar-history[hidden],#rediscover[hidden] { display:none; }
 .recent-dialog {
