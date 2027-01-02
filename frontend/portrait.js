@@ -230,7 +230,11 @@ export class PortraitView {
             </div>
             ${this.quizAnswered !== null
                 ? `<div class="muted" style="font-size:12.5px;margin-top:10px;">
-                    ${htmlMsg("portrait.008", this.quizAnswered === q.answer_id ? trText("portrait.006") : trText("portrait.007"))}<strong style="color:var(--accent)">${esc(q.answer_name)}</strong>」。
+                    ${htmlMsg(
+                      "portrait.008",
+                      esc(this.quizAnswered === q.answer_id ? trText("portrait.006") : trText("portrait.007")),
+                      `<strong style="color:var(--accent)">${esc(q.answer_name)}</strong>`
+                    )}
                   </div>`
                 : ""}
           </div>

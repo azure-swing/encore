@@ -309,6 +309,7 @@
   "selection.003": " · 平均 {0} BPM",
   "selection.004": "{0} 曲{1}",
   "selection.005": "「{0}」から聴き始める。",
+  "selection.startPair": "「{0}」「{1}」から聴き始める。",
   "selection.006": "自分のライブラリから選んだ曲。",
   "selection.007": "選曲リストから外す",
   "selection.008": "選曲リストに追加",

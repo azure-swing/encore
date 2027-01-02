@@ -917,12 +917,14 @@ def build_showcase_more(
             }
             for nb in (nb_res["neighbors"] if nb_res else [])[:3]
         ]
+        tag_name = rtags[0]["name"]
         cards.append(
             {
                 "kind": "gem_spotlight",
-                "kicker": msg("api.showcase.042", rtags[0]['name']),
+                "kicker": msg("api.showcase.042", tag_name),
+                "tag_name": tag_name,
                 "title": tr["title"],
-                "subtitle": msg("api.showcase.043", tr['artist'], rtags[0]['df'], rtags[0]['name']),
+                "subtitle": msg("api.showcase.043", tr['artist'], rtags[0]['df'], tag_name),
                 "track": tr,
                 "companions": companions,
                 "bgm_track": tr,

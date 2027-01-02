@@ -110,6 +110,8 @@
   "showcase-score.002": "Median-Tempo {0} BPM",
   "showcase-score.003": "„{1}“ in {0} Titeln",
   "showcase-score.004": "Insgesamt {0} Titel.",
+  "showcase-score.listSep": ". ",
+  "showcase-score.sentence": "{0}.",
   "showcase-score.005": "Achte darauf, wie nah die Stimme klingt und ob ihre Ausklänge im Raum verhallen.",
   "showcase-score.006": "Verfolge jeden Tastenanschlag vom ersten Impuls bis zum letzten Nachhall.",
   "showcase-score.007": "Hör hinter der Melodie, wie langgezogene Flächen anschwellen und atmen.",

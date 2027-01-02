@@ -309,6 +309,7 @@
   "selection.003": " · 平均 {0} BPM",
   "selection.004": "{0} 首歌{1}",
   "selection.005": "从「{0}」听起。",
+  "selection.startPair": "从「{0}」「{1}」听起。",
   "selection.006": "从自己的曲库里挑出的歌。",
   "selection.007": "移出选曲篮",
   "selection.008": "加入选曲篮",

@@ -110,6 +110,8 @@
   "showcase-score.002": "Tempo mediano de {0} BPM",
   "showcase-score.003": "«{1}» en {0} canciones",
   "showcase-score.004": "Total de canciones: {0}.",
+  "showcase-score.listSep": ". ",
+  "showcase-score.sentence": "{0}.",
   "showcase-score.005": "Fíjate en lo cerca que se siente la voz y si sus colas se disuelven en una sala.",
   "showcase-score.006": "Sigue cada pulsación de tecla desde el golpe inicial hasta el último rastro de caída.",
   "showcase-score.007": "Escucha detrás de la melodía cómo suben y respiran los pads sostenidos.",

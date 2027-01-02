@@ -123,6 +123,99 @@ class LocalizationTests(unittest.TestCase):
         errors, _ = check_i18n.validate()
         self.assertEqual(errors, [])
 
+    def test_check_i18n_cjk_punctuation_and_js_comment_stripping(self):
+        # Strings containing https://, //, or /* must not hide trailing hardcoded CJK punctuation.
+        samples_with_bugs = [
+            'const url = "https://example.com/a//b"; const suffix = "」。";',
+            'const raw = "a // b /* c */"; const sep = "，";',
+            'const re = /https?:\\/\\/[^/]+/; const end = "」。";',
+            'const re = /[/*]/g; const dot = "。";',
+            'const tpl = `https://example.com // keep\n${x /* 中文注释 */}」。`;',
+        ]
+        for src in samples_with_bugs:
+            errors: list[str] = []
+            check_i18n._check_js_source(src, "frontend/sample.js", errors)
+            self.assertTrue(errors, f"Expected CJK punctuation error for: {src!r}")
+
+        # Benign strings/regexes with https:// or // and real CJK comments must pass cleanly.
+        clean_src = "\n".join([
+            'const url = "https://example.com/path//segment"; // 中文注释」。',
+            'const block = "/* keep */"; /* 多行注释\n * 含标点」。\n */',
+            'const re = /https?:\\/\\/[^/]+/; // trailing comment 」。',
+            'const html = `<!-- 顺手再翻 --><div>${ok /* 注释 */}</div>`;',
+            'const ratio = a / b / c; // 除法后的注释',
+        ])
+        clean_errors: list[str] = []
+        check_i18n._check_js_source(clean_src, "frontend/clean.js", clean_errors)
+        self.assertEqual(clean_errors, [])
+        self.assertIn("https://example.com/path//segment", check_i18n._strip_js_comments(clean_src))
+        self.assertIn("/* keep */", check_i18n._strip_js_comments(clean_src))
+
+        # Nested frontend/**/*.js files must be scanned via rglob("*.js").
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (tmp / "frontend" / "styles").mkdir(parents=True)
+        (tmp / "frontend" / "nested").mkdir(parents=True)
+        (tmp / "backend" / "viewer").mkdir(parents=True)
+        (tmp / "frontend" / "index.html").write_text("<html></html>", encoding="utf-8")
+        (tmp / "frontend" / "nested" / "bad.js").write_text(
+            'const x = trText("missing.key") + "」。";\n',
+            encoding="utf-8",
+        )
+        with patch.object(check_i18n, "ROOT", tmp):
+            cjk_errors: list[str] = []
+            ref_errors: list[str] = []
+            check_i18n._check_hardcoded_cjk(cjk_errors)
+            check_i18n._check_source_references(set(), ref_errors)
+        self.assertTrue(any("frontend/nested/bad.js" in err for err in cjk_errors), cjk_errors)
+        self.assertTrue(any("frontend/nested/bad.js" in err and "missing.key" in err for err in ref_errors), ref_errors)
+
+    def test_non_cjk_locales_avoid_cjk_punctuation_in_fixed_keys(self):
+        non_cjk = ("en", "es", "fr", "de", "ru")
+        fixed_keys = (
+            ("explore.json", "portrait.008"),
+            ("almanac.json", "showcase-score.listSep"),
+            ("almanac.json", "showcase-score.sentence"),
+            ("shell.json", "selection.startPair"),
+        )
+        for loc in non_cjk:
+            for fname, key in fixed_keys:
+                data = check_i18n.json.loads(
+                    (ROOT / "frontend" / "locales" / loc / fname).read_text(encoding="utf-8")
+                )
+                val = data[key]
+                self.assertIsNone(
+                    check_i18n.CJK_OR_PUNCT_RE.search(val),
+                    f"Unexpected CJK/punctuation in {loc}/{fname}[{key!r}]: {val!r}",
+                )
+
+    def test_showcase_more_deep_dive_includes_tag_name(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        db_path = _seed_isolated_db(root)
+        self.enterContext(patch.dict(os.environ, {
+            "ENCORE_CONFIG_DIR": str(root / "config"),
+            "ENCORE_STOP_FILE": "",
+            "GEMINI_API_KEY": "",
+        }))
+
+        prev_db = getattr(viewer_server.app.state, "db_path", None)
+        viewer_server.app.state.db_path = db_path
+        try:
+            with TestClient(viewer_server.app) as client:
+                for loc in ("zh-CN", "en", "fr", "de", "es", "ru"):
+                    resp = client.get("/api/showcase/more?page=1&seed=test", headers={"X-Encore-Language": loc})
+                    self.assertEqual(resp.status_code, 200, f"{loc} /api/showcase/more failed: {resp.text}")
+                    cards = resp.json().get("cards") or []
+                    gem = next((c for c in cards if c.get("kind") == "gem_spotlight"), None)
+                    self.assertIsNotNone(gem, f"Missing gem_spotlight card in {loc}: {cards}")
+                    self.assertTrue(isinstance(gem.get("tag_name"), str) and gem["tag_name"].strip(), gem)
+                    self.assertIn(gem["tag_name"], gem["kicker"])
+        finally:
+            if prev_db is None:
+                if hasattr(viewer_server.app.state, "db_path"):
+                    delattr(viewer_server.app.state, "db_path")
+            else:
+                viewer_server.app.state.db_path = prev_db
+
     def test_server_script_runs_standalone(self):
         env = dict(os.environ)
         env.pop("PYTHONPATH", None)

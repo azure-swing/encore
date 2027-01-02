@@ -19,8 +19,13 @@ DEFAULT_LOCALE = "zh-CN"
 SLOT_RE = re.compile(r"\{(\d+)\}")
 ENTITY_RE = re.compile(r"&(?:lt|gt|amp|quot|#\d+);")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+CJK_PUNCT_RE = re.compile(r"[\u3001-\u303f\uff01-\uff5e]")
+CJK_OR_PUNCT_RE = re.compile(r"[\u4e00-\u9fff\u3001-\u303f\uff01-\uff5e]")
 
-# Narrow allowlist for intentional, non-UI CJK strings in JS/CSS/Python source.
+# Narrow allowlist for intentional, non-UI CJK strings / glyphs in HTML/JS/Python source.
+ALLOWED_HTML_PATTERNS = (
+    r">＋</button>",  # Fullwidth plus glyph on sidebar playlist add button
+)
 ALLOWED_JS_FILES = {
     "library.js": (r'\["[A-Z]",\s*"[\u4e00-\u9fff]"\]',),  # Chinese pinyin jump index
     "palette.js": (r'legacy:\s*"[\u4e00-\u9fff]+"',),       # Legacy smart-list quad compatibility
@@ -35,13 +40,185 @@ ALLOWED_PY_FILES = {
     "media.py",         # Internal decode exception message
     "server.py",        # CLI startup console log & argparse port error
 }
+# Pre-existing backend CJK punctuation joiners / artist delimiter parsing (still checked for CJK_RE).
+ALLOWED_PY_PUNCT_FILES = {
+    "crate.py",
+    "home.py",
+    "showcase.py",
+}
+
+_REGEX_PREFIX_KEYWORDS = frozenset({
+    "return", "case", "throw", "in", "instanceof", "typeof",
+    "void", "delete", "new", "do", "else", "yield", "await", "of",
+})
+_REGEX_PREFIX_CHARS = frozenset("([,{;=!:?&|+-*%^~<>")
 
 
-def _strip_js_comments(line: str) -> str:
-    line = re.sub(r"/\*.*?\*/", "", line)
-    line = re.sub(r"<!--.*?-->", "", line)
-    # Avoid stripping :// in URLs
-    return re.sub(r"(?<!:)//.*$", "", line)
+def _strip_js_comments(source: str) -> str:
+    """Strip JS // and /* */ comments (plus HTML <!-- --> inside template literals)
+    without prematurely stripping // or /* inside string, template, or regex literals.
+    Newlines inside stripped comments are preserved to keep line numbers intact.
+    """
+    out: list[str] = []
+    n = len(source)
+    i = 0
+    can_regex = True
+    # Stack of brace depths for active template literal `${...}` interpolations.
+    template_braces: list[int] = []
+    in_template_text = False
+
+    while i < n:
+        ch = source[i]
+
+        if in_template_text:
+            if ch == "\\" and i + 1 < n:
+                out.append(source[i : i + 2])
+                i += 2
+                continue
+            if ch == "`":
+                out.append(ch)
+                in_template_text = False
+                can_regex = False
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and source[i + 1] == "{":
+                out.append("${")
+                template_braces.append(0)
+                in_template_text = False
+                can_regex = True
+                i += 2
+                continue
+            if source.startswith("<!--", i):
+                end = source.find("-->", i + 4)
+                if end != -1:
+                    out.append("\n" * source[i : end + 3].count("\n"))
+                    i = end + 3
+                    continue
+            out.append(ch)
+            i += 1
+            continue
+
+        # Line comment //
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            nl = source.find("\n", i + 2)
+            if nl == -1:
+                break
+            out.append("\n")
+            i = nl + 1
+            continue
+
+        # Block comment /* ... */
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            end = source.find("*/", i + 2)
+            if end == -1:
+                out.append("\n" * source[i:].count("\n"))
+                break
+            out.append("\n" * source[i : end + 2].count("\n"))
+            i = end + 2
+            continue
+
+        # Single- or double-quoted string literal
+        if ch in ("'", '"'):
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                c = source[i]
+                if c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if c == quote:
+                    i += 1
+                    break
+                if c == "\n":
+                    break
+                i += 1
+            out.append(source[start:i])
+            can_regex = False
+            continue
+
+        # Template literal start
+        if ch == "`":
+            out.append(ch)
+            in_template_text = True
+            i += 1
+            continue
+
+        # Regex literal /.../flags (only in expression-start positions; never spans newline)
+        if ch == "/" and can_regex:
+            j = i + 1
+            in_class = False
+            closed = False
+            while j < n:
+                c = source[j]
+                if c == "\\" and j + 1 < n and source[j + 1] != "\n":
+                    j += 2
+                    continue
+                if c == "\n":
+                    break
+                if c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    closed = True
+                    j += 1
+                    break
+                j += 1
+            if closed:
+                while j < n and source[j].isalpha():
+                    j += 1
+                out.append(source[i:j])
+                i = j
+                can_regex = False
+                continue
+
+        # Track nested braces inside template `${...}` expressions
+        if template_braces:
+            if ch == "{":
+                template_braces[-1] += 1
+                out.append(ch)
+                can_regex = True
+                i += 1
+                continue
+            if ch == "}":
+                if template_braces[-1] == 0:
+                    template_braces.pop()
+                    out.append(ch)
+                    in_template_text = True
+                    i += 1
+                    continue
+                template_braces[-1] -= 1
+                out.append(ch)
+                can_regex = True
+                i += 1
+                continue
+
+        # Identifier / keyword tracking for regex disambiguation
+        if ch.isalpha() or ch in ("_", "$"):
+            start = i
+            i += 1
+            while i < n and (source[i].isalnum() or source[i] in ("_", "$")):
+                i += 1
+            word = source[start:i]
+            out.append(word)
+            can_regex = word in _REGEX_PREFIX_KEYWORDS
+            continue
+
+        # Update/decrement operators `++` / `--` leave an expression value (cannot precede regex)
+        if ch in ("+", "-") and i + 1 < n and source[i + 1] == ch:
+            out.append(source[i : i + 2])
+            can_regex = False
+            i += 2
+            continue
+
+        if not ch.isspace():
+            can_regex = ch in _REGEX_PREFIX_CHARS
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
 
 
 def _load_locale(locale: str, errors: list[str]) -> tuple[set[str], dict[str, str]]:
@@ -109,12 +286,13 @@ def _check_source_references(base_keys: set[str], errors: list[str]) -> None:
         if key not in base_keys:
             errors.append(f"Missing key in zh-CN referenced by frontend/index.html: {key!r}")
 
-    for path in sorted((ROOT / "frontend").glob("*.js")):
+    for path in sorted((ROOT / "frontend").rglob("*.js")):
         text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(ROOT).as_posix()
         for m in re.finditer(r'\b(?:trText|htmlMsg)\(\s*["\']([^"\']+)["\']', text):
             key = m.group(1)
             if key not in base_keys:
-                errors.append(f"Missing key in zh-CN referenced by frontend/{path.name}: {key!r}")
+                errors.append(f"Missing key in zh-CN referenced by {rel}: {key!r}")
 
     for path in sorted((ROOT / "backend" / "viewer").glob("*.py")):
         text = path.read_text(encoding="utf-8")
@@ -124,11 +302,30 @@ def _check_source_references(base_keys: set[str], errors: list[str]) -> None:
                 errors.append(f"Missing key in zh-CN referenced by backend/viewer/{path.name}: {key!r}")
 
 
+def _check_js_source(
+    source: str,
+    rel_label: str,
+    errors: list[str],
+    allow_patterns: tuple[str, ...] = (),
+) -> None:
+    stripped = _strip_js_comments(source)
+    raw_lines = source.splitlines()
+    for lineno, cleaned in enumerate(stripped.splitlines(), 1):
+        for pat in allow_patterns:
+            cleaned = re.sub(pat, "", cleaned)
+        if CJK_OR_PUNCT_RE.search(cleaned):
+            raw = raw_lines[lineno - 1].strip()[:80] if lineno <= len(raw_lines) else cleaned.strip()[:80]
+            kind = "Hardcoded CJK" if CJK_RE.search(cleaned) else "Hardcoded CJK punctuation"
+            errors.append(f"{kind} in {rel_label}:{lineno}: {raw}")
+
+
 def _check_hardcoded_cjk(errors: list[str]) -> None:
     html_path = ROOT / "frontend" / "index.html"
     html_no_comments = re.sub(r"<!--.*?-->", "", html_path.read_text(encoding="utf-8"), flags=re.S)
-    if CJK_RE.search(html_no_comments):
-        errors.append("Hardcoded CJK text found in frontend/index.html (use data-i18n attributes)")
+    for pat in ALLOWED_HTML_PATTERNS:
+        html_no_comments = re.sub(pat, "", html_no_comments)
+    if CJK_OR_PUNCT_RE.search(html_no_comments):
+        errors.append("Hardcoded CJK text or punctuation found in frontend/index.html (use data-i18n attributes)")
 
     for path in sorted((ROOT / "frontend" / "styles").glob("*.css")):
         in_block = False
@@ -146,28 +343,19 @@ def _check_hardcoded_cjk(errors: list[str]) -> None:
                 in_block = True
             # Allow CSS var(--i18n-..., "fallback")
             cleaned = re.sub(r'var\(--i18n-[a-z0-9-]+,\s*"[^"]*"\)', "", cleaned)
-            if CJK_RE.search(cleaned):
-                errors.append(f"Hardcoded CJK in frontend/styles/{path.name}:{lineno}: {line.strip()[:80]}")
+            if CJK_OR_PUNCT_RE.search(cleaned):
+                kind = "Hardcoded CJK" if CJK_RE.search(cleaned) else "Hardcoded CJK punctuation"
+                errors.append(f"{kind} in frontend/styles/{path.name}:{lineno}: {line.strip()[:80]}")
 
-    for path in sorted((ROOT / "frontend").glob("*.js")):
-        allow_patterns = ALLOWED_JS_FILES.get(path.name, ())
-        in_block = False
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            cleaned = line
-            if in_block:
-                if "*/" in cleaned:
-                    cleaned = cleaned.split("*/", 1)[1]
-                    in_block = False
-                else:
-                    continue
-            cleaned = _strip_js_comments(cleaned)
-            if "/*" in cleaned:
-                cleaned = cleaned.split("/*", 1)[0]
-                in_block = True
-            for pat in allow_patterns:
-                cleaned = re.sub(pat, "", cleaned)
-            if CJK_RE.search(cleaned):
-                errors.append(f"Hardcoded CJK in frontend/{path.name}:{lineno}: {line.strip()[:80]}")
+    for path in sorted((ROOT / "frontend").rglob("*.js")):
+        rel_fe = path.relative_to(ROOT / "frontend").as_posix()
+        allow_patterns = ALLOWED_JS_FILES.get(rel_fe, ALLOWED_JS_FILES.get(path.name, ()))
+        _check_js_source(
+            path.read_text(encoding="utf-8"),
+            path.relative_to(ROOT).as_posix(),
+            errors,
+            allow_patterns=allow_patterns,
+        )
 
     for path in sorted((ROOT / "backend" / "viewer").glob("*.py")):
         if path.name in ALLOWED_PY_FILES:
@@ -179,12 +367,14 @@ def _check_hardcoded_cjk(errors: list[str]) -> None:
             if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant):
                     docstring_nodes.add(id(node.body[0].value))
+        check_re = CJK_RE if path.name in ALLOWED_PY_PUNCT_FILES else CJK_OR_PUNCT_RE
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstring_nodes:
                 val = re.sub(r"--[^\n]*", "", node.value) if "CREATE TABLE" in node.value else node.value
-                if CJK_RE.search(val):
+                if check_re.search(val):
+                    kind = "Hardcoded CJK string" if CJK_RE.search(val) else "Hardcoded CJK punctuation"
                     errors.append(
-                        f"Hardcoded CJK string in backend/viewer/{path.name}:{node.lineno}: {node.value[:60]!r}"
+                        f"{kind} in backend/viewer/{path.name}:{node.lineno}: {node.value[:60]!r}"
                     )
 
 
