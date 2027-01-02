@@ -33,6 +33,7 @@ from config import (
     FFMPEG_AUDIO_CHANNELS,
     FFMPEG_AUDIO_SAMPLE_RATE,
     MAX_INLINE_BYTES,
+    MIN_DURATION_SEC,
     resolve_api_key,
     resolve_ffmpeg_exe,
 )
@@ -40,7 +41,7 @@ from audio_decrypt import DecryptorNotFoundError, prepare_audio_input
 from catalog import eligible_sql, load_vectors, snapshot, tables_in, tracks_in_directory
 from db import EMBEDDING_SCHEMA_SQL, DatabaseLockedError, acquire_db_lock, get_connection, utc_now_iso
 from gemini_api import http_client as make_http_client, mask_secret, post_json, proxy_secrets
-from rate_limiter import BatchStopped, SlidingWindowRateLimiter, run_workers
+from rate_limiter import BatchStopped, SlidingWindowRateLimiter, _TokenReservation, run_workers
 from task_control import watch_controller
 
 DEFAULT_EMBED_MODEL = "gemini-embedding-2"
@@ -357,15 +358,55 @@ def get_embedding_status(db_path: Path, model: str = DEFAULT_EMBED_MODEL) -> dic
         }
 
 
+class ShortTrackSkippedError(RuntimeError):
+    """Raised when a track's verified duration is shorter than MIN_DURATION_SEC."""
+
+    def __init__(self, message: str, duration_sec: float | None = None) -> None:
+        super().__init__(message)
+        self.duration_sec = duration_sec
+
+
+def _probe_audio_duration_sec(
+    source_path: Path,
+    prepared_input: tuple[Path | None, bytes | None] | None = None,
+) -> float:
+    """Decode audio with FFmpeg to measure actual playable duration in seconds."""
+    ffmpeg_exe = resolve_ffmpeg_exe()
+    in_path, raw_bytes = prepared_input if prepared_input is not None else prepare_audio_input(source_path)
+    cmd = [ffmpeg_exe, "-v", "error"]
+    if in_path is not None:
+        cmd.extend(["-i", str(in_path)])
+    else:
+        cmd.extend(["-i", "pipe:0"])
+    cmd.extend(["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
+    proc = subprocess.run(
+        cmd,
+        input=raw_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg duration probe failed (code {proc.returncode}): {err or 'unknown error'}")
+    duration_sec = len(proc.stdout) / 16000.0
+    if duration_sec <= 0.0:
+        raise ValueError("No decoded audio")
+    return duration_sec
+
+
 def _extract_mp3_segment_bytes(
     source_path: Path,
     start_sec: float,
     duration_sec: float,
     config: EmbeddingConfig,
+    prepared_input: tuple[Path | None, bytes | None] | None = None,
+    allow_empty: bool = False,
 ) -> bytes:
     """Decrypt (if proprietary format with plugin) in memory and transcode one audio segment to MP3 bytes."""
     ffmpeg_exe = resolve_ffmpeg_exe()
-    in_path, raw_bytes = prepare_audio_input(source_path)
+    in_path, raw_bytes = prepared_input if prepared_input is not None else prepare_audio_input(source_path)
 
     def _run(bitrate: str, sample_rate: int, channels: int) -> bytes:
         with tempfile.TemporaryDirectory(prefix="mir_emb_") as tmp_dir:
@@ -385,6 +426,10 @@ def _extract_mp3_segment_bytes(
                     "-dn",
                     "-map_metadata",
                     "-1",
+                    "-id3v2_version",
+                    "0",
+                    "-write_xing",
+                    "0",
                     "-acodec",
                     "libmp3lame",
                     "-b:a",
@@ -406,12 +451,19 @@ def _extract_mp3_segment_bytes(
                 check=False,
                 timeout=240,
             )
-            if proc.returncode != 0 or not out_mp3.is_file() or out_mp3.stat().st_size == 0:
+            if proc.returncode != 0:
+                err = proc.stderr.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"ffmpeg failed (code {proc.returncode}): {err or 'empty output'}")
+            if not out_mp3.is_file() or out_mp3.stat().st_size == 0:
+                if allow_empty:
+                    return b""
                 err = proc.stderr.decode("utf-8", errors="replace").strip()
                 raise RuntimeError(f"ffmpeg failed (code {proc.returncode}): {err or 'empty output'}")
             return out_mp3.read_bytes()
 
     data = _run(config.bitrate, config.sample_rate, config.channels)
+    if not data:
+        return b""
     if len(data) > MAX_INLINE_BYTES:
         data = _run("32k", 16000, 1)
     if len(data) > MAX_INLINE_BYTES:
@@ -428,13 +480,21 @@ async def _call_embed_content(
     payload: dict[str, Any],
     config: EmbeddingConfig,
     rate_limiter: SlidingWindowRateLimiter | None = None,
+    estimated_tokens: int | None = None,
+    reservation: _TokenReservation | None = None,
 ) -> tuple[np.ndarray, int]:
     model = _normalize_model_name(config.model)
+    retry_estimate = (
+        int(estimated_tokens)
+        if estimated_tokens is not None and estimated_tokens > 0
+        else _estimate_audio_tokens(config.max_segment_sec)
+    )
     data = await post_json(
         client, f"models/{model}:embedContent", payload,
         secret=_resolve_key(config), operation="向量分析", retries=config.max_retries,
-        limiter=rate_limiter, estimate=_estimate_audio_tokens(config.max_segment_sec),
+        limiter=rate_limiter, estimate=retry_estimate,
         extra_secrets=proxy_secrets(config.proxy_url),
+        reservation=reservation,
     )
     values = (data.get("embedding") or {}).get("values")
     if not values:
@@ -447,6 +507,16 @@ async def _call_embed_content(
 
 def _inline_part(data: bytes, mime_type: str) -> dict[str, Any]:
     return {"inlineData": {"mimeType": mime_type, "data": base64.b64encode(data).decode("ascii")}}
+
+
+def _estimate_multimodal_tokens(text: str | None, image_bytes: bytes | None) -> int:
+    tokens = 0
+    cleaned = (text or "").strip()
+    if cleaned:
+        tokens += max(16, len(cleaned))
+    if image_bytes:
+        tokens += 258
+    return max(16, tokens)
 
 
 async def _embed_parts(
@@ -463,7 +533,14 @@ async def _embed_parts(
 
     http_client = client if client is not None else _build_http_client(config)
     try:
-        vec, prompt_tokens = await _call_embed_content(http_client, payload, config, rate_limiter)
+        vec, prompt_tokens = await _call_embed_content(
+            http_client,
+            payload,
+            config,
+            rate_limiter,
+            estimated_tokens=estimated_tokens,
+            reservation=reservation,
+        )
     finally:
         if client is None:
             await http_client.aclose()
@@ -527,7 +604,8 @@ async def embed_multimodal_async(
     if not parts:
         raise ValueError("Provide text or image to embed")
 
-    vec, tokens = await _embed_parts(parts, config, client, rate_limiter)
+    estimated_tokens = _estimate_multimodal_tokens(cleaned, image_bytes)
+    vec, tokens = await _embed_parts(parts, config, client, rate_limiter, estimated_tokens)
     return l2_normalize(vec)[0], tokens
 
 
@@ -543,9 +621,31 @@ async def embed_track_async(
     if not file_path.is_file():
         raise FileNotFoundError(f"Audio file not found: {file_path}")
 
-    duration_sec = track_row["duration_sec"]
+    raw_duration = track_row["duration_sec"]
+    duration_sec: float | None = None
+    if raw_duration is not None:
+        parsed = float(raw_duration)
+        if math.isfinite(parsed) and parsed > 0:
+            if parsed < MIN_DURATION_SEC:
+                raise ShortTrackSkippedError(
+                    f"Track shorter than {MIN_DURATION_SEC}s ({parsed:.1f}s)",
+                    duration_sec=parsed,
+                )
+            duration_sec = parsed
+
+    # Decrypt proprietary audio formats once per track before probing or slicing.
+    prepared_input = await asyncio.to_thread(prepare_audio_input, file_path)
+
+    if duration_sec is None:
+        duration_sec = await asyncio.to_thread(_probe_audio_duration_sec, file_path, prepared_input)
+        if duration_sec < MIN_DURATION_SEC:
+            raise ShortTrackSkippedError(
+                f"Track shorter than {MIN_DURATION_SEC}s ({duration_sec:.1f}s)",
+                duration_sec=duration_sec,
+            )
+
     spec = plan_audio_segments(
-        duration_sec=float(duration_sec) if duration_sec is not None else None,
+        duration_sec=duration_sec,
         segment_mode=config.segment_mode,
         max_segment_sec=config.max_segment_sec,
     )
@@ -555,17 +655,25 @@ async def embed_track_async(
     try:
         chunk_vecs: list[np.ndarray] = []
         chunk_weights: list[float] = []
+        embedded_starts: list[float] = []
         total_tokens = 0
         total_bytes = 0
 
         for start_sec, seg_dur in spec.segments:
+            allow_empty = spec.mode == "mean_pool" and bool(chunk_vecs)
             mp3_bytes = await asyncio.to_thread(
                 _extract_mp3_segment_bytes,
                 file_path,
                 start_sec,
                 seg_dur,
                 config,
+                prepared_input,
+                allow_empty,
             )
+            if not mp3_bytes:
+                if allow_empty:
+                    break
+                raise RuntimeError("ffmpeg produced empty audio output")
             vec, tokens = await embed_audio_bytes_async(
                 mp3_bytes,
                 config=config,
@@ -576,6 +684,7 @@ async def embed_track_async(
             )
             chunk_vecs.append(vec)
             chunk_weights.append(seg_dur)
+            embedded_starts.append(start_sec)
             total_tokens += tokens
             total_bytes += len(mp3_bytes)
 
@@ -587,8 +696,8 @@ async def embed_track_async(
             combined = np.sum([v * wt for v, wt in zip(chunk_vecs, w)], axis=0)
 
         normed, raw_norm, final_norm = l2_normalize(combined)
-        seg_start = spec.segments[0][0] if len(spec.segments) == 1 else 0.0
-        seg_total_dur = float(sum(d for _, d in spec.segments))
+        seg_start = embedded_starts[0] if len(chunk_vecs) == 1 else 0.0
+        seg_total_dur = float(sum(chunk_weights))
 
         return EmbeddingResult(
             track_id=track_id,
@@ -599,7 +708,7 @@ async def embed_track_async(
             segment_mode=spec.mode,
             segment_start_sec=seg_start,
             segment_duration_sec=seg_total_dur,
-            chunk_count=len(spec.segments),
+            chunk_count=len(chunk_vecs),
             prompt_tokens=total_tokens,
             audio_bytes_sent=total_bytes,
         )
@@ -671,6 +780,14 @@ async def _run_locked(config, limit, retry_errors, stop_file, on_progress):
                     audio_kb=round(result.audio_bytes_sent / 1024, 1),
                     elapsed_sec=round(time.perf_counter() - t0, 2),
                 )
+            except ShortTrackSkippedError as exc:
+                if row["duration_sec"] is None and exc.duration_sec is not None and exc.duration_sec > 0:
+                    with closing(get_connection(config.db_path)) as conn, conn:
+                        conn.execute(
+                            "UPDATE tracks SET duration_sec = ? WHERE id = ? AND duration_sec IS NULL",
+                            (exc.duration_sec, track_id),
+                        )
+                event.update(skipped=True, error=str(exc))
             except DecryptorNotFoundError as exc:
                 event.update(skipped=True, error=str(exc))
             except BatchStopped as exc:
