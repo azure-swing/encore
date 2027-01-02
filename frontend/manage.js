@@ -536,6 +536,7 @@ export class ManageView {
     const plSource = this.root.querySelector("#mgr-pl-source");
     const plInput = this.root.querySelector("#mgr-pl-input");
     const runImport = async (rawVal, explicitSource = null) => {
+      if (this.playlistLoading) return;
       const val = String(rawVal || "").trim();
       const source = explicitSource || this.playlistSource || "auto";
       if (!val) {
@@ -549,6 +550,7 @@ export class ManageView {
       this.playlistError = "";
       this.playlistWarning = "";
       this.render();
+      let rendered = false;
       try {
         const res = await api("/api/playlists/import", {
           method: "POST",
@@ -558,13 +560,18 @@ export class ManageView {
         this.playlistWarning = res.warning || "";
         const st = res.stats || {};
         toast(trText("manage.124", res.playlist?.name || trText("index.046"), st.matched ?? 0, st.total ?? 0));
-        await this.refresh();
+        this.playlistLoading = false;
+        rendered = await this.refresh();
       } catch (err) {
         this.playlistError = err.message || trText("manage.125");
         this.playlistLoading = false;
         this.render();
+        rendered = true;
       } finally {
-        this.playlistLoading = false;
+        if (this.playlistLoading || !rendered) {
+          this.playlistLoading = false;
+          this.render();
+        }
       }
     };
 
