@@ -20,6 +20,7 @@ import random
 import re
 import sqlite3
 import struct
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -333,6 +334,7 @@ class MusicEngine:
     def __init__(self, db_path: Path, cache_dir: Path, *, empty: bool = False) -> None:
         self.db_path = db_path
         self.cache_dir = cache_dir
+        self.revision: str = uuid.uuid4().hex
         self._projection_lock = Lock()
         self._galaxy_lock = Lock()
         self._galaxy_gzip: bytes | None = None
@@ -624,10 +626,15 @@ class MusicEngine:
                         counts[val_s] = counts.get(val_s, 0) + 1
 
         if self.tagged_count and self.score_qs:
-            tagged_scores = self.score_mat[self.has_tags]
-            raw_std = tagged_scores.std(axis=0)
-            self.score_z = (self.score_mat - tagged_scores.mean(axis=0)) / np.where(raw_std > 1e-4, raw_std, 1.0)
-            self.score_z[~self.has_tags] = 0
+            present = self.score_present & self.has_tags[:, None]
+            counts = np.count_nonzero(present, axis=0)
+            safe_counts = np.where(counts > 0, counts, 1)
+            scores_f64 = np.where(present, self.score_mat.astype(np.float64), 0.0)
+            col_mean = scores_f64.sum(axis=0) / safe_counts
+            diff = np.where(present, scores_f64 - col_mean, 0.0)
+            col_std = np.sqrt((diff * diff).sum(axis=0) / safe_counts)
+            denom = np.where(col_std > 1e-4, col_std, 1.0)
+            self.score_z = np.where(present, diff / denom, 0.0).astype(np.float32)
         else:
             self.score_z = np.zeros_like(self.score_mat)
 
@@ -671,7 +678,12 @@ class MusicEngine:
                 self._read_catalogue(conn)
 
         # 7. Build compact O(N·D) normalized feature matrices (avoids 8 dense N×N matrices in RAM)
-        mood = self.score_z[:, self.mood_axis_cols or self.mood_cols]
+        mood_score_cols = self.mood_axis_cols or self.mood_cols
+        if self.mood_axis_cols and self.mood_cols:
+            has_axis = self.score_present[:, self.mood_axis_cols].any(axis=1)
+            if bool((self.has_tags & ~has_axis).any()):
+                mood_score_cols = list(dict.fromkeys([*self.mood_axis_cols, *self.mood_cols]))
+        mood = self.score_z[:, mood_score_cols]
         if self.mood_axis_cols and self.mood_tag_cols:
             mood = np.hstack([mood, self.noul_mat[:, self.mood_tag_cols] * 1.4])
         self._norm_mood = _row_normalize(mood)
@@ -1450,6 +1462,8 @@ class MusicEngine:
         score_candidates = []
         for q in self.score_qs:
             col = q["col"]
+            if not (self.score_present[i, col] and self.score_present[j, col]):
+                continue
             a = float(self.score_mat[i, col])
             b = float(self.score_mat[j, col])
             mn = min(a, b)
@@ -1547,6 +1561,8 @@ class MusicEngine:
         diff_candidates = []
         for q in self.score_qs:
             col = q["col"]
+            if not (self.score_present[i, col] and self.score_present[j, col]):
+                continue
             a = float(self.score_mat[i, col])
             b = float(self.score_mat[j, col])
             gap = abs(a - b)
@@ -1637,7 +1653,7 @@ class MusicEngine:
         comparison = []
         for cid in comp_ids:
             col = self.score_id_to_col.get(cid)
-            if col is None:
+            if col is None or not (self.score_present[i, col] and self.score_present[j, col]):
                 continue
             comparison.append(
                 {
