@@ -18,13 +18,15 @@ from __future__ import annotations
 from viewer.i18n import msg
 
 import html as html_lib
+import ipaddress
 import json
 import math
 import re
+import socket
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -50,8 +52,14 @@ _KUGOU_FALLBACK_URL = "https://m.kugou.com/plist/list/{special_id}?json=true"
 
 _SHORT_HOSTS = {"163cn.tv", "163cn.link"}
 _QQ_SHORT_HOSTS = {"c6.y.qq.com", "c.y.qq.com"}
+_QQ_ALLOWED_DOMAINS = ("y.qq.com",)
 _KUGOU_SHORT_HOSTS = {"t1.kugou.com", "t2.kugou.com", "t3.kugou.com", "t4.kugou.com"}
+_KUGOU_ALLOWED_DOMAINS = ("kugou.com",)
 _SPOTIFY_SHORT_HOSTS = {"spotify.link", "spoti.fi"}
+_APPLE_ALLOWED_DOMAINS = ("music.apple.com",)
+
+_MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 
 DOMESTIC_SOURCES = frozenset({"netease", "qq", "kugou"})
 
@@ -81,17 +89,158 @@ def _extract_first_url(raw: str) -> str | None:
     return m.group(0).rstrip(".,;，。；）》】'\"")
 
 
+def _normalize_host(hostname: str | None) -> str:
+    return (hostname or "").strip().rstrip(".").lower()
+
+
+def _host_matches_allowlist(
+    host: str,
+    allowed_hosts: set[str] | frozenset[str],
+    allowed_domains: tuple[str, ...] = (),
+) -> bool:
+    norm = _normalize_host(host)
+    if not norm:
+        return False
+    if norm in allowed_hosts:
+        return True
+    for domain in allowed_domains:
+        d = _normalize_host(domain)
+        if d and (norm == d or norm.endswith("." + d)):
+            return True
+    return False
+
+
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def _parse_ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    clean = host.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(clean)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(clean))
+    except OSError:
+        return None
+
+
+def _is_disallowed_hostname(host: str) -> bool:
+    if not host:
+        return True
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        return True
+    ip = _parse_ip_literal(host)
+    if ip is not None:
+        return _is_disallowed_ip(ip)
+    return False
+
+
+def _validate_redirect_url(url: str, *, resolve_dns: bool) -> str:
+    raw = (url or "").strip()
+    if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError("Invalid redirect URL")
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Disallowed redirect URL scheme: {scheme or '<empty>'}")
+    if "\\" in (parsed.netloc or ""):
+        raise ValueError("Invalid redirect URL authority")
+    host = _normalize_host(parsed.hostname)
+    if _is_disallowed_hostname(host):
+        raise ValueError(f"Disallowed redirect target host: {host or '<empty>'}")
+    if resolve_dns and _parse_ip_literal(host) is None:
+        port = parsed.port or (443 if scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ValueError(f"Failed to resolve redirect target host: {host}") from exc
+        if not infos:
+            raise ValueError(f"No DNS records for redirect target host: {host}")
+        for _family, _socktype, _proto, _canonname, sockaddr in infos:
+            addr_str = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                ip = ipaddress.ip_address(addr_str)
+            except ValueError as exc:
+                raise ValueError(f"Invalid resolved IP for host {host}: {addr_str}") from exc
+            if _is_disallowed_ip(ip):
+                raise ValueError(f"Redirect target resolves to disallowed IP: {addr_str}")
+    return raw
+
+
+def _sanitize_cover_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return ""
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return ""
+    if "\\" in (parsed.netloc or ""):
+        return ""
+    host = _normalize_host(parsed.hostname)
+    if _is_disallowed_hostname(host):
+        return ""
+    return raw
+
+
+def _get_header_ci(headers: Any, name: str) -> str:
+    if not headers:
+        return ""
+    val = headers.get(name)
+    if val is not None:
+        return str(val)
+    target = name.lower()
+    for k, v in headers.items():
+        if str(k).lower() == target:
+            return str(v)
+    return ""
+
+
+def _probe_redirect_hop(client: httpx.Client, url: str) -> tuple[int, str]:
+    resp = client.head(url)
+    status = int(resp.status_code)
+    location = _get_header_ci(resp.headers, "location")
+    if status in (405, 501):
+        with client.stream("GET", url) as stream_resp:
+            status = int(stream_resp.status_code)
+            location = _get_header_ci(stream_resp.headers, "location")
+    return status, location
+
+
 def _follow_redirect(url: str, headers: dict[str, str], proxy_url: str | None) -> str:
     proxy = (proxy_url or "").strip() or None
+    resolve_dns = proxy is None
+    current_url = _validate_redirect_url(url, resolve_dns=resolve_dns)
     with httpx.Client(
         headers=headers,
         timeout=12.0,
-        follow_redirects=True,
+        follow_redirects=False,
         proxy=proxy,
         trust_env=False,
     ) as client:
-        resp = client.get(url)
-        return str(resp.url)
+        hops = 0
+        while True:
+            status, location = _probe_redirect_hop(client, current_url)
+            if status in _REDIRECT_STATUS_CODES and location:
+                if hops >= _MAX_REDIRECT_HOPS:
+                    raise ValueError(f"Too many redirects (exceeded {_MAX_REDIRECT_HOPS} hops)")
+                next_url = urljoin(current_url, location.strip())
+                current_url = _validate_redirect_url(next_url, resolve_dns=resolve_dns)
+                hops += 1
+                continue
+            return current_url
 
 
 def detect_playlist_source(raw: str) -> str:
@@ -122,8 +271,11 @@ def _extract_qq_playlist_id(raw: str, proxy_url: str | None = None) -> str:
     candidates = [s]
     url = _extract_first_url(s)
     if url:
-        host = (urlparse(url).hostname or "").lower()
-        if host in _QQ_SHORT_HOSTS or "fcg_u_jump" in url or "base.fcgi" in url:
+        host = _normalize_host(urlparse(url).hostname)
+        if host in _QQ_SHORT_HOSTS or (
+            _host_matches_allowlist(host, _QQ_SHORT_HOSTS, _QQ_ALLOWED_DOMAINS)
+            and ("fcg_u_jump" in url or "base.fcgi" in url)
+        ):
             try:
                 candidates.insert(0, _follow_redirect(url, QQ_HEADERS, proxy_url))
             except Exception:
@@ -202,7 +354,7 @@ def fetch_qq_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> dict[
         "source": "qq",
         "source_id": disstid,
         "name": name,
-        "cover_url": cover_url,
+        "cover_url": _sanitize_cover_url(cover_url),
         "total_count": max(int(pl.get("songnum") or 0), len(tracks)),
         "tracks": tracks,
     }
@@ -229,8 +381,11 @@ def _extract_kugou_special_id(raw: str, proxy_url: str | None = None) -> str:
     candidates = [s]
     url = _extract_first_url(s)
     if url:
-        host = (urlparse(url).hostname or "").lower()
-        if host in _KUGOU_SHORT_HOSTS or "/share/" in url:
+        host = _normalize_host(urlparse(url).hostname)
+        if host in _KUGOU_SHORT_HOSTS or (
+            _host_matches_allowlist(host, _KUGOU_SHORT_HOSTS, _KUGOU_ALLOWED_DOMAINS)
+            and "/share/" in url
+        ):
             try:
                 candidates.insert(0, _follow_redirect(url, KUGOU_HEADERS, proxy_url))
             except Exception:
@@ -345,7 +500,7 @@ def fetch_kugou_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> di
         "source": "kugou",
         "source_id": special_id,
         "name": name,
-        "cover_url": cover_url,
+        "cover_url": _sanitize_cover_url(cover_url),
         "total_count": max(total_reported, len(tracks)),
         "tracks": tracks,
     }
@@ -363,8 +518,8 @@ def _extract_spotify_playlist_id(raw: str, proxy_url: str | None = None) -> str:
     candidates = [s]
     url = _extract_first_url(s)
     if url:
-        host = (urlparse(url).hostname or "").lower()
-        if host in _SPOTIFY_SHORT_HOSTS:
+        host = _normalize_host(urlparse(url).hostname)
+        if _host_matches_allowlist(host, _SPOTIFY_SHORT_HOSTS):
             try:
                 candidates.insert(0, _follow_redirect(url, SPOTIFY_HEADERS, proxy_url))
             except Exception:
@@ -449,7 +604,7 @@ def fetch_spotify_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
         "source": "spotify",
         "source_id": playlist_id,
         "name": name,
-        "cover_url": cover_url,
+        "cover_url": _sanitize_cover_url(cover_url),
         "total_count": len(tracks),
         "tracks": tracks,
         "warning": warning,
@@ -461,8 +616,10 @@ def _extract_apple_playlist_url(raw: str) -> tuple[str, str]:
     if not url:
         raise ValueError(msg("api.playlists.021"))
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if "music.apple.com" not in host:
+    host = _normalize_host(parsed.hostname)
+    if not _host_matches_allowlist(host, frozenset(), _APPLE_ALLOWED_DOMAINS):
+        raise ValueError(msg("api.playlists.022"))
+    if not parsed.path.startswith("/") or parsed.path.startswith("//"):
         raise ValueError(msg("api.playlists.022"))
     m = re.search(r"(pl\.[A-Za-z0-9._-]+)", parsed.path)
     if not m:
@@ -609,7 +766,7 @@ def fetch_apple_playlist(raw_url: str, proxy_url: str | None = None) -> dict[str
         "source": "apple",
         "source_id": playlist_id,
         "name": name,
-        "cover_url": cover_url,
+        "cover_url": _sanitize_cover_url(cover_url),
         "total_count": len(tracks),
         "tracks": tracks,
     }
@@ -638,8 +795,8 @@ def _resolve_short_link(raw: str, proxy_url: str | None) -> str | None:
     if not url:
         return None
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if host not in _SHORT_HOSTS:
+    host = _normalize_host(parsed.hostname)
+    if not _host_matches_allowlist(host, _SHORT_HOSTS):
         return None
     final_url = _follow_redirect(url, NETEASE_HEADERS, proxy_url=proxy_url)
     found = _extract_id_from_text(final_url)
@@ -733,7 +890,7 @@ def fetch_netease_playlist(raw_url_or_id: str, proxy_url: str | None = None) -> 
         "source": "netease",
         "source_id": playlist_id,
         "name": name,
-        "cover_url": cover_url,
+        "cover_url": _sanitize_cover_url(cover_url),
         "total_count": max(total_reported, len(ordered_tracks)),
         "tracks": ordered_tracks,
     }
