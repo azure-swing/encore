@@ -47,19 +47,22 @@ onLanguage(() => { PROJECTION_METHODS = [
 ]; });
 
 let AXIS_DEFS;
-onLanguage(() => { AXIS_DEFS = [
-  { key: "embed", short: trText("map.022"), label: trText("map.023"), get: null },
-  { key: "axis_valence", short: trText("map.024"), label: trText("map.025"), low: trText("library.001"), high: trText("library.002"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[0] : p.valence) },
-  { key: "energy", short: trText("map.026"), label: trText("map.027"), low: trText("map.028"), high: trText("library.012"), anchor: 2.75, unit: "", get: (p) => p.energy },
-  { key: "axis_tension", short: trText("map.029"), label: trText("map.030"), low: trText("library.003"), high: trText("library.004"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[1] : null) },
-  { key: "axis_warmth", short: trText("map.031"), label: trText("map.032"), low: trText("library.005"), high: trText("library.006"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[2] : null) },
-  { key: "axis_scale", short: trText("map.033"), label: trText("map.034"), low: trText("library.007"), high: trText("library.008"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[3] : null) },
-  { key: "axis_tone", short: trText("map.035"), label: trText("map.036"), low: trText("library.009"), high: trText("library.010"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[4] : null) },
-  { key: "electronic", short: trText("map.037"), label: trText("map.038"), low: trText("map.039"), high: trText("sound-filters.015"), anchor: 2.5, unit: "", get: (p) => p.electronic },
-  { key: "bpm", short: trText("map.040"), label: trText("map.041"), low: trText("map.042"), high: trText("map.043"), anchor: null, unit: "", digits: 0, get: (p) => p.bpm },
-  { key: "duration", short: trText("map.044"), label: trText("map.045"), low: trText("map.046"), high: trText("map.047"), anchor: null, unit: "s", digits: 0, get: (p) => p.duration_sec },
-]; });
-const AXIS_BY_KEY = Object.fromEntries(AXIS_DEFS.map((a) => [a.key, a]));
+let AXIS_BY_KEY;
+onLanguage(() => {
+  AXIS_DEFS = [
+    { key: "embed", short: trText("map.022"), label: trText("map.023"), get: null },
+    { key: "axis_valence", short: trText("map.024"), label: trText("map.025"), low: trText("library.001"), high: trText("library.002"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[0] : p.valence) },
+    { key: "energy", short: trText("map.026"), label: trText("map.027"), low: trText("map.028"), high: trText("library.012"), anchor: 2.75, unit: "", get: (p) => p.energy },
+    { key: "axis_tension", short: trText("map.029"), label: trText("map.030"), low: trText("library.003"), high: trText("library.004"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[1] : null) },
+    { key: "axis_warmth", short: trText("map.031"), label: trText("map.032"), low: trText("library.005"), high: trText("library.006"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[2] : null) },
+    { key: "axis_scale", short: trText("map.033"), label: trText("map.034"), low: trText("library.007"), high: trText("library.008"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[3] : null) },
+    { key: "axis_tone", short: trText("map.035"), label: trText("map.036"), low: trText("library.009"), high: trText("library.010"), anchor: 2.5, unit: "", get: (p) => (Array.isArray(p.mood_axes) ? p.mood_axes[4] : null) },
+    { key: "electronic", short: trText("map.037"), label: trText("map.038"), low: trText("map.039"), high: trText("sound-filters.015"), anchor: 2.5, unit: "", get: (p) => p.electronic },
+    { key: "bpm", short: trText("map.040"), label: trText("map.041"), low: trText("map.042"), high: trText("map.043"), anchor: null, unit: "", digits: 0, get: (p) => p.bpm },
+    { key: "duration", short: trText("map.044"), label: trText("map.045"), low: trText("map.046"), high: trText("map.047"), anchor: null, unit: "s", digits: 0, get: (p) => p.duration_sec },
+  ];
+  AXIS_BY_KEY = Object.fromEntries(AXIS_DEFS.map((a) => [a.key, a]));
+});
 
 // Palette imported from ./palette.js (single source of truth across views & backend)
 
