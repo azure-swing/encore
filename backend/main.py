@@ -50,7 +50,7 @@ from db import (
     rebuild_packs_from_archive,
     save_decision_result,
 )
-from gemini_api import mask_secret
+from gemini_api import mask_secret, proxy_secrets
 from gemini_cli import call_gemini_decide
 from rate_limiter import BatchStopped, SlidingWindowRateLimiter, run_workers
 from task_control import stop_requested, watch_controller
@@ -75,6 +75,11 @@ def _check_tagging_tools() -> str:
     secret = resolve_api_key()
     resolve_ffmpeg_exe()
     return secret
+
+
+def _cli_secrets(config: PipelineConfig) -> tuple[str, ...]:
+    env_keys = tuple(os.environ.get(k, "").strip() for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FREE_API_KEY"))
+    return tuple(item for item in (*env_keys, *proxy_secrets(config.proxy_url)) if item)
 
 
 def _version_key(version: str | None) -> tuple[int, ...]:
@@ -170,7 +175,7 @@ async def _process_one_track(
         )
         return True, in_tokens
     except BatchStopped as exc:
-        rate_limiter.stop_reason = str(exc)
+        rate_limiter.stop_reason = mask_secret(str(exc), secret, *proxy_secrets(config.proxy_url))
         if not replacing:
             mark_track_status(config.db_path, track_id, "pending")
         raise
@@ -180,7 +185,7 @@ async def _process_one_track(
         print(f"{progress_prefix}[SKIP] id={track_id} | {file_path.name} | {exc}", flush=True)
         return True, 0
     except Exception as exc:
-        err_text = mask_secret(str(exc), secret)
+        err_text = mask_secret(str(exc), secret, *proxy_secrets(config.proxy_url))
         if not replacing:
             mark_track_status(config.db_path, track_id, "error", err_text[:1000])
         elapsed = time.perf_counter() - t0
@@ -386,7 +391,7 @@ async def _run_batch(config: PipelineConfig, include_errors: bool, limit: int | 
 
     await run_workers(rows, config.max_concurrency, process, limiter.stopped)
     if limiter.stopped():
-        print(f"[STOP] {limiter.stop_reason}", flush=True)
+        print(f"[STOP] {mask_secret(limiter.stop_reason, secret, *proxy_secrets(config.proxy_url))}", flush=True)
         return 75
 
     elapsed = time.perf_counter() - t_start
@@ -540,10 +545,10 @@ def main() -> int:
                 return _dispatch()
         return _dispatch()
     except BatchStopped as exc:
-        print(str(exc), file=sys.stderr)
+        print(mask_secret(str(exc), *_cli_secrets(config)), file=sys.stderr)
         return 75
     except (DatabaseLockedError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-        print(str(exc), file=sys.stderr)
+        print(mask_secret(str(exc), *_cli_secrets(config)), file=sys.stderr)
         return 1
 
 

@@ -25,6 +25,7 @@ from embeddings import (
     DEFAULT_EMBED_CONCURRENCY, DEFAULT_EMBED_DIMENSIONS, DEFAULT_EMBED_MODEL,
     DEFAULT_EMBED_RPD, DEFAULT_EMBED_RPM, DEFAULT_EMBED_TPM, DEFAULT_MAX_SEGMENT_SEC,
 )
+from gemini_api import mask_secret, proxy_secrets
 from config import (
     BACKEND_DIR,
     DEFAULT_DB_PATH,
@@ -136,14 +137,43 @@ def get_api_key_value() -> str:
     return _api_key_info()[0]
 
 
-def _proxy_secret(proxy: str) -> str:
-    raw = (proxy or "").strip()
-    if not raw:
-        return ""
+def _proxy_secret(proxy: str) -> tuple[str, ...]:
+    return proxy_secrets(proxy)
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    parent = path.parent
+    created = not parent.exists()
+    parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix" and created:
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+    tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    fd: int | None = None
     try:
-        return urlsplit(raw).password or ""
-    except ValueError:
-        return ""
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fd = os.open(str(tmp), flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = None
+            fh.write(text)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        tmp.replace(path)
+    except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _require_loopback(request: Request | None) -> None:
@@ -223,6 +253,7 @@ def _db_inventory(db_path: Path = DEFAULT_DB_PATH) -> dict:
 
 @router.get("/status")
 def control_status(request: Request):
+    _require_loopback(request)
     state = request.app.state
     with _lock:
         cfg = load_settings()
@@ -295,10 +326,7 @@ def save_settings(data: Preferences, request: Request):
                     raise ValueError()
             except ValueError:
                 raise HTTPException(400, msg("api.control.008"))
-        HOME.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
-        tmp.write_text(data.model_dump_json(indent=2), encoding="utf-8")
-        tmp.replace(SETTINGS_FILE)
+        _write_private_text(SETTINGS_FILE, data.model_dump_json(indent=2))
         return {"ok": True, "settings": data.model_dump()}
 
 
@@ -355,9 +383,7 @@ def _monitor(proc: subprocess.Popen[str], secrets: tuple[str, ...], refresh, ear
             line = raw.strip()
             if not line:
                 continue
-            for item in secrets:
-                if item:
-                    line = line.replace(item, "***")
+            line = mask_secret(line, *secrets)
             if early_load and line.startswith("[INDEXED]"):
                 refresh()
             with _lock:
@@ -431,8 +457,12 @@ def start_task(task: TaskRequest, request: Request):
             for name in ("rpm", "tpm", "rpd", "concurrency"):
                 cmd.extend([f"--{name}", str(getattr(cfg, name))])
             cmd.append(task.kind)
-            if task.kind == "scan" and task.metadata_only:
-                cmd.append("--metadata-only")
+            if task.kind == "scan":
+                env.pop("GEMINI_API_KEY", None)
+                env.pop("GOOGLE_API_KEY", None)
+                env.pop("GEMINI_FREE_API_KEY", None)
+                if task.metadata_only:
+                    cmd.append("--metadata-only")
             if task.kind == "run":
                 secret = get_api_key_value()
                 if not secret or not _ready(resolve_ffmpeg_exe):
@@ -450,7 +480,7 @@ def start_task(task: TaskRequest, request: Request):
                     cmd.append("--no-retry-errors")
 
         env["ENCORE_CONTROLLER_PIPE"] = "1"
-        secrets = tuple(item for item in (secret, _proxy_secret(cfg.proxy)) if item)
+        secrets = tuple(dict.fromkeys(item for item in (secret, *_proxy_secret(cfg.proxy)) if item))
 
         _process = subprocess.Popen(
             cmd,

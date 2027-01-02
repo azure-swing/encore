@@ -36,8 +36,10 @@ if (backend_dir := str(Path(__file__).resolve().parent.parent)) not in sys.path:
 
 from audio_decrypt import DecryptorNotFoundError, has_decryptor, is_common_audio_ext
 from config import DATABASE_DIR, DEFAULT_CACHE_DIR, DEFAULT_DB_PATH, WORKSPACE_DIR, cache_for_database
+from gemini_api import mask_secret, proxy_secrets
 from viewer import spectrum
 from viewer.control import (
+    _require_loopback,
     get_api_key_value,
     is_testclient_request,
     load_settings,
@@ -717,7 +719,9 @@ def _decode_image_data_url(data_url: str) -> tuple[bytes, str]:
 
 
 @app.post("/api/query/embed")
-async def api_query_embed(req: EmbedQueryRequest):
+async def api_query_embed(req: EmbedQueryRequest, request: Request):
+    if not req.local_only:
+        _require_loopback(request)
     from embeddings import DEFAULT_EMBED_MODEL, EmbeddingConfig, embed_multimodal_async
 
     text = (req.text or "").strip()
@@ -855,7 +859,8 @@ def _import_playlist_impl(raw_url_or_id: str, source: str = "auto") -> dict[str,
             last_exc = exc
 
     if remote is None:
-        raise HTTPException(502, str(last_exc or msg("api.server.024")))
+        raw_detail = str(last_exc) if last_exc and str(last_exc) else msg("api.server.024")
+        raise HTTPException(502, mask_secret(raw_detail, *proxy_secrets(cfg.proxy)))
 
     eng = _get_engine()
     res = match_playlist_tracks(remote["tracks"], eng.tracks, source=remote["source"])
@@ -957,8 +962,8 @@ def change_local_playlist(request: Request, playlist_id: int, track_id: int, rev
 @app.post("/api/reveal/{track_id}")
 def reveal_track(request: Request, track_id: int, revision: str):
     # Accept only an indexed track ID from the local viewer. Never take a path from the browser.
-    if (not request.client or request.client.host not in {"127.0.0.1", "::1"}
-            or request.headers.get("X-Encore-Dialog") != "reveal"
+    _require_loopback(request)
+    if (request.headers.get("X-Encore-Dialog") != "reveal"
             or not request.headers.get("X-Encore-Library")):
         raise HTTPException(403, msg("track.unavailable"))
     track = _check_current_track(track_id, revision)
@@ -1114,7 +1119,8 @@ def api_user_favorites(ids_only: bool = False):
 
 
 @app.post("/api/admin/reload")
-def api_admin_reload():
+def api_admin_reload(request: Request):
+    _require_loopback(request)
     if not refresh_catalogue():
         raise HTTPException(503, msg(app.state.index_error))
     eng = _get_engine()

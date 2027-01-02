@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import base64
 import math
+import os
 import sqlite3
 import subprocess
 import sys
@@ -38,7 +39,7 @@ from config import (
 from audio_decrypt import DecryptorNotFoundError, prepare_audio_input
 from catalog import eligible_sql, load_vectors, snapshot, tables_in, tracks_in_directory
 from db import EMBEDDING_SCHEMA_SQL, DatabaseLockedError, acquire_db_lock, get_connection, utc_now_iso
-from gemini_api import http_client as make_http_client, mask_secret, post_json
+from gemini_api import http_client as make_http_client, mask_secret, post_json, proxy_secrets
 from rate_limiter import BatchStopped, SlidingWindowRateLimiter, run_workers
 from task_control import watch_controller
 
@@ -107,6 +108,12 @@ def _resolve_key(config: EmbeddingConfig) -> str:
     if config.api_key and config.api_key.strip():
         return config.api_key.strip()
     return resolve_api_key()
+
+
+def _cli_secrets(config: EmbeddingConfig) -> tuple[str, ...]:
+    env_keys = tuple(os.environ.get(k, "").strip() for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FREE_API_KEY"))
+    explicit = (config.api_key.strip(),) if config.api_key and config.api_key.strip() else ()
+    return tuple(item for item in (*explicit, *env_keys, *proxy_secrets(config.proxy_url)) if item)
 
 
 def l2_normalize(vec: np.ndarray) -> tuple[np.ndarray, float, float]:
@@ -305,7 +312,7 @@ def mark_embedding_error(
                     ELSE excluded.updated_at
                 END
             """,
-            (track_id, model, error_message[:1000], now, now),
+            (track_id, model, mask_secret(error_message)[:1000], now, now),
         )
 
 
@@ -427,6 +434,7 @@ async def _call_embed_content(
         client, f"models/{model}:embedContent", payload,
         secret=_resolve_key(config), operation="向量分析", retries=config.max_retries,
         limiter=rate_limiter, estimate=_estimate_audio_tokens(config.max_segment_sec),
+        extra_secrets=proxy_secrets(config.proxy_url),
     )
     values = (data.get("embedding") or {}).get("values")
     if not values:
@@ -628,6 +636,7 @@ async def _run_locked(config, limit, retry_errors, stop_file, on_progress):
         return {"processed": 0, "succeeded": 0, "failed": 0, "stopped": False, "status": status}
 
     secret = _resolve_key(config)
+    p_secrets = proxy_secrets(config.proxy_url)
     resolve_ffmpeg_exe()
     if on_progress:
         on_progress({"starting": True, "total": len(pending), "model": _normalize_model_name(config.model),
@@ -665,10 +674,11 @@ async def _run_locked(config, limit, retry_errors, stop_file, on_progress):
             except DecryptorNotFoundError as exc:
                 event.update(skipped=True, error=str(exc))
             except BatchStopped as exc:
-                rate_limiter.stop_reason = str(exc)
-                event.update(rpd_stop=True, error=str(exc))
+                reason = mask_secret(str(exc), secret, *p_secrets)
+                rate_limiter.stop_reason = reason
+                event.update(rpd_stop=True, error=reason)
             except Exception as exc:
-                error = mask_secret(str(exc), secret)
+                error = mask_secret(str(exc), secret, *p_secrets)
                 mark_embedding_error(config.db_path, track_id, config.model, error)
                 failed += 1
                 event.update(error=error)
@@ -918,7 +928,7 @@ def main(argv: list[str] | None = None) -> int:
                 on_progress=_default_progress_printer,
             )
         except (DatabaseLockedError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
-            print(str(exc), file=sys.stderr)
+            print(mask_secret(str(exc), *_cli_secrets(cfg)), file=sys.stderr)
             return 1
         except KeyboardInterrupt:
             print("\n[STOP] Interrupted by user. Progress saved in DB.")
