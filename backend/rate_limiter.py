@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from task_control import stop_requested
 
@@ -33,6 +35,13 @@ async def run_workers(rows, concurrency: int, process, stopped) -> None:
 class _TokenReservation:
     timestamp: float
     tokens: int
+    _superseded_by: _TokenReservation | None = field(default=None, repr=False, compare=False)
+
+    def latest(self) -> _TokenReservation:
+        cur = self
+        while cur._superseded_by is not None:
+            cur = cur._superseded_by
+        return cur
 
 
 class SlidingWindowRateLimiter:
@@ -61,6 +70,9 @@ class SlidingWindowRateLimiter:
         self._req_times: deque[float] = deque()
         self._token_entries: deque[_TokenReservation] = deque()
         self._cooldown_until: float = 0.0
+        self._active_by_task: weakref.WeakKeyDictionary[asyncio.Task[Any], _TokenReservation] = (
+            weakref.WeakKeyDictionary()
+        )
 
     def stopped(self) -> bool:
         if stop_requested(self.stop_file):
@@ -88,7 +100,25 @@ class SlidingWindowRateLimiter:
         while self._token_entries and self._token_entries[0].timestamp < cutoff:
             self._token_entries.popleft()
 
-    async def acquire(self, estimated_tokens: int) -> _TokenReservation:
+    def current_reservation(self) -> _TokenReservation | None:
+        """Return the latest reservation acquired by the current asyncio task, if any."""
+        task = asyncio.current_task()
+        return self._active_by_task.get(task) if task is not None else None
+
+    def clear_current_reservation(self, expected: _TokenReservation | None = None) -> None:
+        """Clear the task-local active reservation reference when a request finishes."""
+        task = asyncio.current_task()
+        if task is None:
+            return
+        if expected is None or self._active_by_task.get(task) is expected:
+            self._active_by_task.pop(task, None)
+
+    async def acquire(
+        self,
+        estimated_tokens: int,
+        *,
+        supersedes: _TokenReservation | None = None,
+    ) -> _TokenReservation:
         """Wait until both RPM and TPM sliding windows allow this request."""
         est = min(estimated_tokens, self.tpm_limit)
         while True:
@@ -113,9 +143,16 @@ class SlidingWindowRateLimiter:
                         entry = _TokenReservation(timestamp=now, tokens=est)
                         self._token_entries.append(entry)
                         self.daily_used += 1
+                        if supersedes is not None:
+                            tail = supersedes.latest()
+                            if tail is not entry:
+                                tail._superseded_by = entry
+                        task = asyncio.current_task()
+                        if task is not None:
+                            self._active_by_task[task] = entry
                         return entry
 
-                    # Calculate shortest wait until oldest request/token window frees capacity
+                    # Wait until both request and token windows free sufficient capacity
                     waits: list[float] = []
                     if cur_rpm + 1 > self.rpm_limit and self._req_times:
                         waits.append((self._req_times[0] + 60.6) - now)
@@ -127,7 +164,7 @@ class SlidingWindowRateLimiter:
                             if freed >= need:
                                 waits.append((e.timestamp + 60.6) - now)
                                 break
-                    wait_sec = max(0.5, min(waits) if waits else 1.0)
+                    wait_sec = max(0.5, max(waits) if waits else 1.0)
 
             await self.wait(wait_sec)
 
@@ -139,8 +176,12 @@ class SlidingWindowRateLimiter:
     ) -> None:
         """Replace estimated token reservation with actual API-reported token count."""
         async with self._lock:
+            target = reservation.latest()
+            task = asyncio.current_task()
+            if task is not None and self._active_by_task.get(task) in (reservation, target):
+                self._active_by_task.pop(task, None)
             if actual_input_tokens > 0:
-                reservation.tokens = actual_input_tokens
+                target.tokens = actual_input_tokens
                 # Learn prompt overhead for tighter future estimates
                 if duration_sec and duration_sec > 0:
                     inferred_prompt = max(1000, int(actual_input_tokens - duration_sec * 32.0))
