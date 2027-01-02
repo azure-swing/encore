@@ -608,18 +608,26 @@ class MusicEngine:
                 s_len, s_src, s_dst, s_ident, n_len, n_src, n_dst, n_ident = lmap
                 if isinstance(scores_blob, (bytes, memoryview)) and len(scores_blob) == s_len * 4:
                     s_arr = np.frombuffer(scores_blob, dtype="<f4")
-                    self.score_present[idx, s_dst] = True
                     if s_ident:
-                        self.score_mat[idx] = s_arr
+                        finite = np.isfinite(s_arr)
+                        self.score_present[idx] = finite
+                        self.score_mat[idx] = np.where(finite, s_arr, np.float32(0.0))
                     elif s_src.size:
-                        self.score_mat[idx, s_dst] = s_arr[s_src]
+                        vals = s_arr[s_src]
+                        finite = np.isfinite(vals)
+                        self.score_present[idx, s_dst] = finite
+                        self.score_mat[idx, s_dst] = np.where(finite, vals, np.float32(0.0))
                 if isinstance(nouls_blob, (bytes, memoryview)) and len(nouls_blob) == n_len * 4:
                     n_arr = np.frombuffer(nouls_blob, dtype="<f4")
-                    self.noul_present[idx, n_dst] = True
                     if n_ident:
-                        self.noul_mat[idx] = n_arr
+                        finite = np.isfinite(n_arr)
+                        self.noul_present[idx] = finite
+                        self.noul_mat[idx] = np.where(finite, n_arr, np.float32(0.0))
                     elif n_src.size:
-                        self.noul_mat[idx, n_dst] = n_arr[n_src]
+                        vals = n_arr[n_src]
+                        finite = np.isfinite(vals)
+                        self.noul_present[idx, n_dst] = finite
+                        self.noul_mat[idx, n_dst] = np.where(finite, vals, np.float32(0.0))
                 if choices_raw:
                     ch_dict = json.loads(choices_raw)
                     for qid, val in ch_dict.items():
@@ -644,8 +652,8 @@ class MusicEngine:
             self.score_z = np.zeros_like(self.score_mat)
 
         # IDF rarity weights & dynamic corpus-specific common-tag detection
-        df = np.count_nonzero(self.noul_mat >= 0.55, axis=0).astype(np.float32)
-        self.noul_idf = np.log((self.tagged_count + 1.0) / (df + 2.0)) + 0.35
+        df = np.count_nonzero(self.noul_present & (self.noul_mat >= 0.55), axis=0).astype(np.float32)
+        self.noul_idf = np.maximum(0.1, np.log((self.tagged_count + 1.0) / (df + 2.0)) + 0.35).astype(np.float32)
         self.common_explain_tag_ids: set[str] = set()
         self.common_explain_tag_names: set[str] = set()
         for q in self.noul_qs:
@@ -1026,16 +1034,27 @@ class MusicEngine:
             )
         return clusters
 
+    _KNN_CACHE_KEEP = 3
+    _KNN_ALGO_SIGNATURE = b"knn:v1:k=18,kv=6,vec=0.46,tag_div=0.54,dur=0.08"
+
     def _knn_cache_path(self) -> Path:
         digest = hashlib.blake2b(digest_size=12)
+        digest.update(self._KNN_ALGO_SIGNATURE)
         digest.update(struct.pack("<I", self.n))
         digest.update(np.asarray([t["id"] for t in self.tracks], dtype="<i8"))
         digest.update(np.ascontiguousarray(self.has_tags, dtype=np.uint8))
         digest.update(np.ascontiguousarray(self.has_emb_mask, dtype=np.uint8))
+        feat_weights = [float(w) for w, _ in self.similarity.features]
+        digest.update(struct.pack(f"<I{len(feat_weights)}f", len(feat_weights), *feat_weights))
         for arr in (self.emb_mat, self._norm_mood, self._norm_timbre, self._norm_genre, self.similarity.duration):
-            digest.update(np.ascontiguousarray(arr, dtype="<f4"))
-        for codes, _, _ in self.similarity.fields:
-            digest.update(np.ascontiguousarray(codes, dtype="<i4"))
+            contig = np.ascontiguousarray(arr, dtype="<f4")
+            digest.update(struct.pack(f"<I{contig.ndim}I", contig.ndim, *contig.shape))
+            digest.update(contig)
+        digest.update(struct.pack("<I", len(self.similarity.fields)))
+        for codes, weight, _ in self.similarity.fields:
+            contig = np.ascontiguousarray(codes, dtype="<i4")
+            digest.update(struct.pack(f"<fI{contig.ndim}I", float(weight), contig.ndim, *contig.shape))
+            digest.update(contig)
         return self.cache_dir / f"knn_v1_{digest.hexdigest()}.bin"
 
     def _try_load_knn_cache(self, path: Path) -> bool:
@@ -1063,7 +1082,7 @@ class MusicEngine:
         dst = np.frombuffer(raw, dtype="<i4", count=total_edges, offset=off)
         off += total_edges * 4
         scores = np.frombuffer(raw, dtype="<f4", count=total_edges, offset=off)
-        if total_edges and ((dst < 0).any() or (dst >= n).any()):
+        if total_edges and ((dst < 0).any() or (dst >= n).any() or not np.isfinite(scores).all()):
             return False
         self.vec_top3 = [
             [int(x) for x in top3_ids[i, : int(top3_lens[i])]]
@@ -1077,6 +1096,27 @@ class MusicEngine:
             pos += cnt
         self.knn = knn
         return True
+
+    def _prune_knn_caches(self, keep_path: Path, max_files: int = _KNN_CACHE_KEEP) -> None:
+        try:
+            candidates = []
+            for p in keep_path.parent.glob("knn_v1_*.bin"):
+                if p == keep_path:
+                    continue
+                try:
+                    mtime = p.stat().st_mtime_ns
+                except OSError:
+                    continue
+                candidates.append((mtime, p))
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            keep_others = max(0, max_files - 1)
+            for _, stale in candidates[keep_others:]:
+                try:
+                    stale.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def _save_knn_cache(self, path: Path) -> None:
         n = self.n
@@ -1111,6 +1151,8 @@ class MusicEngine:
             )
         )
         save_cache(path, blob)
+        if path.exists():
+            self._prune_knn_caches(path, max_files=self._KNN_CACHE_KEEP)
 
     def _build_knn_graph(self) -> None:
         self.knn: list[list[tuple[int, float]]] = [[] for _ in range(self.n)]
@@ -1744,8 +1786,16 @@ class MusicEngine:
                 - 0.72 * genre_row
                 - 0.22 * timbre_row
             )
-            val_diff = np.abs(self.score_mat[:, v_col] - self.score_mat[i, v_col]) / 4.0 if v_col is not None else 0.0
-            ene_diff = np.abs(self.score_mat[:, e_col] - self.score_mat[i, e_col]) / 4.0 if e_col is not None else 0.0
+            val_diff = (
+                np.where(self.score_present[:, v_col], np.abs(self.score_mat[:, v_col] - self.score_mat[i, v_col]) / 4.0, 0.0)
+                if v_col is not None and self.score_present[i, v_col]
+                else 0.0
+            )
+            ene_diff = (
+                np.where(self.score_present[:, e_col], np.abs(self.score_mat[:, e_col] - self.score_mat[i, e_col]) / 4.0, 0.0)
+                if e_col is not None and self.score_present[i, e_col]
+                else 0.0
+            )
             same_genre_diff_mood = (
                 0.70 * genre_row + 0.30 * timbre_row + 0.45 * (val_diff + ene_diff) - 0.55 * mood_row
             )
@@ -1754,7 +1804,12 @@ class MusicEngine:
 
         if tag_lens and self.tagged_count < self.n:
             missing = ~self.has_tags
-            scores[missing] = self._hybrid_sim_row(i)[missing]
+            if lens == "contrast":
+                scores[missing] = -999.0
+                if same_mood is not None:
+                    same_mood[missing] = False
+            else:
+                scores[missing] = self._hybrid_sim_row(i)[missing]
         scores[i] = -999.0
         for tid in exclude_ids:
             j = self.id_to_idx.get(tid)
@@ -1764,20 +1819,23 @@ class MusicEngine:
             scores[~self._id_mask(allowed_ids)] = -999.0
 
         # Apply artist de-biasing and sparse feedback without a pair lookup for every song.
-        penalty = 2.0 if exclude_same_artist else 0.06
         for j, artists in enumerate(self.artist_tokens):
             if not self.artist_tokens[i].isdisjoint(artists):
-                scores[j] -= penalty
+                if exclude_same_artist:
+                    scores[j] = -999.0
+                else:
+                    scores[j] -= 0.06
         for (a, b), verdict in feedback_map.items():
             if track_id not in (a, b):
                 continue
             j = self.id_to_idx.get(b if track_id == a else a)
-            if j is not None:
+            if j is not None and scores[j] > -900.0:
                 if verdict == -1:
                     scores[j] -= 1.5
                 elif verdict == 1:
                     scores[j] += 0.10
 
+        valid_candidates = int((scores >= -0.9).sum())
         order = np.argsort(-scores)
         neighbors = []
         seen_artists: dict[str, int] = {}
@@ -1787,7 +1845,7 @@ class MusicEngine:
                 break
             art_key = self.tracks[j]["artist"].lower()
             # Gently diversify artists so 8 neighbors don't come from 1 artist
-            if seen_artists.get(art_key, 0) >= 2 and len(order) > limit * 2:
+            if seen_artists.get(art_key, 0) >= 2 and valid_candidates > limit * 2:
                 continue
             seen_artists[art_key] = seen_artists.get(art_key, 0) + 1
 
@@ -2281,19 +2339,21 @@ class MusicEngine:
             extremes.append(extreme_item(msg("api.engine.036"), msg("api.engine.037"), high_idx, f"{float(v_vals[high_idx]):.2f} / 5", "#e5a654"))
             tc = self.score_id_to_col.get("axis_tension")
             if tc is not None and self.score_present[:, tc].any():
-                best = int(np.argmax(np.where(self.score_present[:, tc], self.score_mat[:, tc], -1.0)))
+                best = int(np.argmax(np.where(self.score_present[:, tc], self.score_mat[:, tc], -np.inf)))
                 extremes.append(extreme_item(msg("api.showcase.026"), msg("api.engine.038"), best, f"{float(self.score_mat[best, tc]):.2f} / 5", "#d97c6c"))
             sc = self.score_id_to_col.get("axis_scale")
             if sc is not None and self.score_present[:, sc].any():
-                best = int(np.argmax(np.where(self.score_present[:, sc], self.score_mat[:, sc], -1.0)))
+                best = int(np.argmax(np.where(self.score_present[:, sc], self.score_mat[:, sc], -np.inf)))
                 extremes.append(extreme_item(msg("api.showcase.017"), msg("api.engine.039"), best, f"{float(self.score_mat[best, sc]):.2f} / 5", "#9c8ec7"))
             th = self.noul_id_to_col.get("mood_theatrical")
-            if th is not None and float(self.noul_mat[self.has_tags, th].max()) > 0.0:
-                best = int(np.argmax(np.where(self.has_tags, self.noul_mat[:, th], -1.0)))
-                extremes.append(extreme_item(msg("api.engine.040"), msg("api.engine.041"), best, f"{int(round(float(self.noul_mat[best, th])*100))}%", "#c97da0"))
+            if th is not None:
+                th_valid = self.has_tags & self.noul_present[:, th]
+                if th_valid.any() and float(self.noul_mat[th_valid, th].max()) > 0.0:
+                    best = int(np.argmax(np.where(th_valid, self.noul_mat[:, th], -np.inf)))
+                    extremes.append(extreme_item(msg("api.engine.040"), msg("api.engine.041"), best, f"{int(round(float(self.noul_mat[best, th])*100))}%", "#c97da0"))
             sl = self.score_id_to_col.get("scene_sleep_relax")
-            if sl is not None:
-                best = int(np.argmax(np.where(self.has_tags, self.score_mat[:, sl], -1.0)))
+            if sl is not None and self.score_present[:, sl].any():
+                best = int(np.argmax(np.where(self.score_present[:, sl], self.score_mat[:, sl], -np.inf)))
                 extremes.append(extreme_item(msg("api.engine.042"), msg("api.engine.043"), best, f"{float(self.score_mat[best, sl]):.2f} / 5", "#6fb39a"))
         else:
             for qid, label, desc, color in [
@@ -2305,14 +2365,17 @@ class MusicEngine:
                 ("mood_dramatic", msg("api.engine.052"), msg("api.engine.053"), "#c97da0"),
             ]:
                 col = self.score_id_to_col.get(qid)
-                if col is not None:
-                    best = int(np.argmax(np.where(self.has_tags, self.score_mat[:, col], -1.0)))
-                    val = float(self.score_mat[best, col])
-                    extremes.append(extreme_item(label, desc, best, f"{val:.2f} / 5", color))
+                if col is not None and self.score_present[:, col].any():
+                    valid_col = self.has_tags & self.score_present[:, col]
+                    if valid_col.any():
+                        best = int(np.argmax(np.where(valid_col, self.score_mat[:, col], -np.inf)))
+                        val = float(self.score_mat[best, col])
+                        extremes.append(extreme_item(label, desc, best, f"{val:.2f} / 5", color))
 
         # Outlier (furthest from library vector centroid)
-        out_idx = int(np.argmax(self.outlier_scores))
-        extremes.append(extreme_item(msg("api.engine.054"), msg("api.engine.055"), out_idx, msg("api.engine.056"), "#9c8ec7"))
+        if self.emb_count >= 2:
+            out_idx = int(np.argmax(np.where(self.has_emb_mask, self.outlier_scores, -np.inf)))
+            extremes.append(extreme_item(msg("api.engine.054"), msg("api.engine.055"), out_idx, msg("api.engine.056"), "#9c8ec7"))
 
         # Fastest / Slowest BPM
         bpm_pairs = [(t["bpm"], idx) for idx, t in enumerate(self.tracks) if t["bpm"] and 45 <= t["bpm"] <= 230]
@@ -2584,30 +2647,86 @@ class MusicEngine:
             )
         return out[:limit]
 
+    @staticmethod
+    def _coerce_float(val: Any, default: float) -> float:
+        if val is None or isinstance(val, bool):
+            return default
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return default
+        return num if math.isfinite(num) else default
+
+    @staticmethod
+    def _coerce_int(val: Any, default: int) -> int:
+        if val is None or isinstance(val, bool):
+            return default
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return default
+
     def _condition_mask(self, c: dict[str, Any]) -> np.ndarray:
         kind = c.get("type")
         if kind == "score":
-            col = self.score_id_to_col.get(c.get("id", ""))
+            qid = c.get("id")
+            col = self.score_id_to_col.get(qid) if isinstance(qid, str) else None
             if col is None:
-                return self.has_tags
+                return np.zeros(self.n, dtype=bool)
             values = self.score_mat[:, col]
-            return self.has_tags & (values >= float(c.get("min", 0))) & (values <= float(c.get("max", 5)))
+            lo = self._coerce_float(c.get("min"), 0.0)
+            hi = self._coerce_float(c.get("max"), 5.0)
+            return self.has_tags & self.score_present[:, col] & (values >= lo) & (values <= hi)
         if kind == "tag":
-            col = self.noul_id_to_col.get(c.get("id", ""))
+            qid = c.get("id")
+            col = self.noul_id_to_col.get(qid) if isinstance(qid, str) else None
             if col is None:
-                return self.has_tags
+                return np.zeros(self.n, dtype=bool)
             values = self.noul_mat[:, col]
-            threshold = 0.65 if c.get("mode", "strong") == "strong" else 0.48
-            return self.has_tags & ((values < 0.35) if c.get("negate") else (values >= threshold))
+            negate = bool(c.get("negate"))
+            mode = c.get("mode")
+            if negate:
+                default_cutoff = 0.35
+            elif mode == "strong":
+                default_cutoff = 0.65
+            elif mode in ("loose", "present"):
+                default_cutoff = 0.48
+            else:
+                default_cutoff = 0.50
+            threshold = self._coerce_float(c.get("cutoff"), default_cutoff)
+            return (
+                self.has_tags
+                & self.noul_present[:, col]
+                & ((values < threshold) if negate else (values >= threshold))
+            )
         if kind == "choice":
             key, value = c.get("choice_id", ""), c.get("value", "")
+            if not isinstance(key, str):
+                return np.zeros(self.n, dtype=bool)
             return self.has_tags & np.fromiter((ch.get(key) == value for ch in self.choices), bool, self.n)
         if kind == "bpm":
-            return (self._bpms >= float(c.get("min", 0))) & (self._bpms <= float(c.get("max", 999)))
+            lo = self._coerce_float(c.get("min"), 0.0)
+            hi = self._coerce_float(c.get("max"), 999.0)
+            return (self._bpms >= lo) & (self._bpms <= hi)
         if kind == "cluster":
-            return self.cluster_ids == int(c.get("cluster_id", -1))
+            cid = self._coerce_int(c.get("cluster_id"), -1)
+            return (self.has_tags | self.has_emb_mask) & (self.cluster_ids == cid)
         if kind == "favorite":
-            return self._id_mask(set(c.get("track_ids", [])))
+            raw_ids = c.get("track_ids")
+            if not isinstance(raw_ids, (list, tuple, set)):
+                return np.zeros(self.n, dtype=bool)
+            fav_ids: set[int] = set()
+            for tid in raw_ids:
+                if isinstance(tid, bool):
+                    continue
+                if isinstance(tid, int):
+                    fav_ids.add(tid)
+                else:
+                    try:
+                        fav_ids.add(int(tid))
+                    except (TypeError, ValueError):
+                        continue
+            return self._id_mask(fav_ids)
         return np.ones(self.n, dtype=bool)
 
     def query_tracks(
@@ -2656,7 +2775,12 @@ class MusicEngine:
             ranked = sorted(idxs, key=lambda i: -(self.tracks[i]["bpm"] or 0))
         elif sort in {"energy", "valence"}:
             key = "energy_intensity" if sort == "energy" else "emotional_valence"
-            ranked = idxs[np.argsort(-self.score_mat[idxs, self.score_id_to_col[key]], kind="stable")]
+            col = self.score_id_to_col.get(key)
+            if col is not None:
+                vals = np.where(self.score_present[idxs, col], self.score_mat[idxs, col], -np.inf)
+                ranked = idxs[np.argsort(-vals, kind="stable")]
+            else:
+                ranked = idxs
         else:
             score_ids = [c.get("id", "") for c in conditions if c.get("type") == "score"]
             tag_ids = [c.get("id", "") for c in conditions if c.get("type") == "tag" and not c.get("negate")]
@@ -2664,11 +2788,17 @@ class MusicEngine:
                 score_ids = ["melodic_prominence"]
             relevance = np.zeros(total, dtype=np.float64)
             for key in score_ids:
-                if key in self.score_id_to_col:
-                    relevance += self.score_mat[idxs, self.score_id_to_col[key]]
+                if isinstance(key, str) and key in self.score_id_to_col:
+                    col = self.score_id_to_col[key]
+                    relevance += np.where(self.score_present[idxs, col], self.score_mat[idxs, col], 0.0)
             for key in tag_ids:
-                if key in self.noul_id_to_col:
-                    relevance += self.noul_mat[idxs, self.noul_id_to_col[key]].astype(np.float64) * 2.5
+                if isinstance(key, str) and key in self.noul_id_to_col:
+                    col = self.noul_id_to_col[key]
+                    relevance += np.where(
+                        self.noul_present[idxs, col],
+                        self.noul_mat[idxs, col].astype(np.float64) * 2.5,
+                        0.0,
+                    )
             ranked = idxs[np.argsort(-relevance, kind="stable")]
 
         items = []
@@ -2677,11 +2807,13 @@ class MusicEngine:
             hit_reasons = []
             for c in conditions:
                 if c.get("type") == "score":
-                    col = self.score_id_to_col.get(c.get("id", ""))
+                    qid = c.get("id")
+                    col = self.score_id_to_col.get(qid) if isinstance(qid, str) else None
                     if col is not None:
                         hit_reasons.append(f"{self.score_qs[col]['name']} {self.score_mat[i, col]:.1f}")
                 elif c.get("type") == "tag" and not c.get("negate"):
-                    col = self.noul_id_to_col.get(c.get("id", ""))
+                    qid = c.get("id")
+                    col = self.noul_id_to_col.get(qid) if isinstance(qid, str) else None
                     if col is not None:
                         hit_reasons.append(self.noul_qs[col]["name"])
                 elif c.get("type") == "choice":
