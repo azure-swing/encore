@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -164,6 +165,26 @@ class DatabaseLockedError(RuntimeError):
     """Raised when another scan/tag/embedding process already holds the DB lock."""
 
 
+_LOCK_CONTENTION_ERRNOS = frozenset(
+    code
+    for code in (
+        errno.EACCES,
+        errno.EAGAIN,
+        errno.EWOULDBLOCK,
+        errno.EDEADLK,
+        getattr(errno, "EDEADLOCK", None),
+    )
+    if code is not None
+)
+_LOCK_CONTENTION_WINERRORS = frozenset((32, 33))
+
+
+def _is_lock_contention_error(exc: OSError) -> bool:
+    if exc.errno in _LOCK_CONTENTION_ERRNOS:
+        return True
+    return getattr(exc, "winerror", None) in _LOCK_CONTENTION_WINERRORS
+
+
 @contextlib.contextmanager
 def acquire_db_lock(db_path: Path) -> Iterator[None]:
     """Hold one cross-process OS lock per database across CLI and web tasks."""
@@ -188,7 +209,9 @@ def acquire_db_lock(db_path: Path) -> Iterator[None]:
                 fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             locked = True
         except OSError as exc:
-            raise DatabaseLockedError("已有扫描、打标或向量化任务运行中。") from exc
+            if _is_lock_contention_error(exc):
+                raise DatabaseLockedError("已有扫描、打标或向量化任务运行中。") from exc
+            raise
         yield
     finally:
         if locked:
@@ -244,19 +267,47 @@ def init_db(db_path: Path, metas: dict[str, QuestionMeta] | None = None) -> None
                     for m in metas.values()
                 ],
             )
-            protected_qids = set(metas)
+            protected_qids: set[str] = set(metas)
             for row in conn.execute("SELECT score_qids_json, noul_qids_json FROM decision_layouts"):
-                protected_qids.update(json.loads(row["score_qids_json"]))
-                protected_qids.update(json.loads(row["noul_qids_json"]))
-            placeholders = ",".join("?" for _ in protected_qids)
-            conn.execute(
-                f"""
-                DELETE FROM taxonomy_questions
-                WHERE question_id NOT IN ({placeholders})
-                  AND NOT EXISTS (SELECT 1 FROM decision_nouls n WHERE n.question_id = taxonomy_questions.question_id)
-                """,
-                sorted(protected_qids),
-            )
+                for col in ("score_qids_json", "noul_qids_json"):
+                    raw = row[col]
+                    if not raw:
+                        continue
+                    try:
+                        qids = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(qids, list):
+                        protected_qids.update(str(q) for q in qids)
+            for row in conn.execute("SELECT choices_json FROM track_decision_packs"):
+                raw = row["choices_json"]
+                if not raw:
+                    continue
+                try:
+                    choices = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(choices, dict):
+                    protected_qids.update(str(k) for k in choices)
+            for row in conn.execute("SELECT DISTINCT question_id FROM decision_nouls"):
+                protected_qids.add(row["question_id"])
+            existing_qids = {
+                row["question_id"]
+                for row in conn.execute("SELECT question_id FROM taxonomy_questions")
+            }
+            stale_qids = sorted(existing_qids - protected_qids)
+            chunk_size = 500
+            for idx in range(0, len(stale_qids), chunk_size):
+                chunk = stale_qids[idx : idx + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"""
+                    DELETE FROM taxonomy_questions
+                    WHERE question_id IN ({placeholders})
+                      AND NOT EXISTS (SELECT 1 FROM decision_nouls n WHERE n.question_id = taxonomy_questions.question_id)
+                    """,
+                    chunk,
+                )
         conn.commit()
     finally:
         conn.close()
@@ -515,6 +566,8 @@ def mark_track_status(
 
 def count_processed_last_24h(db_path: Path) -> int:
     with snapshot(db_path) as conn:
+        if conn is None:
+            return 0
         row = conn.execute(
             """
             SELECT COUNT(*) AS cnt
@@ -531,6 +584,8 @@ def get_pending_tracks(db_path: Path, include_errors: bool = True, limit: int | 
     statuses = ("pending", "error") if include_errors else ("pending",)
     placeholders = ",".join("?" for _ in statuses)
     with snapshot(db_path) as conn:
+        if conn is None:
+            return []
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(tracks)")}
         sql = f"""
             SELECT * FROM tracks
@@ -547,11 +602,19 @@ def get_pending_tracks(db_path: Path, include_errors: bool = True, limit: int | 
 
 def get_track_by_path(db_path: Path, file_path: Path) -> sqlite3.Row | None:
     with snapshot(db_path) as conn:
+        if conn is None:
+            return None
         return conn.execute("SELECT * FROM tracks WHERE file_path = ?", (str(file_path),)).fetchone()
 
 
 def get_summary_stats(db_path: Path) -> dict[str, Any]:
     with snapshot(db_path) as conn:
+        if conn is None:
+            return {
+                "breakdown": [],
+                "total_input_tokens": 0,
+                "avg_input_tokens": 0.0,
+            }
         rows = conn.execute(
             "SELECT status, is_duplicate, COUNT(*) AS cnt FROM tracks GROUP BY status, is_duplicate"
         ).fetchall()

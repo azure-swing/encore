@@ -87,6 +87,40 @@ def _norm_stem(file_name: str) -> str:
     return _norm_text(stem)
 
 
+def _tag_values(tags: object, key: str) -> list[str]:
+    try:
+        raw = tags.get(key) if hasattr(tags, "get") else (tags[key] if key in tags else None)  # type: ignore[index,operator]
+    except Exception:
+        return []
+    if raw is None:
+        return []
+    if isinstance(raw, (str, bytes)):
+        val = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+        val = val.strip()
+        return [val] if val else []
+    if isinstance(raw, (list, tuple)):
+        out: list[str] = []
+        for item in raw:
+            if item is None:
+                continue
+            text = item.decode("utf-8", errors="replace") if isinstance(item, bytes) else str(item)
+            text = text.strip()
+            if text:
+                out.append(text)
+        return out
+    text = str(raw).strip()
+    return [text] if text else []
+
+
+def _first_tag(tags: object, key: str) -> str:
+    vals = _tag_values(tags, key)
+    return vals[0] if vals else ""
+
+
+def _join_tag(tags: object, key: str) -> str:
+    return ",".join(_tag_values(tags, key))
+
+
 def _extract_metadata(path: Path) -> tuple[str, str, str, float | None]:
     ext = path.suffix.lower()
     if not is_common_audio_ext(ext):
@@ -95,11 +129,14 @@ def _extract_metadata(path: Path) -> tuple[str, str, str, float | None]:
             title = str(meta.get("musicName") or meta.get("title") or "").strip()
             artists_raw = meta.get("artist") or []
             if isinstance(artists_raw, list):
-                artist = ",".join(
-                    str(a[0]).strip() if isinstance(a, (list, tuple)) and a else str(a).strip()
-                    for a in artists_raw
-                    if a
-                )
+                parts = []
+                for a in artists_raw:
+                    if not a:
+                        continue
+                    name = str(a[0]).strip() if isinstance(a, (list, tuple)) else str(a).strip()
+                    if name:
+                        parts.append(name)
+                artist = ",".join(parts)
             else:
                 artist = str(artists_raw).strip()
             album = str(meta.get("album") or "").strip()
@@ -117,9 +154,9 @@ def _extract_metadata(path: Path) -> tuple[str, str, str, float | None]:
         if audio is None:
             return "", "", "", None
         tags = audio.tags or {}
-        title = str(tags.get("title", [""])[0]).strip() if "title" in tags else ""
-        artist = str(tags.get("artist", [""])[0]).strip() if "artist" in tags else ""
-        album = str(tags.get("album", [""])[0]).strip() if "album" in tags else ""
+        title = _first_tag(tags, "title")
+        artist = _join_tag(tags, "artist")
+        album = _first_tag(tags, "album")
         duration_sec = float(audio.info.length) if getattr(audio, "info", None) and getattr(audio.info, "length", None) else None
         return title, artist, album, duration_sec
     except Exception:
@@ -307,7 +344,7 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                     WHERE tracks.is_missing OR tracks.file_mtime <> excluded.file_mtime
                        OR tracks.file_sha256 <> excluded.file_sha256 OR tracks.duration_sec IS NULL
                        OR tracks.rel_dir <> excluded.rel_dir OR tracks.title IS NOT excluded.title
-                       OR tracks.artist IS NOT excluded.artist
+                       OR tracks.artist IS NOT excluded.artist OR tracks.album IS NOT excluded.album
                     """,
                     (
                         t.file_path,
@@ -335,14 +372,21 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
             active_rows: list[dict] = []
             for r in rows:
                 fp = Path(r["file_path"])
+                resolved_fp: Path | None = None
                 in_current_root = False
                 try:
-                    in_current_root = fp.resolve().is_relative_to(root)
+                    resolved_fp = fp.resolve()
+                    in_current_root = resolved_fp.is_relative_to(root)
                 except OSError:
                     in_current_root = False
 
-                if in_current_root and r["file_path"] not in discovered_paths and not fp.is_file():
-                    missing_marked += 1
+                is_stale_on_disk = (
+                    not fp.is_file()
+                    or (resolved_fp is not None and str(resolved_fp) != r["file_path"])
+                )
+                if in_current_root and r["file_path"] not in discovered_paths and is_stale_on_disk:
+                    if not r.get("is_missing"):
+                        missing_marked += 1
                     if not r.get("is_missing") or r.get("is_duplicate"):
                         missing_updates.append((1, now, r["id"]))
                     continue
@@ -414,15 +458,20 @@ def scan_and_deduplicate(config: PipelineConfig) -> dict[str, int]:
                 matched_canon = by_key.get(dkey)
                 dup_reason = f"same_track:{dkey}" if matched_canon else None
 
-                # Unknown artist + same title + duration within 5s
-                if matched_canon is None and dkey.startswith("title:") and norm_t:
+                # Unknown artist on either side + same title + duration within 5s
+                if matched_canon is None and norm_t and (
+                    dkey.startswith("title:") or dkey.startswith("at:")
+                ):
                     d1 = r["duration_sec"]
-                    for cand in by_title.get(norm_t, []):
-                        d2 = cand["duration_sec"]
-                        if d1 is not None and d2 is not None and abs(d1 - d2) <= 5.0:
-                            matched_canon = cand
-                            dup_reason = f"unknown_artist_title_dur5s:{norm_t}"
-                            break
+                    if d1 is not None:
+                        for cand in by_title.get(norm_t, []):
+                            if dkey.startswith("at:") and not cand["dedup_key"].startswith("title:"):
+                                continue
+                            d2 = cand["duration_sec"]
+                            if d2 is not None and abs(d1 - d2) <= 5.0:
+                                matched_canon = cand
+                                dup_reason = f"unknown_artist_title_dur5s:{norm_t}"
+                                break
 
                 if matched_canon is not None:
                     updates.append(
