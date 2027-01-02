@@ -7,6 +7,7 @@ import random
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -22,14 +23,41 @@ def http_client(proxy: str | None, timeout: float) -> httpx.AsyncClient:
     )
 
 
-def mask_secret(text: str, secret: str) -> str:
-    return text.replace(secret, "***") if secret else text
+_URL_USERPASS_RE = re.compile(r"(://)([^/\s?#\"'<>@]*):([^/\s?#\"'<>]*)@")
+_URL_USER_RE = re.compile(r"(://)([^/\s?#\"'<>@:]+)@")
+
+
+def proxy_secrets(proxy: str | None) -> tuple[str, ...]:
+    """Return raw and percent-decoded password strings embedded in a proxy URL."""
+    raw = (proxy or "").strip()
+    if not raw:
+        return ()
+    try:
+        pw = urlsplit(raw).password or ""
+    except ValueError:
+        return ()
+    if not pw:
+        return ()
+    decoded = unquote(pw)
+    return tuple(dict.fromkeys(item for item in (pw, decoded) if item))
+
+
+def mask_secret(text: str, secret: str = "", *extra_secrets: str) -> str:
+    if not text:
+        return text
+    masked = _URL_USERPASS_RE.sub(r"\1***:***@", text)
+    masked = _URL_USER_RE.sub(r"\1***@", masked)
+    tokens = [item for item in (secret, *extra_secrets) if item]
+    for item in sorted(dict.fromkeys(tokens), key=len, reverse=True):
+        masked = masked.replace(item, "***")
+    return masked
 
 
 async def request_json(
     send: Callable[[], Awaitable[tuple[int, str]]], *,
     secret: str, operation: str, retries: int,
     limiter: SlidingWindowRateLimiter | None, estimate: int,
+    extra_secrets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Retry only transient failures. A global outage must not mark the whole queue failed."""
     for attempt in range(retries + 1):
@@ -50,7 +78,7 @@ async def request_json(
                 raise ValueError(f"{operation}返回结果格式不正确")
             return data
 
-        body = mask_secret(body, secret)
+        body = mask_secret(body, secret, *extra_secrets)
         message = body.casefold()
         if status in (401, 403) or any(word in message for word in (
             "api_key_invalid", "api key not valid", "unauthenticated", "permission_denied",
@@ -85,6 +113,7 @@ async def post_json(
     client: httpx.AsyncClient, endpoint: str, payload: dict, *,
     secret: str, operation: str, retries: int,
     limiter: SlidingWindowRateLimiter | None, estimate: int,
+    extra_secrets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     async def send() -> tuple[int, str]:
         response = await client.post(
@@ -93,4 +122,5 @@ async def post_json(
         return response.status_code, response.text
 
     return await request_json(send, secret=secret, operation=operation,
-                              retries=retries, limiter=limiter, estimate=estimate)
+                              retries=retries, limiter=limiter, estimate=estimate,
+                              extra_secrets=extra_secrets)
