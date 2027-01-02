@@ -233,12 +233,24 @@ def _build_showcase_bridge(
     for st in res.get("steps") or []:
         idx = eng.id_to_idx.get(int(st["id"]))
         steps.append(_track_card(eng, idx, notes_map) if idx is not None else st)
+    edges = []
+    for hop in res.get("hops") or []:
+        explain = hop.get("explain") or {}
+        edges.append(
+            {
+                "from_id": hop.get("from_id"),
+                "to_id": hop.get("to_id"),
+                "similarity": hop.get("similarity"),
+                "short_reason": explain.get("short_reason") or "",
+                "explain": explain,
+            }
+        )
     return {
         "src": steps[0] if steps else None,
         "dst": steps[-1] if steps else None,
         "hop_count": max(0, len(steps) - 1),
         "steps": steps,
-        "edges": res.get("edges") or [],
+        "edges": edges,
     }
 
 
