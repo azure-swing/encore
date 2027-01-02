@@ -1795,6 +1795,40 @@ class MusicEngine:
     # ------------------------------------------------------------------
     # Bridge / Shortest Path Finder (A -> ? -> ? -> B)
     # ------------------------------------------------------------------
+    _BRIDGE_SCOPED_DENSE_LIMIT = 500
+    _BRIDGE_SCOPED_K = 14
+    _BRIDGE_LAZY_MAX_CALLS = 64
+    _BRIDGE_FRONTIER_WIDTH = 4
+    _BRIDGE_FRONTIER_ROUNDS = 6
+    _BRIDGE_LAZY_PER_ROUND = 16
+
+    @staticmethod
+    def _top_k_scoped_neighbors(
+        pool_arr: np.ndarray,
+        scores: np.ndarray,
+        k: int,
+        exclude_idx: int | None = None,
+    ) -> list[tuple[int, float]]:
+        """Return up to k (track_idx, similarity) pairs sorted by descending score."""
+        if len(pool_arr) == 0 or k <= 0:
+            return []
+        keep = np.isfinite(scores)
+        if exclude_idx is not None:
+            keep &= pool_arr != exclude_idx
+        if not keep.all():
+            pool_arr = pool_arr[keep]
+            scores = scores[keep]
+        m = len(pool_arr)
+        if m == 0:
+            return []
+        take = min(k, m)
+        if m <= take:
+            chosen = np.arange(m, dtype=np.intp)
+        else:
+            chosen = np.argpartition(-scores, take - 1)[:take]
+        order = sorted((int(c) for c in chosen), key=lambda c: (-float(scores[c]), int(pool_arr[c])))
+        return [(int(pool_arr[c]), float(scores[c])) for c in order]
+
     def find_bridge(
         self,
         src_id: int,
@@ -1814,22 +1848,85 @@ class MusicEngine:
             allowed_idxs.add(s)
             allowed_idxs.add(t)
 
-        # Build a dense kNN inside the playlist subset when scoped so small playlists stay connected
+        # Build a dense kNN only for small subsets so playlists stay connected without
+        # triggering O(|S|*N*D + |S|^2 log |S|) work on large scoped libraries.
         scoped_knn: dict[int, list[tuple[int, float]]] | None = None
+        filter_idxs: set[int] | None = None
+        k_sub = self._BRIDGE_SCOPED_K
         if allowed_idxs is not None:
-            sub = sorted(allowed_idxs)
-            k_sub = min(14, max(1, len(sub) - 1))
-            scoped_knn = {}
-            for u in sub:
-                hrow = self._hybrid_sim_row(u)
-                cands = [(v, float(hrow[v])) for v in sub if v != u]
-                cands.sort(key=lambda x: -x[1])
-                scoped_knn[u] = cands[:k_sub]
+            k_sub = min(self._BRIDGE_SCOPED_K, max(1, len(allowed_idxs) - 1))
+            if len(allowed_idxs) <= self._BRIDGE_SCOPED_DENSE_LIMIT:
+                sub_arr = np.fromiter(allowed_idxs, dtype=np.intp, count=len(allowed_idxs))
+                sub_arr.sort()
+                scoped_knn = {}
+                for u_np in sub_arr:
+                    u = int(u_np)
+                    hrow = np.asarray(self._hybrid_sim_row(u), dtype=np.float32)
+                    scoped_knn[u] = self._top_k_scoped_neighbors(sub_arr, hrow[sub_arr], k_sub, exclude_idx=u)
+            elif len(allowed_idxs) < self.n:
+                filter_idxs = allowed_idxs
 
-        def run_dijkstra(penalize: set[int]) -> list[int] | None:
+        extra_adj: dict[int, dict[int, float]] = {}
+        row_cache: dict[int, np.ndarray] = {}
+        expanded_full: set[int] = set()
+        sim_calls = 0
+        lazy_sub_arr: np.ndarray | None = None
+
+        def add_extra_edge(u: int, v: int, sim: float) -> None:
+            if u == v or v == s:
+                return
+            adj = extra_adj.setdefault(u, {})
+            prev_sim = adj.get(v)
+            if prev_sim is None or sim > prev_sim:
+                adj[v] = sim
+
+        def get_row_sub(u: int) -> np.ndarray | None:
+            nonlocal sim_calls
+            cached = row_cache.get(u)
+            if cached is not None:
+                return cached
+            if sim_calls >= self._BRIDGE_LAZY_MAX_CALLS or lazy_sub_arr is None:
+                return None
+            sim_calls += 1
+            hrow = np.asarray(self._hybrid_sim_row(u), dtype=np.float32)
+            row_sub = hrow[lazy_sub_arr]
+            row_cache[u] = row_sub
+            return row_sub
+
+        def expand_node_full(u: int) -> bool:
+            if u in expanded_full or lazy_sub_arr is None:
+                return False
+            was_cached = u in row_cache
+            row_sub = get_row_sub(u)
+            if row_sub is None:
+                return False
+            for v, sim in self._top_k_scoped_neighbors(lazy_sub_arr, row_sub, k_sub, exclude_idx=u):
+                add_extra_edge(u, v, sim)
+            expanded_full.add(u)
+            return not was_cached
+
+        def run_dijkstra(
+            penalize: set[int],
+            lazy_budget: int = 0,
+        ) -> tuple[list[int] | None, dict[int, float]]:
             pq: list[tuple[float, int]] = [(0.0, s)]
             dist = {s: 0.0}
             prev: dict[int, int] = {}
+
+            def relax(u: int, d: float, v: int, sim: float) -> None:
+                if v == s:
+                    return
+                cost = (1.0 - max(0.05, sim)) ** 2 + 0.09
+                if avoid_same_artist and self.is_same_artist(u, v) and v != t:
+                    cost += 0.25
+                if v in penalize and v != t:
+                    cost += 0.65
+                nd = d + cost
+                if nd < dist.get(v, 1e9):
+                    dist[v] = nd
+                    prev[v] = u
+                    heapq.heappush(pq, (nd, v))
+
             while pq:
                 d, u = heapq.heappop(pq)
                 if d > dist.get(u, 1e9):
@@ -1841,24 +1938,107 @@ class MusicEngine:
                         cur = prev[cur]
                         path.append(cur)
                     path.reverse()
-                    return path
-                nbrs = scoped_knn[u] if scoped_knn is not None else self.knn[u]
-                for v, sim in nbrs:
-                    if v == s:
-                        continue
-                    cost = (1.0 - max(0.05, sim)) ** 2 + 0.09
-                    if avoid_same_artist and self.is_same_artist(u, v) and v != t:
-                        cost += 0.25
-                    if v in penalize and v != t:
-                        cost += 0.65
-                    nd = d + cost
-                    if nd < dist.get(v, 1e9):
-                        dist[v] = nd
-                        prev[v] = u
-                        heapq.heappush(pq, (nd, v))
-            return None
+                    return path, dist
+                if scoped_knn is not None:
+                    for v, sim in scoped_knn[u]:
+                        relax(u, d, v, sim)
+                    continue
 
-        path = run_dijkstra(set())
+                allowed_knn_count = 0
+                for v, sim in self.knn[u]:
+                    if filter_idxs is not None and v not in filter_idxs:
+                        continue
+                    allowed_knn_count += 1
+                    relax(u, d, v, sim)
+
+                if lazy_budget > 0 and allowed_knn_count < k_sub and u not in expanded_full:
+                    if expand_node_full(u):
+                        lazy_budget -= 1
+
+                if extra_adj:
+                    extra = extra_adj.get(u)
+                    if extra:
+                        for v, sim in extra.items():
+                            relax(u, d, v, sim)
+
+            return None, dist
+
+        path, dist_map = run_dijkstra(set())
+
+        if not path and allowed_idxs is not None and scoped_knn is None:
+            lazy_sub_arr = np.fromiter(allowed_idxs, dtype=np.intp, count=len(allowed_idxs))
+            lazy_sub_arr.sort()
+            row_t_sub = get_row_sub(t)
+            if row_t_sub is not None:
+                # Reverse edges into t let paths entering t's neighborhood reach t directly.
+                for v, sim in self._top_k_scoped_neighbors(lazy_sub_arr, row_t_sub, k_sub, exclude_idx=t):
+                    add_extra_edge(v, t, sim)
+
+                bridged_out: set[int] = set()
+                for _ in range(self._BRIDGE_FRONTIER_ROUNDS):
+                    candidates = [
+                        u
+                        for u in dist_map
+                        if u not in bridged_out and (sim_calls < self._BRIDGE_LAZY_MAX_CALLS or u in row_cache)
+                    ]
+                    if not candidates:
+                        break
+                    cand_arr = np.asarray(candidates, dtype=np.intp)
+                    cand_pos = np.searchsorted(lazy_sub_arr, cand_arr)
+                    t_sims = row_t_sub[cand_pos]
+                    top_m = min(max(self._BRIDGE_FRONTIER_WIDTH * 4, 16), len(cand_arr))
+                    if len(cand_arr) <= top_m:
+                        picked = np.arange(len(cand_arr), dtype=np.intp)
+                    else:
+                        picked = np.argpartition(-t_sims, top_m - 1)[:top_m]
+                    picked_order = sorted(
+                        (int(p) for p in picked),
+                        key=lambda p: (-float(t_sims[p]), dist_map[int(cand_arr[p])], int(cand_arr[p])),
+                    )[: self._BRIDGE_FRONTIER_WIDTH]
+
+                    reach_arr = np.fromiter(dist_map.keys(), dtype=np.intp, count=len(dist_map))
+                    reach_pos = np.searchsorted(lazy_sub_arr, reach_arr)
+                    outside_mask = np.ones(len(lazy_sub_arr), dtype=bool)
+                    outside_mask[reach_pos] = False
+                    outside_pos = np.flatnonzero(outside_mask)
+                    outside_arr = lazy_sub_arr[outside_pos]
+
+                    progressed = False
+                    for p in picked_order:
+                        u = int(cand_arr[p])
+                        row_u_sub = get_row_sub(u)
+                        if row_u_sub is None:
+                            continue
+                        bridged_out.add(u)
+                        progressed = True
+                        if u not in expanded_full:
+                            for v, sim in self._top_k_scoped_neighbors(lazy_sub_arr, row_u_sub, k_sub, exclude_idx=u):
+                                add_extra_edge(u, v, sim)
+                            expanded_full.add(u)
+                        if len(outside_arr) > 0:
+                            for v, sim in self._top_k_scoped_neighbors(
+                                outside_arr, row_u_sub[outside_pos], k_sub, exclude_idx=u
+                            ):
+                                add_extra_edge(u, v, sim)
+
+                    path, dist_map = run_dijkstra(set(), lazy_budget=self._BRIDGE_LAZY_PER_ROUND)
+                    if path or not progressed:
+                        break
+
+                if not path and dist_map:
+                    reach_arr = np.fromiter(dist_map.keys(), dtype=np.intp, count=len(dist_map))
+                    reach_pos = np.searchsorted(lazy_sub_arr, reach_arr)
+                    t_sims = row_t_sub[reach_pos]
+                    finite_idx = np.flatnonzero(np.isfinite(t_sims))
+                    if len(finite_idx) > 0:
+                        best_local = max(
+                            (int(i) for i in finite_idx),
+                            key=lambda i: (float(t_sims[i]), -dist_map[int(reach_arr[i])], -int(reach_arr[i])),
+                        )
+                        best_u = int(reach_arr[best_local])
+                        add_extra_edge(best_u, t, float(t_sims[best_local]))
+                        path, dist_map = run_dijkstra(set())
+
         if not path:
             return None
 
@@ -1869,7 +2049,7 @@ class MusicEngine:
                 if not mid:
                     break
                 penalize.add(mid[step % len(mid)])
-                alt = run_dijkstra(penalize)
+                alt, _ = run_dijkstra(penalize)
                 if alt:
                     path = alt
 
