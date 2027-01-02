@@ -18,7 +18,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, ValidationError
 
 from catalog import eligible_sql, snapshot, tables_in
 from embeddings import (
@@ -48,7 +48,23 @@ from viewer.key_store import (
 HOME = Path(os.getenv("ENCORE_CONFIG_DIR") or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Encore")
 KEY_FILE = HOME / "key.dpapi"
 SETTINGS_FILE = HOME / "preferences.json"
-_LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "testclient"}
+_LOOPBACK_CLIENTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+
+def is_testclient_request(request: Request) -> bool:
+    """Return True only for Starlette TestClient's synthetic transport under a test runner."""
+    if "unittest" not in sys.modules and "pytest" not in sys.modules:
+        return False
+    client = request.scope.get("client")
+    server = request.scope.get("server")
+    return (
+        isinstance(client, (tuple, list))
+        and len(client) >= 1
+        and client[0] == "testclient"
+        and isinstance(server, (tuple, list))
+        and len(server) >= 1
+        and server[0] == "testserver"
+    )
 
 router = APIRouter(prefix="/api/control")
 _lock = threading.RLock()
@@ -82,6 +98,12 @@ class TaskRequest(BaseModel):
     metadata_only: bool = False
     retry: bool = False
     upgrade: bool = False
+
+
+class ApiKeyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: StrictStr | None = None
+    delete: StrictBool = False
 
 
 def load_settings() -> Preferences:
@@ -127,8 +149,11 @@ def _proxy_secret(proxy: str) -> str:
 def _require_loopback(request: Request | None) -> None:
     if request is None:
         return
-    if not request.client or request.client.host not in _LOOPBACK_CLIENTS:
-        raise HTTPException(403, msg("api.control.localOnly"))
+    if request.client and request.client.host in _LOOPBACK_CLIENTS:
+        return
+    if is_testclient_request(request):
+        return
+    raise HTTPException(403, msg("api.control.localOnly"))
 
 
 def _ready(fn) -> bool:
@@ -280,17 +305,20 @@ def save_settings(data: Preferences, request: Request):
 @router.post("/key")
 async def update_key(request: Request):
     _require_loopback(request)
+    content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(415, "Unsupported Media Type")
+    raw = await request.body()
     try:
-        body = await request.json()
-    except (ValueError, TypeError):
+        payload = ApiKeyUpdate.model_validate_json(raw)
+    except (ValidationError, ValueError):
         raise HTTPException(400, msg("api.control.009")) from None
     with _lock:
         _require_idle()
-        if isinstance(body, dict) and body.get("delete") is True:
+        if payload.delete is True:
             delete_stored_key(HOME)
             return {"ok": True, "key_storage": ""}
-        value = body.get("value") if isinstance(body, dict) else None
-        cleaned = validate_api_key(value)
+        cleaned = validate_api_key(payload.value)
         if not cleaned:
             raise HTTPException(400, msg("api.control.009"))
         try:
