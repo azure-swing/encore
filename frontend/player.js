@@ -34,6 +34,7 @@ class PlayerController {
     this.previewVolumeRatio = 0.7;
     this.previewAudio.volume = this.volume * this.previewVolumeRatio;
     this.previewTrack = null;
+    this._pendingPreviewTrack = null;
     this.previewContext = ""; // "hover" | "ambient" | ""
     this.previewEl = null;
     this.previewFadeToken = 0;
@@ -161,7 +162,8 @@ class PlayerController {
 
   _emitAmbient() {
     const active = this.isAmbientPlaying();
-    for (const fn of this.ambientListeners) fn(active ? this.previewTrack : null, active);
+    const track = active ? (this._pendingPreviewTrack || this.previewTrack) : null;
+    for (const fn of this.ambientListeners) fn(track, active);
   }
 
   _bindEvents() {
@@ -178,7 +180,7 @@ class PlayerController {
 
     this.previewAudio.addEventListener("ended", () => this.stopHoverPreview({ fade: false, includeAmbient: true }));
     this.previewAudio.addEventListener("error", () => {
-      if (!this.previewTrack?.id || !this.previewAudio.getAttribute("src")) return;
+      if ((!this.previewTrack?.id && !this._pendingPreviewTrack?.id) || !this.previewAudio.getAttribute("src")) return;
       console.warn("[hover-preview] audio error:", this.previewAudio.error);
       this.stopHoverPreview({ fade: false, includeAmbient: true });
     });
@@ -340,7 +342,7 @@ class PlayerController {
       "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
     const audio = this.previewAudio;
     const unlock = async () => {
-      if (!this.audioUnlocked && !this.previewTrack) {
+      if (!this.audioUnlocked && !this.previewTrack && !this._pendingPreviewTrack) {
         const prevMuted = audio.muted;
         audio.muted = true;
         audio.src = SILENT_WAV;
@@ -384,7 +386,7 @@ class PlayerController {
   }
 
   startHoverPreview(track, targetEl = null) {
-    if (!this.hoverPreview || !track || this.isMainPlaying() || this.previewContext === "ambient") return;
+    if (!this.hoverPreview || !track || this.isMainPlaying() || this.isAmbientPlaying()) return;
     // Reset prior preview without an extra removeAttribute("src")+load() cycle
     this.stopHoverPreview({ fade: false, resetSrc: false });
     this._startPreview(track, { context: "hover", targetEl, volumeRatio: 0.7, fadeInMs: 380 });
@@ -392,6 +394,7 @@ class PlayerController {
 
   _startPreview(track, { context, targetEl = null, volumeRatio, fadeInMs, offsetSec = 0 }) {
     this._clearPreviewPending();
+    this._pendingPreviewTrack = null;
     const token = ++this.previewFadeToken;
     const ambient = context === "ambient";
     const audio = this.previewAudio;
@@ -443,7 +446,7 @@ class PlayerController {
   }
 
   stopHoverPreview({ fade = true, resetSrc = true, includeAmbient = false } = {}) {
-    if (!includeAmbient && this.previewContext === "ambient") return;
+    if (!includeAmbient && (this.previewContext === "ambient" || this._pendingPreviewTrack)) return;
     this._clearPreviewPending();
     if (this.previewEl) {
       this.previewEl.classList.remove("is-hover-previewing");
@@ -451,8 +454,10 @@ class PlayerController {
     }
     const wasPlaying = !this.previewAudio.paused && this.previewAudio.currentSrc;
     const prevContext = this.previewContext;
+    const hadPendingAmbient = Boolean(this._pendingPreviewTrack);
     this.previewContext = "";
     this.previewTrack = null;
+    this._pendingPreviewTrack = null;
     this.previewFadeToken += 1;
     const token = this.previewFadeToken;
 
@@ -471,11 +476,11 @@ class PlayerController {
 
     if (fade && wasPlaying && this.previewAudio.volume > 0.01) {
       this.previewFadingOut = true;
-      this._fadePreviewVolume(this.previewAudio.volume, 0, prevContext === "ambient" ? 380 : 280, token, hardStop);
+      this._fadePreviewVolume(this.previewAudio.volume, 0, (prevContext === "ambient" || hadPendingAmbient) ? 380 : 280, token, hardStop);
     } else {
       hardStop();
     }
-    if (prevContext === "ambient") this._emitAmbient();
+    if (prevContext === "ambient" || hadPendingAmbient) this._emitAmbient();
   }
 
   /**
@@ -501,10 +506,13 @@ class PlayerController {
 
     if (prevPlaying && this.previewAudio.volume > 0.02) {
       this._clearPreviewPending();
+      this._pendingPreviewTrack = track;
       this.previewFadeToken += 1;
       const fadeTok = this.previewFadeToken;
       this.previewFadingOut = true;
+      this._emitAmbient();
       this._fadePreviewVolume(this.previewAudio.volume, 0, fadeOutMs, fadeTok, () => {
+        if (fadeTok !== this.previewFadeToken) return;
         try {
           this.previewAudio.pause();
         } catch {
@@ -513,22 +521,26 @@ class PlayerController {
         beginNew();
       });
     } else {
+      this._pendingPreviewTrack = null;
       beginNew();
     }
   }
 
   stopAmbientPreview({ fade = true } = {}) {
-    if (!fade && !this.previewContext && this.previewFadingOut) {
-      this.stopHoverPreview({ fade: false });
+    if (this.previewContext === "hover" && !this._pendingPreviewTrack) return;
+    if (this.previewContext === "ambient" || this._pendingPreviewTrack || this.previewFadingOut) {
+      this.stopHoverPreview({ fade, includeAmbient: true });
       return;
     }
-    if (this.previewContext !== "ambient") return;
-    this.stopHoverPreview({ fade, includeAmbient: true });
+    this._clearPreviewPending();
+    this._pendingPreviewTrack = null;
+    this.previewFadeToken += 1;
   }
 
   isAmbientPlaying(trackId = null) {
-    return this.previewContext === "ambient" && !!this.previewTrack &&
-      (trackId === null || Number(this.previewTrack.id) === Number(trackId));
+    const activeTrack = this._pendingPreviewTrack || (this.previewContext === "ambient" ? this.previewTrack : null);
+    if (!activeTrack) return false;
+    return trackId === null || Number(activeTrack.id) === Number(trackId);
   }
 
   // Copy on edit. Library results, bridge steps and crate records belong to

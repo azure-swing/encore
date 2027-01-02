@@ -8,7 +8,7 @@ class Audition {
     this.track = null;
     this.start = null;
     transport.previewAudio.addEventListener("playing", () => {
-      if (this.track && this.start === null && transport.isAmbientPlaying(this.track.id)) {
+      if (this.track && this.start === null && !transport._pendingPreviewTrack && transport.isAmbientPlaying(this.track.id)) {
         this.start = transport.previewAudio.currentTime;
       }
     });
@@ -16,8 +16,9 @@ class Audition {
       if (this.track && this.start !== null && transport.previewAudio.currentTime >= this.start + 12) this.stop();
     });
     transport.onAmbientChange(active => {
-      if (this.track && active?.id !== this.track.id) {
+      if (this.track && (active == null || Number(active.id) !== Number(this.track.id))) {
         this.track = null;
+        this.start = null;
         this.sync();
       }
     });
@@ -36,8 +37,10 @@ class Audition {
 
   stop(fade = true) {
     if (!this.track) return;
-    const own = this.player.isAmbientPlaying(this.track.id);
+    const track = this.track;
+    const own = this.player.isAmbientPlaying(track.id);
     this.track = null;
+    this.start = null;
     if (own) this.player.stopAmbientPreview({ fade });
     this.sync();
   }
