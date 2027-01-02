@@ -24,6 +24,7 @@ function starlight(hex) {
 
 const SLEEVE_ZOOM = 1.85;
 const FULL_SLEEVE_ZOOM = 2.7;
+const MAX_COVER_CACHE_3D = 480;
 
 let COLOR_MODES;
 onLanguage(() => { COLOR_MODES = [
@@ -143,6 +144,12 @@ export class MapView {
 
     this.canvas = null;
     this.ctx = null;
+    this.minimapCanvas = null;
+    this.minimapCtx = null;
+    this.nebula = null;
+    this.releaseSky = null;
+    this._shellObserver = null;
+    this._shellAbort = null;
     this.idMap = new Map();
     this.rafId = null;
     this.animToken = 0;
@@ -580,6 +587,64 @@ export class MapView {
     };
   }
 
+  _releaseCoverEntry(entry) {
+    if (!entry || typeof entry !== "object") return;
+    for (const layer of [entry.crisp, entry.mid, entry.far]) {
+      if (layer) {
+        layer.width = 0;
+        layer.height = 0;
+      }
+    }
+  }
+
+  _touchCoverCache(id) {
+    if (!this.coverCache.has(id)) return undefined;
+    const entry = this.coverCache.get(id);
+    this.coverCache.delete(id);
+    this.coverCache.set(id, entry);
+    return entry;
+  }
+
+  _evictCoverCache(limit = MAX_COVER_CACHE_3D) {
+    if (this.coverCache.size <= limit) return;
+    for (const [id, entry] of this.coverCache) {
+      if (this.coverCache.size <= limit) break;
+      if (entry === "loading") continue;
+      this._releaseCoverEntry(entry);
+      this.coverCache.delete(id);
+    }
+  }
+
+  _setCoverCache(id, value) {
+    const prev = this.coverCache.get(id);
+    if (prev && prev !== value) this._releaseCoverEntry(prev);
+    this.coverCache.delete(id);
+    this.coverCache.set(id, value);
+    this._evictCoverCache();
+  }
+
+  _deleteCoverCache(id) {
+    const prev = this.coverCache.get(id);
+    if (prev) {
+      this._releaseCoverEntry(prev);
+      this.coverCache.delete(id);
+    }
+  }
+
+  _pruneCoverCache() {
+    for (const [id, entry] of [...this.coverCache.entries()]) {
+      if (!this.idMap.has(id)) {
+        this._releaseCoverEntry(entry);
+        this.coverCache.delete(id);
+      }
+    }
+    if (this.coverQueue.length) {
+      this.coverQueue = this.coverQueue.filter((id) => this.idMap.has(id) && !this.coverCache.has(id));
+      this.coverQueuedSet = new Set(this.coverQueue);
+    }
+    this._evictCoverCache();
+  }
+
   _enqueueCovers3D() {
     if (!this.data?.points?.length) return;
     const pts = this.data.points;
@@ -590,18 +655,51 @@ export class MapView {
     const candidates = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
-      if (this.coverCache.has(p.id) || this.coverQueuedSet.has(p.id)) continue;
       const [wx, wy, wz] = this._ptCoords3D(i);
       const z1 = -wx * sy + wz * cy;
       const z2 = wy * sp + z1 * cp;
-      candidates.push([z2, p.id]);
+      const dimmed = this.highlighted ? !this.highlighted[i] : false;
+      candidates.push([dimmed ? 1 : 0, z2, p.id]);
     }
-    // Load foreground (closest to camera) CD sleeves first
-    candidates.sort((a, b) => a[0] - b[0]);
-    for (const [, id] of candidates) {
-      this.coverQueue.push(id);
-      this.coverQueuedSet.add(id);
+    // Load non-dimmed foreground (closest to camera) CD sleeves first, bounded to the LRU cap
+    candidates.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    const nextQueue = [];
+    const limit = Math.min(candidates.length, MAX_COVER_CACHE_3D);
+    for (let i = 0; i < limit; i++) {
+      const id = candidates[i][2];
+      if (!this.coverCache.has(id)) nextQueue.push(id);
     }
+    this.coverQueue = nextQueue;
+    this.coverQueuedSet = new Set(nextQueue);
+    this._pumpCoverQueue();
+  }
+
+  _enqueueVisibleCovers3D(items) {
+    // items is sorted farthest-first with the focused cover last.
+    // Prioritize focused, matched, and non-dimmed foreground tracks up to MAX_COVER_CACHE_3D.
+    const primary = [];
+    const fallback = [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.isFocus || it.matched || !it.dimmed) {
+        primary.push(it.p.id);
+        if (primary.length >= MAX_COVER_CACHE_3D) break;
+      } else if (fallback.length < MAX_COVER_CACHE_3D) {
+        fallback.push(it.p.id);
+      }
+    }
+    const budget = MAX_COVER_CACHE_3D - primary.length;
+    const target = budget > 0 ? primary.concat(fallback.slice(0, budget)) : primary;
+    for (let i = target.length - 1; i >= 0; i--) {
+      const id = target[i];
+      if (this.coverCache.has(id)) this._touchCoverCache(id);
+    }
+    const nextQueue = [];
+    for (const id of target) {
+      if (!this.coverCache.has(id)) nextQueue.push(id);
+    }
+    this.coverQueue = nextQueue;
+    this.coverQueuedSet = new Set(nextQueue);
     this._pumpCoverQueue();
   }
 
@@ -610,13 +708,19 @@ export class MapView {
     while (this.coverActiveLoads < MAX_CONCURRENT && this.coverQueue.length > 0) {
       const id = this.coverQueue.shift();
       this.coverQueuedSet.delete(id);
-      if (this.coverCache.has(id)) continue;
-      this.coverCache.set(id, "loading");
+      if (!this.idMap.has(id) || this.coverCache.has(id)) continue;
+      this._setCoverCache(id, "loading");
       this.coverActiveLoads += 1;
 
       const img = new Image();
       img.decoding = "async";
       img.onload = () => {
+        if (!this.idMap.has(id)) {
+          this._deleteCoverCache(id);
+          this.coverActiveLoads -= 1;
+          this._pumpCoverQueue();
+          return;
+        }
         try {
           const iw = img.naturalWidth || img.width || 72;
           const ih = img.naturalHeight || img.height || 72;
@@ -645,16 +749,17 @@ export class MapView {
           };
           const mid = defocus(1.15, 0.66, 0.78);
           const far = defocus(2.7, 0.48, 0.55);
-          this.coverCache.set(id, { crisp, mid, far });
+          this._setCoverCache(id, { crisp, mid, far });
         } catch {
-          this.coverCache.set(id, "error");
+          this._setCoverCache(id, "error");
         }
         this.coverActiveLoads -= 1;
         this._scheduleCoverRedraw();
         this._pumpCoverQueue();
       };
       img.onerror = () => {
-        this.coverCache.set(id, "error");
+        if (this.idMap.has(id)) this._setCoverCache(id, "error");
+        else this._deleteCoverCache(id);
         this.coverActiveLoads -= 1;
         this._pumpCoverQueue();
       };
@@ -722,21 +827,44 @@ export class MapView {
     if (mode === "3d") {
       this._enqueueCovers3D();
       this._ensureOrbitLoop();
-    } else if (this.orbitRafId) {
-      cancelAnimationFrame(this.orbitRafId);
-      this.orbitRafId = null;
+    } else {
+      this.coverQueue = [];
+      this.coverQueuedSet.clear();
+      if (this.orbitRafId) {
+        cancelAnimationFrame(this.orbitRafId);
+        this.orbitRafId = null;
+      }
     }
     this._measureHud();
     this.draw();
   }
 
   resetLocale() {
+    this.animToken++;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     if (this.orbitRafId) {
       cancelAnimationFrame(this.orbitRafId);
       this.orbitRafId = null;
     }
+    if (this.coverRedrawTimer) {
+      clearTimeout(this.coverRedrawTimer);
+      this.coverRedrawTimer = null;
+    }
+    this.releaseSky?.();
+    this.releaseSky = null;
+    this._shellObserver?.disconnect();
+    this._shellObserver = null;
+    this._shellAbort?.abort();
+    this._shellAbort = null;
+    this.dragging = false;
     this.canvas = null;
     this.ctx = null;
+    this.minimapCanvas = null;
+    this.minimapCtx = null;
+    this.nebula = null;
     this._rangesDataRef = null;
     this._groupsDataRef = null;
   }
@@ -750,6 +878,7 @@ export class MapView {
     this.projection = data.projection === "pca" ? "pca" : "tsne";
     this.data = { ...data, points: data.points.map(p => ({ ...p })), clusters: (data.clusters || []).map(c => ({ ...c })) };
     this.idMap = new Map(this.data.points.map(p => [p.id, p]));
+    this._pruneCoverCache();
     this.curPos = this.curPos3D = this.fieldCache = null;
     this.selected = this.hovered = null;
     this.route = [];
@@ -1087,24 +1216,26 @@ export class MapView {
     // Keep one sleeve per neighbourhood and draw the selected song first.
     candidates.sort((a, b) => b.priority - a.priority);
     const reserved = [];
+    const missing = [];
     for (const item of candidates) {
       const { p, x, y, priority } = item;
       const half = priority ? Math.max(18, size / 2) : size / 2;
       if (reserved.some(t => Math.abs(t.x - x) < t.half + half + 4 && Math.abs(t.y - y) < t.half + half + 4)) continue;
       reserved.push({ x, y, half });
-      const art = this.coverCache.get(p.id);
+      const art = this._touchCoverCache(p.id);
       if (art?.crisp) {
         ctx.fillStyle = priority ? theme.accent : theme.bg;
         ctx.fillRect(x-half-2, y-half-2, 2*half+4, 2*half+4);
         ctx.drawImage(art.crisp, x-half, y-half, 2*half, 2*half);
         if (ctx.globalAlpha >= 0.4) this.sleeves.push({ x, y, half, p });
-      } else if (!art && !this.coverQueuedSet.has(p.id)) {
-        this.coverQueue.push(p.id);
-        this.coverQueuedSet.add(p.id);
+      } else if (!art) {
+        missing.push(p.id);
       }
       if (reserved.length >= 90) break;
     }
     ctx.globalAlpha = 1;
+    this.coverQueue = missing;
+    this.coverQueuedSet = new Set(missing);
     this._pumpCoverQueue();
   }
 
@@ -1254,6 +1385,10 @@ export class MapView {
         <div class="map-card hidden" id="map-card"></div>
       </div>
     `;
+
+    this._shellAbort?.abort();
+    this._shellAbort = new AbortController();
+    const { signal } = this._shellAbort;
 
     this.releaseSky?.();
     this.releaseSky = fitArtwork(this.root.querySelector(".map-sky"), drawSky);
@@ -1416,7 +1551,7 @@ export class MapView {
       } else {
         this.dragging = false;
       }
-    });
+    }, { signal });
     this.canvas.addEventListener("mousemove", (e) => {
       const rect = this.canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
@@ -1723,7 +1858,7 @@ export class MapView {
         ctx.shadowBlur = 10;
       }
 
-      const cached = this.coverCache.get(p.id);
+      const cached = this._touchCoverCache(p.id);
       ctx.beginPath();
       ctx.roundRect(x, y, size, size, r);
       if (cached && cached !== "loading" && cached !== "error") {
@@ -1799,6 +1934,8 @@ export class MapView {
         ctx.fillText(label, bx + 9, by + 17);
       }
     }
+
+    this._enqueueVisibleCovers3D(items);
   }
 
   // Cache the graph in world coordinates. Moving the camera translates one layer,
@@ -2222,6 +2359,7 @@ export class MapView {
 
     // Draw albums as tiny depth-sorted dots
     const q = this.search;
+    const focus = this.hovered || this.selected;
     const dots = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
