@@ -4,7 +4,7 @@ Order of preference when saving from the web UI:
   1. Windows DPAPI (``win32crypt`` -> ``<home>/key.dpapi``)
   2. macOS Keychain (``/usr/bin/security -i`` over stdin, never in argv)
   3. Linux Secret Service (``secret-tool`` over stdin, never in argv)
-  4. User-private local file (``<home>/key.local``, created with mode 0600 on POSIX)
+  4. User-private local file (``<home>/key.local``, mode 0600 on POSIX, user-only ACL on Windows)
 
 All OS-vault entries are scoped by a hash of ``home.resolve()`` so isolated
 ``ENCORE_CONFIG_DIR`` test runs never collide with a real user's saved key.
@@ -27,9 +27,25 @@ try:
 except ImportError:
     win32crypt = None
 
+try:
+    import win32api
+except ImportError:
+    win32api = None
+
+try:
+    import win32security
+except ImportError:
+    win32security = None
+
+try:
+    import ntsecuritycon
+except ImportError:
+    ntsecuritycon = None
+
 SERVICE_NAME = "Encore Gemini API Key"
 _KEY_PATTERN = re.compile(r"[!-~]{8,512}")
 _TIMEOUT_SEC = 5.0
+_WIN_FILE_ALL_ACCESS = getattr(ntsecuritycon, "FILE_ALL_ACCESS", 0x001F01FF)
 
 
 @dataclass(frozen=True)
@@ -115,8 +131,34 @@ def _dpapi_write(home: Path, value: str) -> bool:
         return False
 
 
-def _dpapi_delete(home: Path) -> None:
-    _dpapi_path(home).unlink(missing_ok=True)
+def _dpapi_delete(home: Path) -> bool:
+    path = _dpapi_path(home)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return not path.exists()
+
+
+def _keychain_entry_status(home: Path) -> str:
+    """Return ``'present'``, ``'absent'``, or ``'unknown'`` for this home's Keychain item."""
+    exe = _security_exe()
+    if not exe:
+        return "absent"
+    account = _scope_id(home)
+    try:
+        proc = subprocess.run(
+            [exe, "find-generic-password", "-w", "-a", account, "-s", SERVICE_NAME],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=_TIMEOUT_SEC, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if proc.returncode == 0:
+        return "present" if proc.stdout.strip() else "absent"
+    if proc.returncode == 44:
+        return "absent"
+    return "unknown"
 
 
 def _keychain_read(home: Path) -> str:
@@ -157,19 +199,43 @@ def _keychain_write(home: Path, value: str) -> bool:
     return proc.returncode == 0 and _keychain_read(home) == value
 
 
-def _keychain_delete(home: Path) -> None:
+def _keychain_delete(home: Path) -> bool:
     exe = _security_exe()
     if not exe:
-        return
+        return True
     account = _scope_id(home)
     try:
-        subprocess.run(
+        proc = subprocess.run(
             [exe, "delete-generic-password", "-a", account, "-s", SERVICE_NAME],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=_TIMEOUT_SEC, check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        pass
+        return False
+    if proc.returncode not in (0, 44):
+        return False
+    return _keychain_entry_status(home) == "absent"
+
+
+def _secret_service_entry_status(home: Path) -> str:
+    """Return ``'present'``, ``'absent'``, or ``'unknown'`` for this home's Secret Service item."""
+    exe = _secret_tool_exe()
+    if not exe:
+        return "absent"
+    scope = _scope_id(home)
+    try:
+        proc = subprocess.run(
+            [exe, "lookup", "app", "encore", "scope", scope],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=_TIMEOUT_SEC, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if proc.returncode == 0:
+        return "present" if proc.stdout.strip() else "absent"
+    if proc.returncode == 1 and not proc.stderr.strip():
+        return "absent"
+    return "unknown"
 
 
 def _secret_service_read(home: Path) -> str:
@@ -205,19 +271,58 @@ def _secret_service_write(home: Path, value: str) -> bool:
     return proc.returncode == 0
 
 
-def _secret_service_delete(home: Path) -> None:
+def _secret_service_delete(home: Path) -> bool:
     exe = _secret_tool_exe()
     if not exe:
-        return
+        return True
     scope = _scope_id(home)
     try:
-        subprocess.run(
+        proc = subprocess.run(
             [exe, "clear", "app", "encore", "scope", scope],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=_TIMEOUT_SEC, check=False,
         )
     except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    return _secret_service_entry_status(home) == "absent"
+
+
+def _restrict_windows_acl(path: Path) -> None:
+    """Best-effort user-only NTFS ACL restriction for ``path`` on Windows."""
+    if os.name != "nt" or not win32security:
+        return
+    token = None
+    try:
+        if win32api is not None:
+            proc_handle = win32api.GetCurrentProcess()
+        else:
+            import ctypes
+            proc_handle = ctypes.windll.kernel32.GetCurrentProcess()
+        token = win32security.OpenProcessToken(proc_handle, win32security.TOKEN_QUERY)
+        user_sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+        dacl = win32security.ACL()
+        dacl.AddAccessAllowedAce(win32security.ACL_REVISION, _WIN_FILE_ALL_ACCESS, user_sid)
+        win32security.SetNamedSecurityInfo(
+            str(path),
+            win32security.SE_FILE_OBJECT,
+            win32security.DACL_SECURITY_INFORMATION | win32security.PROTECTED_DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            dacl,
+            None,
+        )
+    except Exception:
         pass
+    finally:
+        if token is not None:
+            close = getattr(token, "Close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
 
 
 def _private_file_read(home: Path) -> str:
@@ -238,6 +343,8 @@ def _private_file_write(home: Path, value: str) -> bool:
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         fd = os.open(str(tmp), flags, 0o600)
+        if os.name == "nt":
+            _restrict_windows_acl(tmp)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fd = None
             fh.write(value)
@@ -291,15 +398,34 @@ def save_stored_key(home: Path, value: str) -> str:
     cleaned = validate_api_key(value)
     if not cleaned:
         raise ValueError("Invalid API key format")
-    if _dpapi_write(home, cleaned):
-        _private_file_delete(home)
-        return "dpapi"
-    if _keychain_write(home, cleaned):
-        _private_file_delete(home)
-        return "keychain"
-    if _secret_service_write(home, cleaned):
-        _private_file_delete(home)
-        return "secret_service"
+    if win32crypt:
+        if _dpapi_write(home, cleaned):
+            _private_file_delete(home)
+            return "dpapi"
+        if _dpapi_path(home).exists() and not _dpapi_delete(home):
+            raise RuntimeError(
+                "Windows DPAPI save failed and stale key.dpapi could not be removed"
+            )
+    elif _dpapi_path(home).exists() and not _dpapi_delete(home):
+        raise RuntimeError(
+            "Stale key.dpapi exists and could not be removed before fallback"
+        )
+    if _security_exe():
+        if _keychain_write(home, cleaned):
+            _private_file_delete(home)
+            return "keychain"
+        if _keychain_entry_status(home) != "absent" and not _keychain_delete(home):
+            raise RuntimeError(
+                "macOS Keychain save failed and stale entry could not be removed"
+            )
+    if _secret_tool_exe():
+        if _secret_service_write(home, cleaned):
+            _private_file_delete(home)
+            return "secret_service"
+        if _secret_service_entry_status(home) != "absent" and not _secret_service_delete(home):
+            raise RuntimeError(
+                "Linux Secret Service save failed and stale entry could not be removed"
+            )
     if _private_file_write(home, cleaned):
         return "private_file"
     raise OSError("Unable to persist API key")
