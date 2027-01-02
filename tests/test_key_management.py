@@ -11,7 +11,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -28,11 +27,14 @@ from viewer import control, key_store
 
 
 class _FakeDPAPI:
-    def __init__(self, fail_decrypt: bool = False):
+    def __init__(self, fail_decrypt: bool = False, fail_protect: bool = False):
         self.fail_decrypt = fail_decrypt
+        self.fail_protect = fail_protect
 
     def CryptProtectData(self, data: bytes, desc, entropy, reserved, prompt, flags):
         assert flags == 1
+        if self.fail_protect:
+            raise RuntimeError("DPAPI protect failed")
         return b"ENC:" + data
 
     def CryptUnprotectData(self, blob: bytes, entropy, reserved, prompt, flags):
@@ -162,6 +164,239 @@ class KeyStoreTests(unittest.TestCase):
             self.assertEqual((stored.value, stored.storage), ("fallback-key-123", "private_file"))
             key_store.delete_stored_key(self.home)
             self.assertFalse(path.exists())
+
+    def test_dpapi_save_failure_removes_stale_entry_before_fallback(self):
+        with (
+            patch.object(key_store, "win32crypt", _FakeDPAPI()),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+        ):
+            self.assertEqual(key_store.save_stored_key(self.home, "old-dpapi-key"), "dpapi")
+            self.assertTrue((self.home / "key.dpapi").is_file())
+
+        with (
+            patch.object(key_store, "win32crypt", _FakeDPAPI(fail_protect=True)),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+        ):
+            self.assertEqual(key_store.save_stored_key(self.home, "new-fallback-key"), "private_file")
+            self.assertFalse((self.home / "key.dpapi").exists())
+            stored = key_store.read_stored_key(self.home)
+            self.assertEqual((stored.value, stored.storage), ("new-fallback-key", "private_file"))
+
+    def test_dpapi_save_failure_raises_if_stale_dpapi_cannot_be_removed(self):
+        with (
+            patch.object(key_store, "win32crypt", _FakeDPAPI()),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+        ):
+            self.assertEqual(key_store.save_stored_key(self.home, "old-dpapi-key"), "dpapi")
+
+        dpapi_path = self.home / "key.dpapi"
+        real_unlink = Path.unlink
+
+        def guarded_unlink(p: Path, missing_ok: bool = False):
+            if p == dpapi_path:
+                raise PermissionError("locked")
+            return real_unlink(p, missing_ok=missing_ok)
+
+        with (
+            patch.object(key_store, "win32crypt", _FakeDPAPI(fail_protect=True)),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+            patch.object(Path, "unlink", guarded_unlink),
+        ):
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-fallback-key")
+            self.assertFalse((self.home / "key.local").exists())
+            stored = key_store.read_stored_key(self.home)
+            self.assertEqual((stored.value, stored.storage), ("old-dpapi-key", "dpapi"))
+
+    def test_dpapi_unavailable_cleans_or_guards_stale_dpapi_file(self):
+        dpapi_path = self.home / "key.dpapi"
+        dpapi_path.write_bytes(b"ENC:old-dpapi-key")
+        real_unlink = Path.unlink
+
+        def guarded_unlink(p: Path, missing_ok: bool = False):
+            if p == dpapi_path:
+                raise PermissionError("locked")
+            return real_unlink(p, missing_ok=missing_ok)
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+            patch.object(Path, "unlink", guarded_unlink),
+        ):
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-fallback-key")
+            self.assertFalse((self.home / "key.local").exists())
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+        ):
+            self.assertEqual(key_store.save_stored_key(self.home, "new-fallback-key"), "private_file")
+            self.assertFalse(dpapi_path.exists())
+            self.assertEqual(
+                key_store.read_stored_key(self.home),
+                key_store.StoredKey("new-fallback-key", "private_file"),
+            )
+
+    def test_keychain_save_failure_removes_stale_entry_or_raises(self):
+        vault: dict[str, str] = {"val": "old-mac-secret"}
+        delete_should_fail = False
+
+        def fake_run(cmd, input=None, **kwargs):
+            if "-i" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "keychain write failed")
+            if "find-generic-password" in cmd:
+                if "val" in vault:
+                    return subprocess.CompletedProcess(cmd, 0, vault["val"] + "\n", "")
+                return subprocess.CompletedProcess(cmd, 44, "", "not found")
+            if "delete-generic-password" in cmd:
+                if delete_should_fail:
+                    return subprocess.CompletedProcess(cmd, 36, "", "auth failed")
+                vault.pop("val", None)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value="/usr/bin/security"),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+            patch.object(key_store.subprocess, "run", side_effect=fake_run),
+        ):
+            delete_should_fail = True
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-mac-secret")
+            self.assertFalse((self.home / "key.local").exists())
+            self.assertEqual(
+                key_store.read_stored_key(self.home),
+                key_store.StoredKey("old-mac-secret", "keychain"),
+            )
+
+            delete_should_fail = False
+            self.assertEqual(key_store.save_stored_key(self.home, "new-mac-secret"), "private_file")
+            self.assertEqual(
+                key_store.read_stored_key(self.home),
+                key_store.StoredKey("new-mac-secret", "private_file"),
+            )
+
+    def test_keychain_locked_raises_without_writing_private_file(self):
+        def locked_run(cmd, input=None, **kwargs):
+            return subprocess.CompletedProcess(cmd, 36, "", "keychain locked")
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value="/usr/bin/security"),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+            patch.object(key_store.subprocess, "run", side_effect=locked_run),
+        ):
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-mac-secret")
+            self.assertFalse((self.home / "key.local").exists())
+
+    def test_secret_service_save_failure_removes_stale_entry_or_raises(self):
+        vault: dict[str, str] = {"val": "old-linux-secret"}
+        clear_should_fail = False
+
+        def fake_run(cmd, input=None, **kwargs):
+            if "store" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "store failed")
+            if "lookup" in cmd:
+                if "val" in vault:
+                    return subprocess.CompletedProcess(cmd, 0, vault["val"] + "\n", "")
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            if "clear" in cmd:
+                if clear_should_fail:
+                    return subprocess.CompletedProcess(cmd, 1, "", "keyring locked")
+                vault.pop("val", None)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value="/usr/bin/secret-tool"),
+            patch.object(key_store.subprocess, "run", side_effect=fake_run),
+        ):
+            clear_should_fail = True
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-linux-secret")
+            self.assertFalse((self.home / "key.local").exists())
+            self.assertEqual(
+                key_store.read_stored_key(self.home),
+                key_store.StoredKey("old-linux-secret", "secret_service"),
+            )
+
+            clear_should_fail = False
+            self.assertEqual(key_store.save_stored_key(self.home, "new-linux-secret"), "private_file")
+            self.assertEqual(
+                key_store.read_stored_key(self.home),
+                key_store.StoredKey("new-linux-secret", "private_file"),
+            )
+
+    def test_secret_service_locked_raises_without_writing_private_file(self):
+        def locked_run(cmd, input=None, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, "", "Cannot unlock keyring")
+
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value="/usr/bin/secret-tool"),
+            patch.object(key_store.subprocess, "run", side_effect=locked_run),
+        ):
+            with self.assertRaises(RuntimeError):
+                key_store.save_stored_key(self.home, "new-linux-secret")
+            self.assertFalse((self.home / "key.local").exists())
+
+    def test_private_file_windows_acl_best_effort(self):
+        with (
+            patch.object(key_store, "win32crypt", None),
+            patch.object(key_store, "_security_exe", return_value=None),
+            patch.object(key_store, "_secret_tool_exe", return_value=None),
+        ):
+            # Fallback must still succeed when win32security is unavailable or raises.
+            with patch.object(key_store, "win32security", None):
+                self.assertEqual(key_store.save_stored_key(self.home, "no-acl-key-123"), "private_file")
+                self.assertEqual(key_store.read_stored_key(self.home).value, "no-acl-key-123")
+
+            class _FailingWin32Security:
+                TOKEN_QUERY = 8
+
+                def OpenProcessToken(self, *args):
+                    raise OSError("ACL unsupported on filesystem")
+
+            with (
+                patch.object(key_store.os, "name", "nt"),
+                patch.object(key_store, "win32security", _FailingWin32Security()),
+            ):
+                self.assertEqual(key_store.save_stored_key(self.home, "acl-err-key-123"), "private_file")
+                self.assertEqual(key_store.read_stored_key(self.home).value, "acl-err-key-123")
+
+            # On Windows with win32security present, verify a user-only protected DACL is applied.
+            if os.name == "nt" and key_store.win32security is not None:
+                self.assertEqual(key_store.save_stored_key(self.home, "acl-key-456789"), "private_file")
+                path = self.home / "key.local"
+                sd = key_store.win32security.GetFileSecurity(
+                    str(path), key_store.win32security.DACL_SECURITY_INFORMATION
+                )
+                dacl = sd.GetSecurityDescriptorDacl()
+                self.assertIsNotNone(dacl)
+                self.assertEqual(dacl.GetAceCount(), 1)
+                proc_handle = key_store.win32api.GetCurrentProcess()
+                token = key_store.win32security.OpenProcessToken(
+                    proc_handle, key_store.win32security.TOKEN_QUERY
+                )
+                try:
+                    user_sid = key_store.win32security.GetTokenInformation(
+                        token, key_store.win32security.TokenUser
+                    )[0]
+                finally:
+                    token.Close()
+                self.assertEqual(dacl.GetAce(0)[2], user_sid)
 
 
 class ControlApiKeyTests(unittest.TestCase):
