@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections import deque
 from pathlib import Path
@@ -74,6 +75,20 @@ _HAS_DIALOG = bool((sys.platform in ("win32", "darwin") or os.getenv("DISPLAY"))
 _process: subprocess.Popen[str] | None = None
 _output: deque[str] = deque(maxlen=40)
 _job: dict[str, object] = {"state": "idle", "kind": "", "completed": 0, "failed": 0, "total": 0}
+_API_KEY_ENV_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FREE_API_KEY")
+_PROXY_ENV_VARS = (
+    "ENCORE_PROXY",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+)
+_PROXY_DETECT_TTL_SEC = 30.0
+_api_key_cache: tuple[tuple[str, tuple[str, ...]], tuple[str, str, str]] | None = None
+_api_key_cache_gen: int = 0
+_proxy_detect_cache: tuple[tuple[str, ...], float, str] | None = None
 
 
 class Preferences(BaseModel):
@@ -107,6 +122,30 @@ class ApiKeyUpdate(BaseModel):
     delete: StrictBool = False
 
 
+def _cached_detect_default_proxy() -> str:
+    global _proxy_detect_cache
+    env_key = tuple(os.environ.get(name, "").strip() for name in _PROXY_ENV_VARS)
+    now = time.monotonic()
+    with _lock:
+        if (
+            _proxy_detect_cache is not None
+            and _proxy_detect_cache[0] == env_key
+            and now - _proxy_detect_cache[1] < _PROXY_DETECT_TTL_SEC
+        ):
+            return _proxy_detect_cache[2]
+    detected = detect_default_proxy()
+    with _lock:
+        _proxy_detect_cache = (env_key, time.monotonic(), detected)
+    return detected
+
+
+def _invalidate_api_key_cache() -> None:
+    global _api_key_cache, _api_key_cache_gen
+    with _lock:
+        _api_key_cache_gen += 1
+        _api_key_cache = None
+
+
 def load_settings() -> Preferences:
     if SETTINGS_FILE.exists():
         try:
@@ -114,18 +153,36 @@ def load_settings() -> Preferences:
         except Exception:
             pass
     # First run without saved preferences: auto-adopt reachable local proxy (e.g. 127.0.0.1:7890)
-    return Preferences(proxy=detect_default_proxy())
+    return Preferences(proxy=_cached_detect_default_proxy())
 
 
 def _api_key_info() -> tuple[str, str, str]:
     """Return (value, source, storage)."""
+    global _api_key_cache
+    cache_key = (
+        str(HOME),
+        tuple(os.environ.get(name, "").strip() for name in _API_KEY_ENV_VARS),
+    )
+    with _lock:
+        if _api_key_cache is not None and _api_key_cache[0] == cache_key:
+            return _api_key_cache[1]
+        gen = _api_key_cache_gen
     stored = read_stored_key(HOME)
     if stored.value:
-        return stored.value, "local", stored.storage
-    try:
-        return resolve_api_key(), "environment", ""
-    except RuntimeError:
-        return "", "", ""
+        result = (stored.value, "local", stored.storage)
+    else:
+        try:
+            result = (resolve_api_key(), "environment", "")
+        except RuntimeError:
+            result = ("", "", "")
+    with _lock:
+        cur_key = (
+            str(HOME),
+            tuple(os.environ.get(name, "").strip() for name in _API_KEY_ENV_VARS),
+        )
+        if _api_key_cache_gen == gen and cur_key == cache_key:
+            _api_key_cache = (cache_key, result)
+    return result
 
 
 def _api_key() -> tuple[str, str]:
@@ -195,7 +252,8 @@ def _ready(fn) -> bool:
 
 
 def task_active() -> bool:
-    return _job["state"] in ("running", "stopping")
+    with _lock:
+        return _job["state"] in ("running", "stopping")
 
 
 def _require_idle() -> None:
@@ -266,7 +324,7 @@ def control_status(request: Request):
     return {
         "settings": cfg.model_dump(),
         "directory_ready": bool(cfg.directory.strip()) and Path(cfg.directory).is_dir(),
-        "detected_proxy": detect_default_proxy(),
+        "detected_proxy": _cached_detect_default_proxy(),
         "embed_max_segment_sec": DEFAULT_MAX_SEGMENT_SEC,
         "model": DEFAULT_MODEL, "embed_model": DEFAULT_EMBED_MODEL,
         "key_source": key_source,
@@ -344,7 +402,10 @@ async def update_key(request: Request):
     with _lock:
         _require_idle()
         if payload.delete is True:
-            delete_stored_key(HOME)
+            try:
+                delete_stored_key(HOME)
+            finally:
+                _invalidate_api_key_cache()
             return {"ok": True, "key_storage": ""}
         cleaned = validate_api_key(payload.value)
         if not cleaned:
@@ -353,6 +414,8 @@ async def update_key(request: Request):
             storage = save_stored_key(HOME, cleaned)
         except (OSError, ValueError) as exc:
             raise HTTPException(500, msg("api.control.009")) from exc
+        finally:
+            _invalidate_api_key_cache()
         return {"ok": True, "key_storage": storage}
 
 
@@ -385,20 +448,25 @@ def _monitor(proc: subprocess.Popen[str], secrets: tuple[str, ...], refresh, ear
                 continue
             line = mask_secret(line, *secrets)
             if early_load and line.startswith("[INDEXED]"):
-                refresh()
+                threading.Thread(target=refresh, daemon=True).start()
             with _lock:
                 parse_monitor_line(line, _job)
                 _output.append(line[:320])
     code = proc.wait()
+    with _lock:
+        was_stopping = _job["state"] == "stopping"
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        _process = None
     # Always expose work committed before an interruption or a provider failure.
     try:
         refresh()
     finally:
         with _lock:
-            stopped = _job["state"] == "stopping" or code == 75
+            stopped = was_stopping or code == 75
             _job["state"] = "stopped" if stopped else ("failed" if code else "done")
-            proc.stdin.close()
-            _process = None
 
 
 @router.post("/start")
@@ -502,11 +570,48 @@ def start_task(task: TaskRequest, request: Request):
         return {"ok": True}
 
 
-def stop_task() -> None:
+def stop_task(wait_timeout: float = 0.0) -> None:
+    proc: subprocess.Popen[str] | None = None
     with _lock:
-        if _job["state"] == "running" and _process is not None and _process.stdin is not None:
-            _process.stdin.close()
+        if _job["state"] == "running" and _process is not None:
+            proc = _process
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
             _job["state"] = "stopping"
+        elif _job["state"] == "stopping" and _process is not None and wait_timeout > 0:
+            proc = _process
+    if proc is None or wait_timeout <= 0:
+        return
+    try:
+        proc.wait(timeout=wait_timeout)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    except OSError:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    escalate_timeout = min(1.0, wait_timeout)
+    try:
+        proc.wait(timeout=escalate_timeout)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    except OSError:
+        return
+    try:
+        proc.kill()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=escalate_timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
 
 
 @router.post("/stop")
